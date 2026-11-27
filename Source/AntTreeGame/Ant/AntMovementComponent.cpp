@@ -285,13 +285,13 @@ FVector UAntMovementComponent::ComputeWish(const FVector& N) const
 	return (Fwd * (MoveInput.Y * FwdGain) + Right * MoveInput.X).GetClampedToMaxSize(1.0);
 }
 
-float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight) const
+float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind) const
 {
 	OutFwd = OutRight = FVector::ZeroVector;
 	// Only on bark that faces the camera: seen through the cutaway from behind, "right on screen" is the opposite turn
 	// round the branch, and a fresh press there would reverse an orbit. The fit is already 0 at the silhouette, so the
-	// hand-over to the old rule is continuous.
-	if (FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
+	// hand-over to the old rule is continuous. (The junction steer reads behind too: there is no orbit to keep there.)
+	if (!bAllowBehind && !Tuning.bExactBehind && FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
 	// Two unit tangent directions at the ant: along the branch (or screen-up on the bark) and across it.
 	FVector T1 = Axis.IsNearlyZero() ? FVector::ZeroVector : ProjectOnPlane(Axis, N);
@@ -334,11 +334,11 @@ float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVecto
 
 void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, int32 Mode) const
 {
-	if (Mode == 1 || (Mode < 0 && Tuning.bExactScreenDir))
+	if (Mode == 1 || Mode == 2 || (Mode < 0 && Tuning.bExactScreenDir))
 	{
 		// Exact mapping where the bark is seen well enough; back to the old rule where it is seen edge-on.
 		FVector EF, ER, LF, LR;
-		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER);
+		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER, Mode == 2);
 		const float W = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
 		if (W >= 1.f)
 		{
@@ -439,6 +439,10 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		HeldFwd = HeldRight = FVector::ZeroVector;
 		SnapChoice = -1;
 		HeldIdle = 0.f;
+		JunctionAfter = 0.f;
+		bJunctionSpent = false;
+		JunctionWeightUsed = 0.f;
+		JunctionLastBranch = CurrentBranch;
 		return;
 	}
 	if (MoveInput.SizeSquared() <= 0.01)
@@ -449,7 +453,11 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		{
 			HeldFwd = HeldRight = FVector::ZeroVector;
 			SnapChoice = -1;
+			JunctionAfter = 0.f;
+			bJunctionSpent = false;
 		}
+		JunctionWeightUsed = 0.f;
+		JunctionLastBranch = CurrentBranch;
 		return;
 	}
 	HeldIdle = 0.f;
@@ -462,13 +470,117 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 	{
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
 		SnapChoice = -1;
+		JunctionAfter = 0.f; // a fresh reading: nothing to correct
+		JunctionWeightUsed = 0.f;
+		JunctionLastBranch = CurrentBranch;
 	}
 	else if (Tuning.bHeldFollowsLook && bPlayerLooking)
 	{
 		// The player is turning the camera: the held direction follows their look (not the camera's own roll).
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
+		JunctionAfter = 0.f;
+		JunctionWeightUsed = 0.f;
+		JunctionLastBranch = CurrentBranch;
+	}
+	else
+	{
+		SteerHeldAtJunction(Dt, N, Axis);
 	}
 	HeldStickDir = Dir;
+}
+
+float UAntMovementComponent::JunctionWeightAt(const FVector& P) const
+{
+	if (!Tree.IsValid()) return 0.f;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(CurrentBranch)) return 0.f;
+	const float Scale = FMath::Max(Tuning.JunctionZoneScale, 0.f);
+	float Best = 0.f;
+	auto Zone = [&](const FTreeBranch& C)
+	{
+		if (!Br.IsValidIndex(C.Parent) || C.FilletOuter <= 0.f || C.SampleRadius.Num() == 0 || C.SampleRadius[0] < Tuning.JunctionMinRadius) return;
+		const float In = C.FilletInner * Scale, Out = FMath::Max(C.FilletOuter * Scale, In + 1.f);
+		const float D = (float)FVector::Dist(P, C.FilletCenter);
+		if (D < Out) Best = FMath::Max(Best, 1.f - FMath::SmoothStep(In, Out, D));
+	};
+	// The current branch's own junction with its parent, and the junctions of its children.
+	Zone(Br[CurrentBranch]);
+	for (const FTreeBranch& C : Br)
+	{
+		if (C.Parent == CurrentBranch) Zone(C);
+	}
+	return Best;
+}
+
+bool UAntMovementComponent::IsSteerJunction(int32 A, int32 B) const
+{
+	if (!Tree.IsValid() || A == B) return false;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(A) || !Br.IsValidIndex(B)) return false;
+	const int32 Child = Br[B].Parent == A ? B : (Br[A].Parent == B ? A : INDEX_NONE);
+	return Child != INDEX_NONE && Br[Child].SampleRadius.Num() > 0 && Br[Child].SampleRadius[0] >= Tuning.JunctionMinRadius;
+}
+
+void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis)
+{
+	JunctionWeightUsed = 0.f;
+	const int32 Last = JunctionLastBranch;
+	JunctionLastBranch = CurrentBranch;
+	if (!Tuning.bJunctionSteer || HeldFwd.IsNearlyZero() || State != EAntState::Walking)
+	{
+		JunctionAfter = 0.f;
+		bJunctionSpent = false;
+		return;
+	}
+	// A crossing between a branch and its parent or child starts the follow, once per junction: the carried direction has
+	// just been bent through the junction's curve, and the screen reading says where the stick points now. Before the
+	// crossing nothing changes (the walks measured were right up to it).
+	if (Last != INDEX_NONE && CurrentBranch != Last && !bJunctionSpent && JunctionAfter <= 0.f && IsSteerJunction(Last, CurrentBranch))
+	{
+		JunctionAfter = Tuning.JunctionAfterSeconds;
+		bJunctionSpent = true;
+	}
+	if (JunctionAfter <= 0.f)
+	{
+		// Used up: re-armed once the ant is away from every junction zone of the branch it is on.
+		if (bJunctionSpent && JunctionWeightAt(Pos) <= 0.f) bJunctionSpent = false;
+		return;
+	}
+	JunctionAfter = FMath::Max(JunctionAfter - Dt, 0.f);
+	// The live camera's reading of the stick, trusted as far as the bark is seen well (the exact mapping's fit); where it
+	// is not (edge-on, a rolled grazing view) the carried direction stays.
+	FVector F, R;
+	float Trust = 1.f;
+	if (Tuning.bExactScreenDir)
+	{
+		const float Fit = MakeExactScreenBasis(N, Axis, F, R, Tuning.bJunctionExactBehind);
+		Trust = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
+	}
+	else
+	{
+		MakeScreenBasis(N, Axis, F, R, 0);
+	}
+	if (Trust <= 0.f || F.IsNearlyZero() || R.IsNearlyZero()) return;
+	if (Tuning.bJunctionGate)
+	{
+		// Only as far as the carried direction disagrees with the reading: one that is already right stays as it is.
+		const FVector HeldWish = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+		const FVector ReadWish = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
+		if (HeldWish.IsNearlyZero() || ReadWish.IsNearlyZero()) return;
+		const float Off = (float)FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(HeldWish, ReadWish), -1.0, 1.0)));
+		Trust *= FMath::SmoothStep(Tuning.JunctionGateFromDeg, FMath::Max(Tuning.JunctionGateFullDeg, Tuning.JunctionGateFromDeg + 1.f), Off);
+		if (Trust <= 0.f) return;
+	}
+	const double Alpha = (1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Dt)) * Trust;
+	auto TurnToward = [&](FVector& V, const FVector& Goal)
+	{
+		const FVector T = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(V, Goal), Alpha).RotateVector(V);
+		const FVector OnBark = ProjectOnPlane(T, N).GetSafeNormal();
+		if (!OnBark.IsNearlyZero()) V = OnBark;
+	};
+	TurnToward(HeldFwd, F);
+	TurnToward(HeldRight, R);
+	JunctionWeightUsed = Trust;
 }
 
 int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, const FVector& Around, int32 Current) const
@@ -487,6 +599,34 @@ int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, co
 	}
 	if (Current >= 0 && Current < 4 && BestScore <= FVector::DotProduct(Dir, Cands[Current]) + Tuning.SnapStickiness) return Current;
 	return Best;
+}
+
+void UAntMovementComponent::GetWishDebug(FVector& OutHeld, FVector& OutFresh) const
+{
+	OutHeld = OutFresh = FVector::ZeroVector;
+	if (MoveInput.SizeSquared() <= 0.01) return;
+	if (!HeldFwd.IsNearlyZero()) OutHeld = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+	// The branch axis at the ant, as TickWalking finds it.
+	FVector Axis = FVector::ZeroVector;
+	if (Tree.IsValid() && Tree->GetSkeleton().Branches.IsValidIndex(CurrentBranch))
+	{
+		const FTreeBranch& B = Tree->GetSkeleton().Branches[CurrentBranch];
+		int32 Nearest = 0;
+		double Best = TNumericLimits<double>::Max();
+		for (int32 i = 0; i < B.Samples.Num(); ++i)
+		{
+			const double D2 = FVector::DistSquared(Pos, B.Samples[i]);
+			if (D2 < Best) { Best = D2; Nearest = i; }
+		}
+		if (B.Samples.Num() > 1)
+		{
+			const int32 Lo = FMath::Max(Nearest - 1, 0), Hi = FMath::Min(Nearest + 1, B.Samples.Num() - 1);
+			Axis = (B.Samples[Hi] - B.Samples[Lo]).GetSafeNormal();
+		}
+	}
+	FVector F, R;
+	MakeScreenBasis(SurfaceNormal, Axis, F, R);
+	OutFresh = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
 }
 
 FVector UAntMovementComponent::PreviewWish(const FVector2D& Input, const FVector& N, const FVector& Axis, float BranchBlend, float RadiusHere, float DistToEnd) const

@@ -78,6 +78,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Hold {Cycle}: wind map" | keep | |
 | "Bird diving!", "Bird circling"; icons: "diving!", "circling" | keep | |
 | (new, 27 Nov, shelter knots) in a knot | icons: "in a knot, safe"; text version: "You're in a knot, safe" | The brief's "Here: in a knot, safe", in the style the exposure line has had since 14 Nov ("Here:" became "You're"). Sheltered colour and icon. |
+| (new, Game Off N3) a row per swarm while it is on a trail, in that trail's colour, both versions | "Flies on Trail 2" | Names the trail the way the trail rows do; the colour ties it to the trail on the bark. |
 
 ### Cut arc, centre
 
@@ -142,6 +143,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (27 Nov, P4) the hint above with `bHuntOldLines` on and yesterday's lines to watch | "A bird is out today. It watches where the colony cut yesterday. It swoops at ..." | The overseer's sentence: says where the bird looks, a reason to move on. Not shown when yesterday left no lines (it would not be true). |
 | (27 Nov, P4) the hint above with `bDiveFromAbove` on | the hint above, then "Under a bough or in the lee of the trunk it cannot reach you." | The overseer's sentence: says how to hide, now that the underside of a bough is real cover. "Stay off the red" stays: a bough's windward underside can still show red (the map is about wind) and is out of the bird's reach anyway. |
 | (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there." | From the brief. "Nothing" covers both the gust and the bird. |
+| (new, Game Off N3) the first fly day, while a swarm is on a trail | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
 ### Shift banner, centre (`DrawShiftBanner`)
 
@@ -175,6 +177,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Recruits: 9 pieces home, 2 lost to the wind" | keep | |
 | "Largest fragment: 3.1" | "Largest piece: 3.1" | Glossary. |
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
+| (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | Same form as the bird's row. |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 
@@ -207,6 +210,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | Brood: "More recruits to work your lines." | "More recruits to fetch pieces along your trails." | No "lines". A new colony already has two recruits (they are first met on day 1's first trail, see the day-1 goal); this line says what more of them do. |
 | Brood row, beside the name: nothing | "2 -> 3 recruits" (the pool now and after buying; "12 recruits" once maxed) | Playtest (15 Nov): "The worker upgrade doesn't provide more workers?" Brood adds recruits, not workers; the count says so. |
 | upgrade names, "Cost 40", "Max", "Start day 4", "Start day 4 on a new tree" | keep | |
+| (new, Game Off N3, shown once the flies have come) Guards: | "Tiny guard ants ride the pieces and keep flies off." | The brief's wording. Three level pips instead of six. |
 | "{Choose}: choose      {Confirm}{orclick}: buy or start      {Back}: start the next day" | keep | |
 
 ## Move card (`DrawMoveCard`, `World/DayDirector.cpp`)

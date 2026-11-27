@@ -14,6 +14,7 @@ class APlayerController;
 class ADirectionalLight;
 class AWindSystem;
 class ALineSystem;
+enum class EBlowOffCause : uint8;
 
 /**
  * The look of the day: sun warmth through the shifts, sky haze, height fog and light shafts. Applied to the level's
@@ -114,8 +115,9 @@ public:
 
 	/** The controlled ant goes home on its own; control shifts to the next worker. */
 	void SendHome(AAntPawn* Ant);
-	/** Wind knocked a worker off; if it was the controlled one, control moves on after a moment. */
-	void OnBlownOff(AAntPawn* Ant);
+	/** Wind knocked a worker off; if it was the controlled one, control moves on after a moment. The cause Flies: it only
+	 *  lost its piece and walks on home (the line laid at its send-home counts that piece lost). */
+	void OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause);
 	/** An ant reached the nest: deposit what it carries. */
 	void OnAntReachedNest(AAntPawn* Ant);
 	/** A piece reached the nest (scout or recruit): today's stats, the colony's haul, milestones. */

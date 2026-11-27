@@ -209,6 +209,7 @@ The stick is a direction on screen everywhere (13 Nov): up/away and right, read 
 | Item | Status |
 |---|---|
 | Bird predator, distracted by a dropped piece | **In the MegaJam build**: the bird and its bait ship, on by default (owner, 15 Nov); with recruits on it first comes on day 2, with one gentle swoop and a hint |
+| Other predators | **Game Off**: flies on the second tree, which hang over sheltered stretches of trail and make laden ants drop their pieces; walk your ant at them to scatter them (N3, `docs/briefs/gameoff-new-features.md`) |
 | Taking over an ant that is already returning | Stretch |
 | Walking on leaf blades | Stretch |
 | Skill tree and a visible, growing fungus garden | Game Off |

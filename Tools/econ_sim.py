@@ -36,6 +36,14 @@ EFFECTS = (
 )
 NAMES = ("Mandibles", "Strength", "Grip", "Stamina", "Brood")
 MAX_LEVEL = 6
+# --flies (Game Off N3): from tree FLY_STAGE on, a share FLY_LOSS of unguarded pieces (recruits' and scouts' returns) is
+# lost to flies; Guards (a sixth purchase, only offered once the flies have come) guard a share of recruit trips and,
+# from level 1, every scout piece. Off (FLY_LOSS 0, no --flies) the model is unchanged.
+FLY_STAGE = 1
+FLY_LOSS = 0.0
+GUARD_COSTS = (32, 68, 144)          # Upgrades.cpp GuardCosts
+GUARD_SHARE = (0.0, 1 / 3, 1 / 2, 1.0)  # every third trip, every second, all
+FLIES_ON = False
 
 # Implemented line-core inputs supplied by the main session.
 TRIPS_PER_RECRUIT = 3
@@ -215,7 +223,9 @@ def loss_probability(day, size, grip, trip_seconds, shelter_share=SHELTERED_ROUT
 
 def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVEST_FACTOR,
                  *, tree=None):
-    mandibles, strength, grip, stamina, brood = (EFFECTS[i][v] for i, v in enumerate(levels))
+    mandibles, strength, grip, stamina, brood = (EFFECTS[i][v] for i, v in enumerate(levels[:5]))
+    guards = levels[5] if len(levels) > 5 else 0
+    flies = FLY_LOSS if (tree and tree.stage >= FLY_STAGE) else 0.0
     pool = int(brood) if recruits else 0
     height = HEIGHT_DAY_ONE_M + HEIGHT_PER_DAY_M * (day - 1)
     size = min(SIZE_MAX, SIZE_DAY_ONE + SIZE_LEARNING_PER_DAY * (day - 1))
@@ -260,6 +270,10 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
         recruit_loss = loss_probability(wind_day, size, grip, recruit_trip, shelter, peak=peak)
         recruit_trip += FALL_RECOVERY_EXTRA_S * recruit_loss
         scout_loss = SCOUT_LOSS_FACTOR * loss_probability(wind_day, size, grip, home, shelter, peak=peak)
+        if flies:
+            # Flies take a share of what the wind leaves; guarded pieces pass.
+            recruit_loss += (1 - recruit_loss) * flies * (1 - GUARD_SHARE[guards])
+            scout_loss += (1 - scout_loss) * flies * (0.0 if guards >= 1 else 1.0)
         plans.append(Trip(route, capacity, band, value, home,
                           recruit_trip, recruit_loss, scout_loss))
 
@@ -354,7 +368,7 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
     return Day(seconds, haul, pieces, lost, harvest, sum(patches), remaining, mean_height, lowest)
 
 
-def buy_upgrades(day, levels, balance, recruits, costs, *, tree=None):
+def buy_upgrades(day, levels, balance, recruits, costs, *, tree=None, guards_offered=False):
     """Buy greatest positive next-day haul/min gain per mass; reconsider after each buy."""
     purchases = []
     while True:
@@ -362,21 +376,28 @@ def buy_upgrades(day, levels, balance, recruits, costs, *, tree=None):
         baseline_rate = baseline.haul / baseline.seconds
         options = []
         for index, level in enumerate(levels):
-            if level == MAX_LEVEL or costs[level] > balance or (index == 4 and not recruits):
+            if index == 5:
+                # Guards: offered once the flies have come (today's tree; the row is hidden before), its own three prices.
+                if level >= len(GUARD_COSTS) or GUARD_COSTS[level] > balance or not guards_offered:
+                    continue
+                cost = GUARD_COSTS[level]
+            elif level == MAX_LEVEL or costs[level] > balance or (index == 4 and not recruits):
                 continue
+            else:
+                cost = costs[level]
             candidate = levels.copy()
             candidate[index] += 1
             result = simulate_day(day + 1, candidate, recruits, tree=tree)
-            gain = (result.haul / result.seconds - baseline_rate) / costs[level]
+            gain = (result.haul / result.seconds - baseline_rate) / cost
             if gain > EPSILON:
-                options.append((gain, -index, costs[level]))
+                options.append((gain, -index, cost))
         if not options:
             break
         _, negative_index, cost = max(options)
         index = -negative_index
         levels[index] += 1
         balance -= cost
-        purchases.append(f"{NAMES[index]} {levels[index]} ({cost})")
+        purchases.append(f"{(NAMES + ('Guards',))[index]} {levels[index]} ({cost})")
     return balance, purchases
 
 
@@ -427,7 +448,7 @@ def next_tree(tree, result, total, milestones):
 
 def campaign_one_tree(recruits, costs, milestones, *, max_days=MAX_DAYS,
                       harvest_factor=HARVEST_FACTOR, stop_at_end=True):
-    levels = [0] * len(NAMES)
+    levels = [0] * (len(NAMES) + (1 if FLIES_ON else 0))
     balance = total = seconds = 0.0
     tree = TreeState.fresh()
     rows = []
@@ -443,7 +464,8 @@ def campaign_one_tree(recruits, costs, milestones, *, max_days=MAX_DAYS,
         ended = total >= milestones[-1]
         purchases = []
         if not (ended and stop_at_end):
-            balance, purchases = buy_upgrades(day, levels, balance, recruits, costs, tree=tomorrow)
+            balance, purchases = buy_upgrades(day, levels, balance, recruits, costs, tree=tomorrow,
+                                              guards_offered=tree.stage >= FLY_STAGE)
         rows.append(TreeDay(day, tree, result, seconds, total, purchases, before))
         if ended and stop_at_end:
             break
@@ -579,7 +601,7 @@ def report_one_tree_fixed(milestones, costs):
 
 
 def main():
-    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE
+    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE, FLY_LOSS, FLIES_ON, GUARD_COSTS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-cpp", action="store_true", help="also verify Upgrades.cpp matches the recommendation")
     parser.add_argument("--one-tree", action="store_true",
@@ -592,11 +614,21 @@ def main():
                         help="with --richness height: FDayTuning::RichnessHeightScale in metres (0: linear)")
     parser.add_argument("--clean-rate", type=float, default=0.0,
                         help="expected share of clean cuts for scouts and recruits (0 to 1)")
+    parser.add_argument("--flies", type=float, default=None,
+                        help="with --one-tree: flies from tree 2 take this share of unguarded pieces (e.g. 0.075), "
+                             "and Guards are offered (Game Off N3)")
+    parser.add_argument("--guard-costs", help="with --flies: Guards level costs, e.g. 20,60,150")
     args = parser.parse_args()
     if not 0.0 <= args.clean_rate <= 1.0:
         parser.error("--clean-rate must be between 0 and 1")
     RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M = args.richness, args.height_scale
     CLEAN_CUT_RATE = args.clean_rate
+    if args.flies is not None:
+        FLIES_ON, FLY_LOSS = True, args.flies
+        if args.guard_costs:
+            GUARD_COSTS = tuple(int(v) for v in args.guard_costs.split(","))
+        print(f"Flies from tree {FLY_STAGE + 1}: {FLY_LOSS:.1%} of unguarded pieces lost; Guards costs {GUARD_COSTS}, "
+              f"guarded share of recruit trips {tuple(round(g, 2) for g in GUARD_SHARE)}, scouts from level 1.")
     if CLEAN_CUT_RATE:
         print(f"Assumed clean cut rate {CLEAN_CUT_RATE:.0%}; expected piece value +{CLEAN_CUT_RATE * CLEAN_CUT_BONUS:.1%}.")
     if args.one_tree:

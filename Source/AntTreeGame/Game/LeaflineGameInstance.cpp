@@ -83,7 +83,7 @@ int32 ULeaflineGameInstance::GetUpgradeLevel(int32 Index) const
 
 int32 ULeaflineGameInstance::GetUpgradeCost(int32 Index) const
 {
-	return LeaflineUpgrades::Get(Index) ? LeaflineUpgrades::GetNextCost(GetUpgradeLevel(Index)) : 0;
+	return LeaflineUpgrades::Get(Index) ? LeaflineUpgrades::GetNextCost(Index, GetUpgradeLevel(Index)) : 0;
 }
 
 bool ULeaflineGameInstance::CanAfford(int32 Index) const

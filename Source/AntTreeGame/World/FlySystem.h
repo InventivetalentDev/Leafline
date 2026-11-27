@@ -1,0 +1,291 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Colony/ColonyTypes.h"
+#include "FlySystem.generated.h"
+
+class ATreeActor;
+class AWindSystem;
+class ADayDirector;
+class ALineSystem;
+class AAntPawn;
+class UProceduralMeshComponent;
+class UMaterialInterface;
+class ULeaflineAudioLoop;
+
+/** Flies and guards (docs/briefs/gameoff-new-features.md, N3). Schedule values are sim seconds, distances cm. */
+USTRUCT(BlueprintType)
+struct FFliesTuning
+{
+	GENERATED_BODY()
+
+	/** The whole feature (Leaf.Tune flies bFlies). Off: no swarm, no pestering, no HUD row, no hint, no wind-map patch, no
+	 *  recap line, no Guards row: the game without flies. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bFlies = true;
+	/** Tier 2: the Guards row at the nest and guarded pieces (Leaf.Tune flies bGuards). Needs bFlies. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bGuards = true;
+
+	/** One tree per stage: flies from the colony's first day on this tree (0 the first tree; 1 the second). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstFlyStage = 1;
+	/** One tree off (a new tree every day): flies from this day. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstFlyDayNoOneTree = 6;
+	/** Swarms a day by tree (index = stage, the last repeats; one tree off uses the entry for FirstFlyStage). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") TArray<int32> SwarmsByStage = { 0, 1, 2 };
+	/** Swarms on the first fly day (the day the hint shows). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstDaySwarms = 1;
+	/** Length of route a swarm sits over. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float StretchLength = 300.f;
+	/** A swarm's stretch lies at least this far along the route from the nest, and from the route's end (the patch). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromNest = 800.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromPatch = 800.f;
+	/** Exposure is sampled every this far along the route when a stretch is chosen. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float SampleSpacing = 50.f;
+	/** A stretch qualifies only if all its samples lie below this exposure (World/ExposureBands.h: 0.6 is the start of
+	 *  "exposed", the HUD's red): a line wholly on red bark gets no swarm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MaxExposure = 0.6f;
+	/** ... and at least this high above the ground at the trunk's foot (flies hang over bark, not over the forest floor). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinHeight = 150.f;
+	/** Inside the swarm: within this distance of its stretch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float PesterRadius = 100.f;
+	/** A laden ant inside the swarm longer than this drops its piece (walking through 3 m takes longer; sprinting or
+	 *  riding through does not). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float PesterSeconds = 2.f;
+	/** The controlled ant this close to the stretch scatters the swarm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float ScatterRadius = 100.f;
+	/** A scattered swarm re-forms after this long, on the least exposed stretch of the busiest live line. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float ScatterSeconds = 60.f;
+	/** Proposal, off at 0 (the brief's rule): after a swarm makes an ant drop its piece, it is gone this long (it follows
+	 *  the piece down), then re-forms as after a scatter. Caps what one swarm can take. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
+	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 3.f;
+
+	/** Specks per swarm (the visual stream picks a number in this range). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 SpecksMin = 7;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 SpecksMax = 10;
+	/** The loose ball the specks circle in: its radius, and how high its centre hovers above the bark. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float BallRadius = 75.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float HoverHeight = 45.f;
+	/** Lowest height of a speck above the bark. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MinSpeckHeight = 25.f;
+	/** Body length and width, wing length and width (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float BodyLength = 4.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float BodyWidth = 2.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float WingLength = 4.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float WingWidth = 2.f;
+	/** Unlit vertex colours (M_Exposure draws even 0.15 near white in daylight, so keep them low). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor BodyColor = FLinearColor(0.004f, 0.004f, 0.004f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor WingColor = FLinearColor(0.07f, 0.075f, 0.08f, 0.32f);
+	/** A speck's body is never drawn narrower than this many pixels (its length twice that), so a swarm reads from 10 m
+	 *  and farther; the wings scale with it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MinBodyPixels = 6.f;
+	/** Wing glint: the wings' alpha flickers up by this at the top of a beat. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float WingGlint = 0.25f;
+	/** Circling speed scale (1 = slow, about 40 cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float CircleSpeed = 1.f;
+	/** How far the specks drift toward a laden ant inside the swarm (0 none, 1 onto it). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ChaseShare = 0.8f;
+	/** Fading out as a gust comes (sinking toward the lee), and back in (s, real time). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float FadeOutSeconds = 1.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float FadeInSeconds = 1.6f;
+	/** The wind map's hatched patch over a swarm's stretch: stripe width (cm) and its two colours. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float HatchStripe = 18.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor HatchDark = FLinearColor(0.f, 0.f, 0.f, 0.7f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor HatchLight = FLinearColor(0.11f, 0.11f, 0.12f, 0.55f);
+
+	/** The hum, placed at the swarm: volume, full within HumInner, silent at HumInner + HumFalloff (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumVolume = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumInner = 250.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumFalloff = 1400.f;
+
+	/** Guards (tier 2): the small ant on a guarded piece, as a share of the ant's size. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guards") float GuardScale = 0.33f;
+};
+
+/**
+ * Flies (N3). The schedule, where swarms sit, the pestering and the scattering are decided in ALineSystem's fixed steps
+ * (Advance), from the line routes and the wind's exposure, with no draws from the wind's or the bird's random streams,
+ * so a day's gusts and swoops come out the same with flies on and off. The visible specks, the hum and the wind map's
+ * hatched patch follow that state in Tick. A dropped piece goes through AAntPawn::BlowOff with the cause Flies.
+ */
+UCLASS()
+class ANTTREEGAME_API AFlySystem : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AFlySystem();
+
+	virtual void Tick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flies")
+	FFliesTuning Tuning;
+
+	void Init(ATreeActor* InTree, AWindSystem* InWind, ADayDirector* InDirector, ALineSystem* InLines);
+
+	/** New day (ALineSystem::StartDay). Reads the day, stage and tree mode from the director. */
+	void StartDay();
+	/** One fixed sim step (ALineSystem::StepAnts), after the ants and the bird. Acts in the Shift and the Harvest. */
+	void Advance(float Dt);
+
+	/** Leaf.FliesNow: at the next fixed step, put a swarm on line LineNumber (1-based; 0: the line passing nearest the
+	 *  controlled ant), on its least exposed stretch, or with bHere on the stretch nearest the controlled ant's spot
+	 *  (ignoring exposure; tests). Uses swarm slot 0 and ignores the day's schedule. */
+	void RequestSwarmNow(int32 LineNumber, bool bHere);
+	/** Leaf.FliesNow ant [up]: a swarm (slot 0, on no trail) over the bark at the controlled ant, centred UpCm up the bark
+	 *  from it; it stays until scattered or the day ends (look tests and screenshots). */
+	void RequestSwarmAtAnt(float UpCm);
+	/** Leaf.FliesGoto: put the controlled ant on swarm Slot's trail, Metres along the route on the nest side of its stretch,
+	 *  facing up the trail (scatter tests: then ride or walk on). With bAim the camera looks at the swarm. */
+	void DebugGoto(int32 Slot, float Metres, bool bAim);
+	/** Log a trail's exposure along its route (min, max, share in each band; Leaf.FliesInfo trail). */
+	void LogTrailExposure(int32 LineNumber) const;
+	/** Leaf.FliesRedTest: the stretch rule on a straight climb up the trunk Deg round from its windward side (0 windward,
+	 *  the red face; 180 the lee), from 2 m to 32 m: logs the exposure profile and whether a swarm would settle. */
+	void DebugRouteTest(float Deg) const;
+	/** Leaf.FliesInfo. */
+	void LogInfo() const;
+
+	/** Flies are on (bFlies) and today is a fly day. */
+	bool IsActiveToday() const { return Tuning.bFlies && bFlyDay; }
+	/** The first fly day (the day the hint shows): the colony's first day on tree FirstFlyStage, or FirstFlyDayNoOneTree. */
+	bool IsFirstFlyDay() const { return IsActiveToday() && bFirstFlyDay; }
+	/** The hint: on the first fly day, and on the first fly day of this game session (display only), while a swarm is on
+	 *  a trail. */
+	bool ShouldShowHint() const;
+	/** Line indices (into ALineSystem::GetLines) that have a swarm on them now (placed; also while a gust hides it). */
+	void GetSwarmLines(TArray<int32>& Out) const;
+	/** The colony has met the flies (one tree: from stage FirstFlyStage; else from day FirstFlyDayNoOneTree). */
+	bool HasColonyMetFlies() const;
+	/** Guards on (bFlies and bGuards). */
+	bool AreGuardsOn() const { return Tuning.bFlies && Tuning.bGuards; }
+	/** Guards: is this recruit trip guarded (0-based count of recruit departures today), at the colony's Guards level. */
+	bool IsRecruitTripGuarded(int32 TripCount) const;
+	/** Guards: scouts' pieces are guarded from level 1. */
+	bool AreScoutPiecesGuarded() const;
+
+	/** Pieces the flies made ants drop today (all ants), and how many were recruits' (those also count as recruit losses). */
+	int32 GetPiecesDropped() const { return PiecesDropped; }
+	int32 GetRecruitPiecesDropped() const { return RecruitPiecesDropped; }
+
+	static AFlySystem* Get(const UObject* WorldContext);
+
+private:
+	enum class ESwarmState : uint8 { Waiting, Present, Scattered };
+	struct FSwarm
+	{
+		ESwarmState State = ESwarmState::Waiting;
+		int32 Line = INDEX_NONE;       // index into ALineSystem::GetLines
+		int32 From = 0, To = 0;        // route indices of the stretch
+		TArray<FVector> Pts;           // the stretch, about every 20 cm (sim)
+		TArray<FVector> Normals;
+		FVector Center = FVector::ZeroVector;
+		FVector CenterN = FVector::UpVector;
+		FVector BoundsCenter = FVector::ZeroVector;
+		double BoundsRadius = 0.0;
+		float Exposure = 0.f;
+		double Until = 0.0;            // scattered: sim time it re-forms
+		int32 Serial = 0;              // bumped on every placement (the look starts afresh)
+		int32 ScatterSerial = 0;
+		bool bFixed = false;           // placed by Leaf.FliesNow ant: on no trail, never moves with one
+		// Visible (real time).
+		float VisAlpha = 0.f;
+		float VisScatter = -1.f;       // >= 0: seconds since the visible scatter began
+		FVector VisCenter = FVector::ZeroVector;
+		FVector VisN = FVector::UpVector;
+		FVector VisChase = FVector::ZeroVector;
+		float VisChaseW = 0.f;
+		int32 VisSerial = -1;
+		int32 VisScatterSerial = 0;
+		struct FSpeck { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FVector Phase = FVector::ZeroVector; FVector Freq = FVector::OneVector; float Wing = 0.f; float WingHz = 0.f; FVector Out = FVector::ZeroVector; };
+		TArray<FSpeck> Specks;
+		TWeakObjectPtr<ULeaflineAudioLoop> Hum;
+	};
+	struct FStretchPick
+	{
+		int32 Line = INDEX_NONE;
+		int32 From = 0, To = 0;
+		float Exposure = 1.f;
+	};
+
+	bool InSimPhase() const;
+	bool IsHiddenByWind() const;
+	/** Best stretch on one line (or every live line when Line is INDEX_NONE); skips stretches near other swarms. */
+	bool FindStretch(int32 Line, int32 SkipSlot, bool bPreferFreeLines, FStretchPick& Out) const;
+	bool FindStretchOnLine(int32 Line, int32 SkipSlot, FStretchPick& Out) const;
+	/** The stretch rule on any route (nest first): the lowest mean exposure window under MaxExposure, MinFromNest and
+	 *  MinFromPatch from its ends, above MinHeight, away from other swarms. Out.Line is left as it is. */
+	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	/** A line still in use: pieces left, a recruit out on it (walking out, cutting or coming home), or the scout's piece
+	 *  on its way home. A swarm leaves a line only when this ends ("its trail ran dry"). */
+	bool IsLineBusy(int32 Line) const;
+	/** The live line with the most recruits on it (more pieces left, then the lower number, on ties). */
+	int32 BusiestLiveLine(int32 SkipSlot) const;
+	void Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why);
+	/** Waiting slots try to find a stretch (start of a shift, or a re-form). */
+	void TryPlaceWaiting(const TCHAR* Why);
+	void ReForm(int32 Slot, const TCHAR* Why);
+	void Scatter(int32 Slot, const AAntPawn* By);
+	void Clear(int32 Slot);
+	void ClearAll();
+	/** Laden ants that walk home on a route: recruits walking back laden, and scouts walking home on their own. */
+	void GatherLaden(TArray<AAntPawn*>& Out) const;
+	bool IsGuarded(const AAntPawn* Ant) const;
+	double DistToStretch(const FSwarm& S, const FVector& P) const;
+	FString Describe(const AAntPawn* Ant) const;
+	void DoRequest();
+	void LogDaySummary();
+
+	// Visible.
+	void UpdateVisual(float Dt);
+	void UpdateHum(FSwarm& S, bool bShown);
+	void BuildHatch(bool bShown);
+
+	UPROPERTY(VisibleAnywhere, Category = "Flies") TObjectPtr<UProceduralMeshComponent> Mesh;
+	UPROPERTY() TObjectPtr<UMaterialInterface> SoftMaterial;
+	UPROPERTY(Transient) TObjectPtr<ATreeActor> Tree;
+	UPROPERTY(Transient) TObjectPtr<AWindSystem> Wind;
+	UPROPERTY(Transient) TObjectPtr<ADayDirector> Director;
+	UPROPERTY(Transient) TObjectPtr<ALineSystem> Lines;
+	UPROPERTY(Transient) TArray<TObjectPtr<ULeaflineAudioLoop>> HumRefs;
+
+	// Sim.
+	FRandomStream Rand;
+	TArray<FSwarm> Swarms;
+	TMap<TWeakObjectPtr<AAntPawn>, float> Dwell;
+	/** Laden ants already logged passing a swarm the current gust hides. */
+	TSet<TWeakObjectPtr<AAntPawn>> HiddenSeen;
+	double Clock = 0.0;
+	int32 Day = 1;
+	int32 Seed = 0;
+	bool bFlyDay = false;
+	bool bFirstFlyDay = false;
+	bool bHintDay = false;
+	int32 SwarmsToday = 0;
+	int32 LastShifts = 0;
+	bool bWasHidden = false;
+	int32 Placements = 0;
+	int32 Scatters = 0;
+	int32 PiecesDropped = 0;
+	int32 RecruitPiecesDropped = 0;
+	int32 GuardedPasses = 0;
+	int32 HiddenPasses = 0;
+	int32 QuickPasses = 0;
+	bool bSummaryLogged = false;
+	bool bRequest = false;
+	int32 RequestLine = 0;
+	bool bRequestHere = false;
+	bool bRequestAtAnt = false;
+	float RequestUp = 0.f;
+
+	// Visible.
+	FRandomStream VisRand;
+	bool bHatchShown = false;
+	uint32 HatchKey = 0;
+	int32 BuiltQuads = 0;
+	int32 LastUsedQuads = 0;
+	FVector LastCamPos = FVector::ZeroVector;
+	float HatchFade = 0.f;
+};

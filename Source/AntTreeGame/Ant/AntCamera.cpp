@@ -198,6 +198,9 @@ void AAntCamera::Tick(float DeltaTime)
 	}
 	if (!bHasSnapped) Snap();
 	if (!Tree.IsValid()) Tree = ATreeActor::Get(this);
+	// Knot dents (Leaf.KnotDents): the camera keeps clear of the bark as drawn, which has no dent (the ant walks in it).
+	FTreeField::FNoDentsScope NoDents(Tree.IsValid() ? &Tree->GetField() : nullptr);
+	FTreeField::FNoDentsScope NoDentsVisual(Tree.IsValid() && &Tree->GetVisualField() != &Tree->GetField() ? &Tree->GetVisualField() : nullptr);
 
 	const UAntMovementComponent* M = T->GetAntMovement();
 	const double Dt = FMath::Min(DeltaTime, 0.1f);
@@ -333,7 +336,10 @@ void AAntCamera::Tick(float DeltaTime)
 		// Eased in over a ride; gone within about a quarter of a second once it ends (the ant then slows to a walk).
 		RideLead = FMath::VInterpTo(RideLead, LeadWant, (float)Dt, M->IsRampedRide() ? 4.f : 12.f);
 	}
-	const FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
+	FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
+	// A shelter knot's dent (Leaf.KnotDents): the camera keeps to the bark's line over it instead of dipping with the ant
+	// (the dent is a few cm deep and a few tens wide; dipping read as a jolt at ride speed). Zero away from dents.
+	if (Tree.IsValid() && Tree->AreKnotDentsActive()) Goal += AntUp * Tree->GetField().DentOffset(AntPos);
 	SpringDamp(Focus, FocusVelocity, Goal, bCinematic ? Omega * 0.4 : Omega, Dt);
 
 	const FTreeField* Field = Tree.IsValid() ? &Tree->GetField() : nullptr;
