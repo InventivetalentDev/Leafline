@@ -4,12 +4,15 @@
 # turn comes 8 to 14 s later), the idle switched off and on (A/B), then the scout on the trunk with a piece (head still,
 # antennae working). Calm wind, no bird. Needs a checkout whose binaries have the P7 code and whose content has M_Ant3
 # (and SM_Ant3): after main's merge and asset build, ROOT=D:/UnrealProjects/AntTreeGame.
-# Usage: ROOT=<tree> Tools/idle_shots.sh <label>. Files Saved/RefShots/<label>/NN-<what>.png; the idle values are in
-# the log (AntIdle trace lines), summarised at the end.
+# MODE close (second argument): boom 30, a groom and a head turn forced at known times (Leaf.Tune idle), then a grip
+# (no idle while gripping) and the laden ant standing on the trunk during an orbit (head level, antennae moving).
+# Usage: ROOT=<tree> Tools/idle_shots.sh <label> [nest|close]. Files Saved/RefShots/<label>/NN-<what>.png; the idle
+# values are in the log (AntIdle trace lines), summarised at the end.
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
-LABEL=${1:?usage: idle_shots.sh <label>}
+LABEL=${1:?usage: idle_shots.sh <label> [nest|close]}
+MODE=${2:-nest}
 SEED=${SEED:-517192}
 WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
@@ -18,17 +21,34 @@ LOG=$ROOT/Saved/Logs/IdleShots.log
 mkdir -p "$SHOTDIR" "$OUT"
 STEPS=(
  "0|Leaf.ResetSave" "0.1|Leaf.StartDay 1 $SEED" "0.2|Leaf.Bird 0" "0.3|Leaf.Tune wind CalmMin 400"
- "0.4|Leaf.Tune wind CalmMax 400" "0.5|Leaf.Tune wind StreakCount 0" "0.6|Leaf.Cues 0" "0.7|Leaf.Tune cam BoomLength 60"
- "1|Leaf.AntIdle spawn 2" "1.2|Leaf.AntIdle log 60" "1.5|Leaf.AntIdle"
+ "0.4|Leaf.Tune wind CalmMax 400" "0.5|Leaf.Tune wind StreakCount 0" "0.6|Leaf.Cues 0"
 )
 VIEWS=()
-for k in $(seq 0 25); do
-	STEPS+=("$((3 + k))|HighResShot 1"); VIEWS+=("nest-$(printf %02d $((3 + k)))s")
-done
-STEPS+=("29.5|Leaf.AntIdle 0" "31|HighResShot 1" "32|Leaf.AntIdle 1" "36|HighResShot 1"
- "37|Leaf.Teleport 0 0.12" "37.5|Leaf.Carry 0.5" "38|Leaf.Aim up 20" "43|HighResShot 1" "45|HighResShot 1" "47|HighResShot 1"
- "48|Leaf.AntIdle" "49|Leaf.QuitAfter 1")
-VIEWS+=(nest-idle-off nest-idle-on trunk-carry-1 trunk-carry-2 trunk-carry-3)
+if [ "$MODE" = close ]; then
+	# The ant stands from about 2 s (after the day card), the idle fades in at about 4 s; the first event 3 s later (a
+	# groom, about 7 to 10.2 s), the next 3 s after it (a head turn, about 13.3 to 15.9 s), then no more events (times
+	# measured on 27 Nov; they shift with the day start by up to a second). Then a grip (no idle) and the laden ant on
+	# the trunk during an orbit (head level, antennae moving). The cut (no idle) shows in the trace.
+	STEPS+=("0.7|Leaf.Tune cam BoomLength 30" "0.8|Leaf.Tune idle EventMinSeconds 3" "0.9|Leaf.Tune idle EventMaxSeconds 3.01"
+	 "1|Leaf.Tune idle GroomShare 1" "1.1|Leaf.AntIdle spawn 2" "1.2|Leaf.AntIdle log 45" "1.5|Leaf.AntIdle"
+	 "3|Leaf.Aim trunk -35" "5.5|HighResShot 1" "7.6|HighResShot 1" "8.2|HighResShot 1" "8.8|HighResShot 1" "9.4|HighResShot 1"
+	 "11|Leaf.Tune idle GroomShare 0" "14|HighResShot 1" "14.3|Leaf.Tune idle EventMinSeconds 100"
+	 "14.4|Leaf.Tune idle EventMaxSeconds 101" "14.6|HighResShot 1" "15.2|HighResShot 1"
+	 "17|Leaf.Hold grip 5" "19|HighResShot 1" "21|HighResShot 1" "24.5|HighResShot 1"
+	 "26|Leaf.Teleport 0 0.05" "26.5|Leaf.Carry 0.5" "27|Leaf.Shot orbit 12" "31|HighResShot 1" "33.5|HighResShot 1" "36|HighResShot 1"
+	 "40|Leaf.AntIdle" "41|Leaf.QuitAfter 1")
+	VIEWS=(idle-5.5s groom-7.6s groom-8.2s groom-8.8s groom-9.4s turn-14s turn-14.6s turn-15.2s grip-19s grip-21s after-grip-24.5s
+	 laden-orbit-31s laden-orbit-33.5s laden-orbit-36s)
+else
+	STEPS+=("0.7|Leaf.Tune cam BoomLength 60" "1|Leaf.AntIdle spawn 2" "1.2|Leaf.AntIdle log 60" "1.5|Leaf.AntIdle")
+	for k in $(seq 0 25); do
+		STEPS+=("$((3 + k))|HighResShot 1"); VIEWS+=("nest-$(printf %02d $((3 + k)))s")
+	done
+	STEPS+=("29.5|Leaf.AntIdle 0" "31|HighResShot 1" "32|Leaf.AntIdle 1" "36|HighResShot 1"
+	 "37|Leaf.Teleport 0 0.12" "37.5|Leaf.Carry 0.5" "43|HighResShot 1" "45|HighResShot 1" "47|HighResShot 1"
+	 "48|Leaf.AntIdle" "49|Leaf.QuitAfter 1")
+	VIEWS+=(nest-idle-off nest-idle-on trunk-carry-1 trunk-carry-2 trunk-carry-3)
+fi
 CMDS=""
 for s in "${STEPS[@]}"; do
 	t=${s%%|*}; c=${s#*|}
