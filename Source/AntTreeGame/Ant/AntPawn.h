@@ -81,10 +81,10 @@ struct FAntIdleTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapIntervalMax = 1.8f;
 	/** One tap, down and up. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapSeconds = 0.4f;
-	/** Pitch at the bottom of a tap with SM_Ant3: the club reaches the bark (2 mm above it on flat bark, make_ant.py check). */
+	/** Pitch at the bottom of a tap with SM_Ant3: the club comes within 0.1 to 0.4 cm of flat bark (make_ant.py check). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapPitchDeg = 50.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapFlexDeg = 0.f;
-	/** The same with SM_Ant2, whose short antennae cannot reach the bark: a dip that stops about 2 cm above it. */
+	/** The same with SM_Ant2, whose short antennae cannot reach the bark: a dip that stops 1.6 to 1.8 cm above it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapPitchShortDeg = 62.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapFlexShortDeg = -15.f;
 
