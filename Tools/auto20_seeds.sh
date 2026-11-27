@@ -73,7 +73,7 @@ parse() {
 	/^AutoPlay: bought Grip level [0-9]+/ { g = $0; sub(/^AutoPlay: bought Grip level /, "", g); gl = g + 0; next }
 	/^Leaf\.TestLines: [0-9]+ of [0-9]+ lines laid \(size / { if (!(cur in sz)) { z = $0; sub(/.*\(size /, "", z); sz[cur] = z + 0; glv[cur] = gl } next }
 	/^AutoPlay: day [0-9]+ cut size [0-9.]+, arc / { a = $0; sub(/^AutoPlay: day /, "", a); ad = a + 0; sub(/.*, arc /, "", a); arcg[ad] = a + 0; next }
-	/^AutoPlay: day [0-9]+ safe cut / { v = $0; sub(/^AutoPlay: day [0-9]+ safe cut /, "", v); safe[cur] = v + 0; nsafe++; ssafe += v + 0; next }
+	/^AutoPlay: day [0-9]+ safe cut / { v = $0; sub(/^AutoPlay: day [0-9]+ safe cut /, "", v); safe[cur] = v + 0; nsafe++; ssafe += v + 0; rk = $0; if (sub(/.*\(risk /, "", rk)) riskl[cur] = rk + 0; next }
 	/^AutoPlay: end card after [0-9]+ days/ { e = $0; sub(/^AutoPlay: end card after /, "", e); endcard = e + 0; next }
 	/^AutoPlay: day [0-9]+ ended normally/ { ended++; next }
 	/^AutoPlay: day [0-9]+ has not ended/ { stuck++; next }
@@ -85,8 +85,11 @@ parse() {
 			wr += windr[d]; br += birdr[d]; ww += windw[d]; rs += resc[d]
 			if (windr[d] >= 5 && windr[d] > home[d]) { wipe++; wdays = wdays (wdays == "" ? "" : " ") d }
 			# The cut arc: its ratio and label for the day.
-			R = -1
+			R = -1; labf = ""
 			if (d in arcg) { R = arcg[d]; ngame++ }
+			# A safe cut is under the amber edge by construction (the game compared the exact ratio; the logged risk has two
+			# decimals), unless even the smallest cut was not.
+			else if ((d in safe) && (d in riskl)) { R = riskl[d]; if (safe[d] > 0.081) labf = "S"; ngame++ }
 			else if (d in sz && (tr[d] in gm) && (d in dt)) {
 				pk = 0.22 * gm[tr[d]] * (1 + 0.06 * (dt[d] - 1))
 				if ((d in pkl) && (pk - pkl[d] > 0.0051 || pkl[d] - pk > 0.0051)) { pk = pkl[d]; mism++ }
@@ -94,7 +97,7 @@ parse() {
 				R = pk * (1 + (D / 40) ^ 2) / gmul[glv[d] + 1]
 				nform++
 			}
-			lab = R < 0 ? "-" : (R >= 1 ? "B" : (R >= 0.6 ? "R" : "S"))
+			lab = labf != "" ? labf : (R < 0 ? "-" : (R >= 1 ? "B" : (R >= 0.6 ? "R" : "S")))
 			if (lab != "-") { nl[lab]++; hl[lab] += haul[d]; wl[lab] += windr[d] }
 			printf "D\t%s\t%s\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", scen, seed, d, (d in seen) ? sprintf("%.1f", haul[d]) : "-", windr[d], birdr[d], windw[d], resc[d], home[d], lost[d], (d in safe) ? sprintf("%.2f", safe[d]) : "-", R < 0 ? "-" : sprintf("%.3f", R), lab
 		}
