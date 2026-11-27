@@ -7,12 +7,12 @@
 #   right after the day starts, comma-separated (e.g. "Leaf.Fillets 1 -1 -1 -1 80" for the ground fillet).
 # Files: Saved/RefShots/seam-<label>-<view>.png (2560x1440). The editor must be closed: runs go through the Unreal lock.
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: seam_shots.sh <label> [bark] [extra commands]}
 BARK=${2:-1}
 EXTRA=${3:-}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 mkdir -p "$SHOTDIR" "$OUT"
@@ -32,7 +32,8 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" seamshots.XXXX)
 sleep 1
-(cd /mnt/c && timeout 300 "$MAIN/Scripts/unreal-lock.sh" seam-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" SeamShots.log "$CMDS" "-LeafSlot=SeamShot -unattended" >/dev/null 2>&1)
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 300 "$HERE/Scripts/unreal-lock.sh" seam-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" SeamShots.log "$CMDS" "-LeafSlot=SeamShot -unattended" >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" -printf '%T@ %p\n' | sort -n | cut -d' ' -f2-); do
 	[ $i -ge ${#VIEWS[@]} ] && break
