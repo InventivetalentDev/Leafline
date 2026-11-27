@@ -498,7 +498,7 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 			const float Chance = FMath::Lerp(Tuning.BaseRecruitChance, Tuning.MaxRecruitChance, MandiblesLevel01());
 			bClean = AutoCutCleanRoll < FMath::Clamp(Chance, 0.f, 1.f);
 		}
-		else
+		else if (!bAnimate || IsPlayerControlled())
 		{
 			FCutVeinWindows Windows;
 			BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, Leaf, Cap, Windows);

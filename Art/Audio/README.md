@@ -15,6 +15,7 @@ The in-game volumes are set in `FWindTuning` (`Source/AntTreeGame/World/WindSyst
 | `leaves_rustle_loop.wav` | Canopy rustle, stereo | 10000 ms | loop | -12.0 | -34.2 | WEAK: match 'rustling leaves' z +2.5 (was +1.8; plausible); nearest 'a small animal running through grass' z +2.5 |
 | `cut_loop.wav` | Mandible sawing on leaf | 1500 ms | loop | -10.0 | -21.6 | match 'rasping sawing through a leaf' z +2.6 (was +1.0; plausible, rank #5/322); nearest 'a snare roll' z +3.3 |
 | `cut_done.wav` | Fragment tears free | 600 ms | one-shot | -9.0 | -30.3 | WEAK: match 'paper tearing' z +1.6 (was -0.3; still no match); nearest 'crisp hi-hats' z +4.2 |
+| `cut_clean.wav` | Clean cut confirmation | 240 ms | one-shot | -9.0 | n/a (short) | describe: 'a wooden block hit' z +3.2 and 'a success chime' z +2.7. A/B with `cut_done` gives cosine 0.37. |
 | `pickup.wav` | Soft confirmation on lift | 500 ms | one-shot | -13.0 | -25.7 | not matched |
 | `send_home.wav` | Warm 3-note cue G4-E5-C6 | 900 ms | one-shot | -11.0 | -20.8 | not matched |
 | `shift_whoosh.wav` | Camera glide to next ant | 1000 ms | one-shot | -10.0 | -19.5 | match 'whoosh': strong, z +3.3 |
