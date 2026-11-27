@@ -166,3 +166,5 @@ Assumptions and limits:
 | By hand, per-day richness as in the original by-hand model | 5 → 5 | 18.57 → 18.57 | 95.23 → 102.37 |
 
 The existing milestones stay in place. With the 40 m height curve applied to the by-hand model as well, it already takes 29.80 min at 0% and takes 29.76 min at 50%. The 50% assumption leaves its end-card day at 8.
+
+In `auto20`, P5 with the switch off reproduced the 27 Nov M8 baseline's haul on every day. The switch-on run hauled **2,114.98** versus **1,497.19** (+41.3%) and reached the end card on day 7 versus day 8. Both runs completed all 20 days with no rescues or Fatal lines. P5 moved to the third tree a day sooner and encountered different winds on days 16 and 18. Those two days produced 479.1 of the additional haul. The switch defaults off pending the owner's merge decision.
