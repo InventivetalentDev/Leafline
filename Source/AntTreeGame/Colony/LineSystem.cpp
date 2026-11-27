@@ -133,7 +133,10 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	}
 	for (const FColonyLine& Existing : Lines)
 	{
-		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 1.0))
+		// Only a line still waiting for this scout's piece is this cut's: once its piece was lost (dropped as bait, blown
+		// off) or delivered, a cut on the same leaf from the same spot is a new piece with a line of its own.
+		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 1.0) &&
+			Existing.bScoutPieceInFlight)
 		{
 			return; // this cut already has its line
 		}

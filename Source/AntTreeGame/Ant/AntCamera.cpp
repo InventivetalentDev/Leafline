@@ -122,8 +122,11 @@ void AAntCamera::SetTarget(AAntPawn* NewTarget, bool bGlide)
 	}
 	else
 	{
-		GlideRemaining = Tuning.GlideTime;
+		GlideRemaining = bQuickGlideNext ? Tuning.PromptGlideTime : Tuning.GlideTime;
+		GlideOmega = bQuickGlideNext ? Tuning.PromptGlideFrequency : Tuning.GlideFrequency;
+		if (bQuickGlideNext) UE_LOG(LogLeafline, Log, TEXT("Camera: quick glide to the new ant (%.2f s)"), GlideRemaining);
 	}
+	bQuickGlideNext = false;
 }
 
 void AAntCamera::Snap()
@@ -311,7 +314,7 @@ void AAntCamera::Tick(float DeltaTime)
 	if (GlideRemaining > 0.f)
 	{
 		GlideRemaining -= Dt;
-		Omega = Tuning.GlideFrequency;
+		Omega = GlideOmega;
 	}
 	// A trail ride at speed (FAntMoveTuning::bRideRamp): the spring trails the ant by 2v / omega, so the look-at point
 	// leads the ant by the lag of the speed above RideSpeed (RideLeadComp), eased; zero without the ramp.

@@ -91,8 +91,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Trail")
 	float YesterdayGlow = 0.3f;
 
-	int32 StartPath(const FVector& Pos, const FVector& Normal);
-	void AddPoint(int32 Path, const FVector& Pos, const FVector& Normal);
+	/** bDraw false: the point is part of the path (rides, routes home) but never drawn or counted in the trail laid (a
+	 *  copy of an existing route, ADayDirector::TakeOver). */
+	int32 StartPath(const FVector& Pos, const FVector& Normal, bool bDraw = true);
+	void AddPoint(int32 Path, const FVector& Pos, const FVector& Normal, bool bDraw = true);
 	void ClearAll();
 
 	// Yesterday's trails (one tree per stage): at day end today's routes are kept; the next day they load as one faint,

@@ -382,7 +382,9 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Watched = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const float CX = Canvas->ClipX * 0.5f, Y = Canvas->ClipY * 0.3f;
-	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f)
+	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
+	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
+		!D->IsWatchingReturning(Watched))
 	{
 		DrawTextPanel(FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1),
 			CX, Y, TextColor, SecondaryText(Scale), Scale);
@@ -1303,15 +1305,21 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-		const bool bCanDrop = Bird && Bird->CanDrop(Ant);
-		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it.
+		// A scout walking home by itself that the player watches (FDayTuning::bShiftWalksOn): the drop takes it over first.
+		const bool bWatched = D && D->IsWatchingReturning(Ant);
+		const bool bCanDrop = Bird && (Bird->CanDrop(Ant) || (bWatched && Ant->IsCarrying() && Bird->IsBaitOn() && Bird->IsPresent()));
+		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it. Shown with
+		// the fall message too, since it is the one that cannot wait.
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
-		if (S == EAntState::Falling) Prompt = TEXT("Blown off! The piece is lost");
+		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
+			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
+			: FString(TEXT("Blown off! The piece is lost"));
 		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		else if (Bird && Bird->IsDivingAt(Ant) && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
-		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
+		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting || (bWatched && S == EAntState::Returning)))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
 		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
+		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
 		// Only with a piece (carried or being cut) is there something to lose: without one the wind panel's warning is enough.
 		else if (bGustSoon && (Ant->IsCarrying() || Ant->IsCutting()) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
@@ -1324,7 +1332,9 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		}
 		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
 		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
-		else if (S == EAntState::Returning) Prompt = TEXT("Heading home on the trail.   {Cycle}: switch ant");
+		else if (S == EAntState::Returning) Prompt = bWatched
+			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
+			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")

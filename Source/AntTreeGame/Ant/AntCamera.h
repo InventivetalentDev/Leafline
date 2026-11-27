@@ -33,6 +33,9 @@ struct FAntCameraTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float FollowFrequency = 8.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GlideFrequency = 3.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GlideTime = 1.f;
+	/** The quick glide of a shift made from the bird's prompt (Game Off P1): the dive is short. About 0.4 s to settle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float PromptGlideTime = 0.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float PromptGlideFrequency = 12.f;
 	/** -65 and 80 since the owner's playtest (13 Nov evening, were -80 and 60): looking up stopped too soon on big wood,
 	 *  where the camera's up follows the bark, and looking nearly straight down went through the wood above the ant. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float PitchMin = -65.f;
@@ -133,6 +136,8 @@ public:
 
 	/** Follow a new ant. With bGlide the camera eases over instead of cutting. */
 	void SetTarget(AAntPawn* NewTarget, bool bGlide);
+	/** The next glide (SetTarget) is the quick one (PromptGlideTime, PromptGlideFrequency). */
+	void RequestQuickGlide() { bQuickGlideNext = true; }
 	AAntPawn* GetTarget() const { return Target.Get(); }
 
 	/** Yaw (X) and pitch (Y) in degrees, applied on the next tick. */
@@ -196,6 +201,8 @@ private:
 	FVector FocusVelocity = FVector::ZeroVector;
 	float CurrentBoom = 220.f;
 	float GlideRemaining = 0.f;
+	float GlideOmega = 3.f;
+	bool bQuickGlideNext = false;
 	FVector2D PendingLook = FVector2D::ZeroVector;
 	float WanderTimer = 0.f;
 	float WanderSign = 1.f;
