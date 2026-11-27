@@ -334,12 +334,12 @@ Deadline Tue 1 Dec 22:37 CET. Content freeze Sun 29 Nov 22:00. Every gameplay ch
   - Baseline `auto20hold` (hold240, log `Saved/Logs/TreeTest-auto20hold-base1127.log`, 664 s): 20 days ended, **1447.4 hauled**, end card after **8 days**, 0 rescues, no Fatal lines; the bird **20 swoops, 12 pieces knocked off** (7 of them recruits'), 8 missed, none held by gripping, no bait taken.
 - Known late-game issue (overseer, 27 Nov): in the baseline auto20, days 16 and 18 (tree 3, after the end card) lose every recruit piece to gusts. Left for now. After N1 and P2 merge: log peak force, exposure along the lines and piece size on those days; if a careful line (lee side, smallest piece) still loses everything, the overseer caps gust growth on tree 3; if only AutoPlay's lines lose, it stays.
 - [ ] Sunday evening: auto20 and auto20hold on the merged set (P2, P5, N1, N3 on together); milestone days must stay 1 / 6 / 8 (or the model inside 15 to 20 minutes). Report the sum, not only each package.
-- [ ] Sounds generated while earshot was down, to be checked with earshot once it is reconnected: (none yet).
+- [ ] Sounds generated while earshot was down, to be checked with earshot once it is reconnected: `cut_clean` (P5).
 - [ ] P1 Shift to any ant (`bShiftToReturning`)
 - [ ] P2 Short routes for recruits (`bShortLines`)
 - [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`)
 - [ ] P4 The bird hunts where the colony worked (`bHuntOldLines`)
-- [ ] P5 Clean cuts (`bCleanCut`)
+- [ ] P5 Clean cuts (`bCleanCut`): merged b3e0bf7, default off. auto20 on 2114.98 (+41%, end card day 7; 479 of it from the two gust days), off identical to baseline; model at 50% clean 19.4 min. Waits on the overseer and the owner's play.
 - [ ] P6 Faster trail rides
 - [ ] P7 Idle ant
 - [ ] P8 Controls where trunk meets branch (measure first; owner plays before merge)
