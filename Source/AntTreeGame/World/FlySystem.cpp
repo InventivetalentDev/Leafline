@@ -99,6 +99,7 @@ void AFlySystem::StartDay()
 	if (IsActiveToday() && !bSummaryLogged) LogDaySummary();
 	ClearAll();
 	Dwell.Reset();
+	HiddenSeen.Reset();
 	for (FSwarm& S : Swarms)
 	{
 		if (ULeaflineAudioLoop* L = S.Hum.Get()) L->Stop();
@@ -638,8 +639,8 @@ void AFlySystem::DoRequest()
 void AFlySystem::LogDaySummary()
 {
 	bSummaryLogged = true;
-	UE_LOG(LogLeafline, Log, TEXT("Flies: day %d summary: %d swarm placements, %d scattered, %d pieces dropped (%d recruits', %d scouts'), %d guarded pieces passed"),
-		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses);
+	UE_LOG(LogLeafline, Log, TEXT("Flies: day %d summary: %d swarm placements, %d scattered, %d pieces dropped (%d recruits', %d scouts'), %d guarded pieces passed, %d laden ants passed while a gust hid the swarm"),
+		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses, HiddenPasses);
 }
 
 void AFlySystem::LogInfo() const
@@ -712,13 +713,31 @@ void AFlySystem::Advance(float Dt)
 
 	bool bAnyPresent = false;
 	for (const FSwarm& S : Swarms) bAnyPresent |= S.State == ESwarmState::Present;
-	const bool bHidden = IsHiddenByWind();
-	if (bHidden != bWasHidden)
+	const bool bGustHidden = IsHiddenByWind();
+	if (bGustHidden != bWasHidden)
 	{
-		bWasHidden = bHidden;
-		if (bAnyPresent) UE_LOG(LogLeafline, Verbose, TEXT("Flies: %s"), bHidden ? TEXT("a gust is coming: the swarms sink out of sight") : TEXT("calm again: the swarms are back"));
+		bWasHidden = bGustHidden;
+		HiddenSeen.Reset();
+		if (bAnyPresent) UE_LOG(LogLeafline, Log, TEXT("Flies: %s"), bGustHidden ? TEXT("a gust is coming: the swarms sink out of sight") : TEXT("calm again: the swarms are back"));
 	}
-	if (!bAnyPresent || bHidden)
+	if (bAnyPresent && bGustHidden)
+	{
+		// A laden ant passing a swarm the gust hides goes by freely (logged once per ant and gust, for the tests).
+		TArray<AAntPawn*> Passing;
+		GatherLaden(Passing);
+		for (AAntPawn* A : Passing)
+		{
+			for (int32 i = 0; i < Swarms.Num(); ++i)
+			{
+				if (Swarms[i].State != ESwarmState::Present || HiddenSeen.Contains(A)) continue;
+				if (DistToStretch(Swarms[i], A->GetAntMovement()->GetSurfacePosition()) >= Tuning.PesterRadius) continue;
+				HiddenSeen.Add(A);
+				++HiddenPasses;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes swarm %d's stretch with its piece while a gust hides the swarm"), *Describe(A), i);
+			}
+		}
+	}
+	if (!bAnyPresent || bGustHidden)
 	{
 		Dwell.Reset();
 		return;
@@ -828,7 +847,7 @@ void AFlySystem::UpdateVisual(float Dt)
 	const FVector CamPos = bCam ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
 	const double Now = World ? World->GetTimeSeconds() : 0.0;
 	const bool bPhase = InSimPhase() && Tuning.bFlies;
-	const bool bHidden = IsHiddenByWind();
+	const bool bGustHidden = IsHiddenByWind();
 	FVector Lee = Wind ? Wind->GetDirection().GetSafeNormal() : FVector::ForwardVector;
 
 	TArray<AAntPawn*> Laden;
@@ -909,11 +928,11 @@ void AFlySystem::UpdateVisual(float Dt)
 			S.VisScatter += Dt;
 			Target = 0.f;
 		}
-		else if (bPlaced && bPhase && !bHidden)
+		else if (bPlaced && bPhase && !bGustHidden)
 		{
 			Target = 1.f;
 		}
-		else if (bPlaced && bPhase && bHidden)
+		else if (bPlaced && bPhase && bGustHidden)
 		{
 			// A gust: the ball sinks toward the bark's lee and fades.
 			CenterTarget = S.Center + N * (Tuning.MinSpeckHeight * 0.3f) + LeeOnBark * 60.f;
@@ -925,7 +944,7 @@ void AFlySystem::UpdateVisual(float Dt)
 		// Drift toward a laden ant inside the swarm (the nearest one).
 		float ChaseW = 0.f;
 		FVector Chase = S.VisCenter;
-		if (bPlaced && !bHidden && S.VisScatter < 0.f)
+		if (bPlaced && !bGustHidden && S.VisScatter < 0.f)
 		{
 			double Best = Tuning.PesterRadius + 60.0;
 			for (AAntPawn* A : Laden)
@@ -967,7 +986,7 @@ void AFlySystem::UpdateVisual(float Dt)
 				Want = Ball + Off * R;
 				// Never below MinSpeckHeight over the bark plane at the stretch (the sinking ball goes lower).
 				const double H = FVector::DotProduct(Want - S.Center, N);
-				const double Floor = bHidden ? 3.0 : Tuning.MinSpeckHeight;
+				const double Floor = bGustHidden ? 3.0 : Tuning.MinSpeckHeight;
 				if (H < Floor) Want += N * (Floor - H);
 			}
 			const FVector Prev = K.Pos;

@@ -239,6 +239,8 @@ private:
 	FRandomStream Rand;
 	TArray<FSwarm> Swarms;
 	TMap<TWeakObjectPtr<AAntPawn>, float> Dwell;
+	/** Laden ants already logged passing a swarm the current gust hides. */
+	TSet<TWeakObjectPtr<AAntPawn>> HiddenSeen;
 	double Clock = 0.0;
 	int32 Day = 1;
 	int32 Seed = 0;
