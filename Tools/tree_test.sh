@@ -16,6 +16,8 @@
 #   auto20hold / recoffhold   auto20 / recoff with AutoPlay's hold<S> (HOLD, default 240): the last scout stays out with its
 #              piece for S sim seconds of shift, so the bird (only active in shifts) has time to act (docs/briefs/bird.md);
 #              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives)
+#   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
+#              that day, as a careful player does, instead of a random size
 #   offauto    one tree off, twenty days        offrecoff   one tree and recruits off, twenty days
 #   v2         a copy of a real version-2 save (Saved/SaveGames/TreeTestV2.sav.orig) loads and plays a day (test 8)
 #   shots      screenshots: move card, stripped bough, faint trails
@@ -23,7 +25,7 @@
 # SEED=<n> runs a fresh colony on that base seed (Leaf.Tune day BaseSeed <n> before Leaf.ResetSave; 1112 is the shipped
 # default): every stage's tree, and with it the wind, the bird and AutoPlay's lines, come from it. The save slot becomes
 # TreeTestS<n> and the log TreeTest-<scenario>-s<n>.log, so runs on several seeds can share a checkout and run at once.
-# Meant for auto20 / auto20hold (Tools/auto20_seeds.sh runs a set of seeds); scenarios that pass a tree seed ignore it.
+# Meant for auto20 / auto20hold / auto20safe (Tools/auto20_seeds.sh runs a set of seeds); scenarios that pass a tree seed ignore it.
 # The log is Saved/Logs/TreeTest-<scenario>.log; a summary of the Leafline lines is printed.
 set -u
 # ROOT (a worktree, say) runs that tree's binaries and content; the lock stays machine-wide. PRE: commands run first
@@ -42,6 +44,7 @@ case "$SCEN" in
 	midquit)   CMDS="Leaf.Delay 1 Leaf.StartDay ${DAYN:-3},Leaf.Delay 3 Leaf.TestLines 3 0.6 climb 5,Leaf.Delay 6 Leaf.TreeReport mid-day"; T=${2:-20} ;;
 	strip)     CMDS="$FRESH,Leaf.Delay 3 Leaf.TreeReport before,Leaf.Delay 4 Leaf.Strip 40,Leaf.Delay 5 Leaf.TreeReport stripped,Leaf.Delay 7 Leaf.Move,Leaf.Delay 10 Leaf.TreeReport moved"; T=${2:-30} ;;
 	auto20)    CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
+	auto20safe) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report safecut quit"; T=${2:-2400} ;;
 	auto20hold) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report hold${HOLD:-240} ${HOLDGRIP:-} quit"; T=${2:-3000} ;;
 	recoffhold) CMDS="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 0,Leaf.StartDay 1,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy report hold${HOLD:-240} quit"; T=${2:-3000} ;;
 	moves)     CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 7 3 skip buy report give100 quit"; T=${2:-900} ;;
