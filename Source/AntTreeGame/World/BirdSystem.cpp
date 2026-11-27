@@ -489,8 +489,16 @@ bool ABirdSystem::FindApproach(const FVector& T, const FVector& N, float Gap, FV
 		(N - W).GetSafeNormal(), (-W).GetSafeNormal2D(), N, (N - W + FVector(0, 0, 0.7)).GetSafeNormal(), (N + FVector(0, 0, 0.8)).GetSafeNormal(), FVector::UpVector
 	};
 	OutDir = N;
-	for (const FVector& D : Cands)
+	// bDiveFromAbove: never up from below. A way in under MinDiveAngle is raised to it, keeping its compass direction.
+	const float MinZ = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Tuning.MinDiveAngle, -89.f, 89.f)));
+	for (FVector D : Cands)
 	{
+		if (Tuning.bDiveFromAbove && D.Z < MinZ)
+		{
+			const FVector H = D.GetSafeNormal2D();
+			if (H.IsNearlyZero()) continue;
+			D = H * FMath::Sqrt(1.f - MinZ * MinZ) + FVector(0.f, 0.f, MinZ);
+		}
 		if (D.IsNearlyZero() || FVector::DotProduct(D, N) < 0.15f) continue;
 		if (IsCorridorClear(Pp, D))
 		{

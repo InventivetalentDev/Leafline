@@ -87,6 +87,13 @@ struct FBirdTuning
 	/** The circle stands out from the trunk beyond the area, leaning this much toward upwind (0 straight out; the dive
 	 *  still comes in along its own clear corridor). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntCircleUpwind = 0.35f;
+	/** P4, cover (Leaf.Tune bird bDiveFromAbove): the bird comes down to its pass, never up from below. Ways in less than
+	 *  MinDiveAngle degrees above the horizon are raised to it (same compass direction) before the wood check, so bark that
+	 *  faces down more than about 81 - MinDiveAngle degrees (a way in must leave the bark at 81 degrees or less) is covered
+	 *  by its own branch, as is any ant whose raised way in runs into wood. Off: any way in that leaves the bark, also from
+	 *  below, as before 27 Nov. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bDiveFromAbove = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float MinDiveAngle = 20.f;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
