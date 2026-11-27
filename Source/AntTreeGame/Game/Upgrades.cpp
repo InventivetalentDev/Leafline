@@ -15,8 +15,9 @@ namespace
 	const float MilestonesWithRecruits[] = { 20.f, 95.f, 240.f };
 	const float MilestonesByHand[] = { 5.f, 30.f, 80.f };
 	// One tree per stage (FDayTuning::bOneTree). With recruits: variant B of docs/economy.md (recruits from day 1 and
-	// RichnessHeightScale 40, the owner's choice of 15 Nov; 25 / 155 / 270 went with the linear richness curve).
-	const float MilestonesOneTreeWithRecruits[] = { 25.f, 190.f, 335.f };
+	// RichnessHeightScale 40, the owner's choice of 15 Nov; 25 / 155 / 270 went with the linear richness curve). Milestone 1
+	// 20 since 27 Nov (overseer): a careful first day (auto20safe) hauls 21 to 25 and should end on it.
+	const float MilestonesOneTreeWithRecruits[] = { 20.f, 190.f, 335.f };
 	const float MilestonesOneTreeByHand[] = { 5.f, 60.f, 95.f };
 	static_assert(UE_ARRAY_COUNT(Table) == LeaflineUpgrades::Count);
 	static_assert(UE_ARRAY_COUNT(Costs) == LeaflineUpgrades::MaxLevel);

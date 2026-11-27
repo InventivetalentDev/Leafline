@@ -16,10 +16,16 @@
 #   auto20hold / recoffhold   auto20 / recoff with AutoPlay's hold<S> (HOLD, default 240): the last scout stays out with its
 #              piece for S sim seconds of shift, so the bird (only active in shifts) has time to act (docs/briefs/bird.md);
 #              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives)
+#   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
+#              that day, as a careful player does, instead of a random size
 #   offauto    one tree off, twenty days        offrecoff   one tree and recruits off, twenty days
 #   v2         a copy of a real version-2 save (Saved/SaveGames/TreeTestV2.sav.orig) loads and plays a day (test 8)
 #   shots      screenshots: move card, stripped bough, faint trails
 #   custom     the commands in $TCMDS (comma-separated)
+# SEED=<n> runs a fresh colony on that base seed (Leaf.Tune day BaseSeed <n> before Leaf.ResetSave; 1112 is the shipped
+# default): every stage's tree, and with it the wind, the bird and AutoPlay's lines, come from it. The save slot becomes
+# TreeTestS<n> and the log TreeTest-<scenario>-s<n>.log, so runs on several seeds can share a checkout and run at once.
+# Meant for auto20 / auto20hold / auto20safe (Tools/auto20_seeds.sh runs a set of seeds); scenarios that pass a tree seed ignore it.
 # The log is Saved/Logs/TreeTest-<scenario>.log; a summary of the Leafline lines is printed.
 set -u
 # ROOT (a worktree, say) runs that tree's binaries and content; the lock stays machine-wide. PRE: commands run first
@@ -28,7 +34,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 SCEN=${1:?usage: tree_test.sh <scenario> [seconds]}
-SLOT=${SLOT:-TreeTest}
+SLOT=${SLOT:-TreeTest${SEED:+S$SEED}}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
 case "$SCEN" in
 	flagoff)   CMDS="Leaf.ResetSave,Leaf.OneTree 0,Leaf.StartDay 1 517192,Leaf.Delay 3 Leaf.TreeReport,Leaf.Delay 5 Leaf.StartDay 2,Leaf.Delay 8 Leaf.TreeReport"; T=${2:-30} ;;
@@ -38,6 +44,7 @@ case "$SCEN" in
 	midquit)   CMDS="Leaf.Delay 1 Leaf.StartDay ${DAYN:-3},Leaf.Delay 3 Leaf.TestLines 3 0.6 climb 5,Leaf.Delay 6 Leaf.TreeReport mid-day"; T=${2:-20} ;;
 	strip)     CMDS="$FRESH,Leaf.Delay 3 Leaf.TreeReport before,Leaf.Delay 4 Leaf.Strip 40,Leaf.Delay 5 Leaf.TreeReport stripped,Leaf.Delay 7 Leaf.Move,Leaf.Delay 10 Leaf.TreeReport moved"; T=${2:-30} ;;
 	auto20)    CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
+	auto20safe) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report safecut quit"; T=${2:-2400} ;;
 	auto20hold) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report hold${HOLD:-240} ${HOLDGRIP:-} quit"; T=${2:-3000} ;;
 	recoffhold) CMDS="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 0,Leaf.StartDay 1,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy report hold${HOLD:-240} quit"; T=${2:-3000} ;;
 	moves)     CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 7 3 skip buy report give100 quit"; T=${2:-900} ;;
@@ -51,10 +58,15 @@ case "$SCEN" in
 	custom)    CMDS="${TCMDS:?set TCMDS to the commands}"; T=${2:-60} ;;
 	*) echo "unknown scenario $SCEN"; exit 1 ;;
 esac
-LOG=TreeTest-$SCEN${LOGSUF:-}.log
+LOG=TreeTest-$SCEN${LOGSUF:-}${SEED:+-s$SEED}.log
 MARK=$ROOT/Saved/RefShots/.tree-marker
 mkdir -p "$ROOT/Saved/RefShots" && touch "$MARK"
 [ -n "${PRE:-}" ] && CMDS="$PRE,$CMDS"
+# The base seed is read when a fresh colony picks its first tree (Leaf.ResetSave starts day 1), so it goes first.
+if [ -n "${SEED:-}" ]; then
+	[[ $SEED =~ ^[0-9]+$ ]] || { echo "SEED must be a number"; exit 1; }
+	CMDS="Leaf.Tune day BaseSeed $SEED,$CMDS"
+fi
 # MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
 (MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-treetest-$SCEN}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended" >/dev/null 2>&1)

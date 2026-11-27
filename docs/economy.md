@@ -113,7 +113,7 @@ C++ compilation, actual save migration, state-machine termination, and runtime p
 
 ## One tree per stage
 
-With `FDayTuning::bOneTree` on, measured supply gives these thresholds (14 Nov). Costs, upgrade effects, and one-tree-off tuning stay unchanged. The by-hand set still applies; the set with recruits is 25 / 190 / 335 since 15 Nov (variant B under [Recruits from day 1](#recruits-from-day-1-15-nov)).
+With `FDayTuning::bOneTree` on, measured supply gives these thresholds (14 Nov). Costs, upgrade effects, and one-tree-off tuning stay unchanged. The by-hand set still applies; the set with recruits is 25 / 190 / 335 since 15 Nov (variant B under [Recruits from day 1](#recruits-from-day-1-15-nov)), and **20 / 190 / 335 since 27 Nov**: under `auto20safe` (AutoPlay cuts the largest piece the arc calls safe) a careful first day hauls 21 to 25 on all six test seeds and just missed milestone 1 at 25, so it is 20 (overseer); milestones 2 and 3 wait for the combined run of 29 Nov.
 
 | Mode | Lifetime-haul thresholds | Days on tree 1 / tree 2 | End-card day | Watched harvest | Skipped harvest |
 |---|---|---|---:|---:|---:|
