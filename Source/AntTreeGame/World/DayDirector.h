@@ -122,7 +122,8 @@ public:
 	/** Switch the camera between ants that are out or returning (FDayTuning::bShiftToReturning: a returning one is taken
 	 *  over; while the bird hunts an unattended scout, straight to that one). */
 	void CycleWorker();
-	/** The scout the bird is diving at while nobody controls it (the shift prompt), or INDEX_NONE. Needs bShiftToReturning. */
+	/** The scout the bird is diving at while nobody controls it, or while the camera only follows it walking home (the shift
+	 *  prompt), or INDEX_NONE. Needs bShiftToReturning. */
 	int32 GetBirdPromptWorker() const;
 	/** The ant was taken over on its way home and carries nothing: Q sends it on home empty (bShiftToReturning). */
 	bool CanSendOnEmpty(const AAntPawn* Ant) const;

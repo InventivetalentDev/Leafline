@@ -31,6 +31,11 @@ namespace
 		double RequestedAt = -1.0;
 		double DiveSim = -1.0;
 		int32 Tries = 0;
+		/** exp<X>: the dive is asked for only where the scout's exposure is at least this (the exposed band starts at 0.6). */
+		float MinExposure = 0.6f;
+		/** at<S>: the dive is asked for S sim s into the scout's walk home, wherever it is (repeatable runs); <= 0: by exposure. */
+		double AtSeconds = -1.0;
+		double NextExposureLog = 0.0;
 		bool bLastCarrying = false;
 		float LastMass = 0.f;
 		int32 BlownBefore = 0;
@@ -55,6 +60,7 @@ namespace
 	{
 		UE_LOG(LogLeafline, Log, TEXT("ShiftTest %s: %s"), ModeName(Test.Mode), *Result);
 		Test.Step = EShiftTestStep::Off;
+		RunCommand(World, TEXT("Leaf.LineInfo")); // the line's scout piece: home, or lost (dropped as bait, knocked off)
 		if (D) D->ForceHarvest();
 		if (Test.bQuit && !GIsEditor) RunCommand(World, TEXT("Leaf.QuitAfter 8"));
 	}
@@ -112,11 +118,18 @@ namespace
 				}
 				break;
 			}
-			// The hand-off to the next worker comes first (the scout must be unattended), and another dive runs out.
-			if (Bird->IsDiving() || Scout->IsPlayerControlled() || Sim < Test.NextTry || !Scout->IsCarrying()) break;
+			// The hand-off to the next worker comes first (the scout must be unattended; it comes 1.4 s after the send-home, so
+			// the search starts 2 sim s after it, the same step of the scout's walk in every run), and another dive runs out.
+			if (Bird->IsDiving() || Scout->IsPlayerControlled() || Sim < Test.StartSim + 2.0 || Sim < Test.NextTry || !Scout->IsCarrying()) break;
 			{
 				const UAntMovementComponent* M = Scout->GetAntMovement();
-				if (M && LeafExposure::IsExposed(Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal())))
+				const float E = M ? Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal()) : 0.f;
+				if (Sim >= Test.NextExposureLog)
+				{
+					Test.NextExposureLog = Sim + 1.0;
+					UE_LOG(LogLeafline, Log, TEXT("ShiftTest %s: worker %d at sim %.2f, exposure %.2f (dive from %.2f)"), ModeName(Test.Mode), Test.Worker, Sim, E, Test.MinExposure);
+				}
+				if (Test.AtSeconds <= 0.0 && M && LeafExposure::IsExposed(E) && E >= Test.MinExposure)
 				{
 					Test.RequestedAt = Sim + 0.05;
 					L->ScheduleAtSim(Test.RequestedAt, TEXT("Leaf.BirdNow"));
@@ -154,7 +167,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdShiftTest(
 		TEXT("Leaf.ShiftTest"),
-		TEXT("Leaf.ShiftTest <shift|grip|stay> [size] [side] [seed] [delay] [quit]: a scout lays a line (Leaf.TestLines 1) and walks home; once nobody controls it and it is on exposed bark the bird dives at it (Leaf.BirdNow). shift: delay sim s into the dive the cycle key (the shift prompt), then the drop, then Q after the pass; grip: the cycle key, then grip through the pass, then Q; stay: nothing. Logs the outcome once the scout is home, then ends the day (Leaf.Harvest). Needs a shift."),
+		TEXT("Leaf.ShiftTest <shift|grip|stay> [size] [side] [seed] [delay] [exp<X>] [at<S>] [quit]: a scout lays a line (Leaf.TestLines 1) and walks home; from 2 sim s on (nobody controls it by then), once its exposure is at least X (default 0.6, the exposed band) the bird dives at it (Leaf.BirdNow); at<S>: the dive is asked for S sim s into its walk instead, wherever it is (repeatable runs). shift: delay sim s into the dive the cycle key (the shift prompt), then the drop, then Q after the pass; grip: the cycle key, then grip through the pass, then Q; stay: nothing. Logs the outcome once the scout is home, then ends the day (Leaf.Harvest). Needs a shift."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ADayDirector* D = ADayDirector::Get(World);
@@ -172,8 +185,16 @@ namespace
 			const FString Seed = Args.Num() > 3 ? Args[3] : FString(TEXT("7"));
 			Test.Delay = Args.Num() > 4 ? FMath::Max(FCString::Atof(*Args[4]), 0.05f) : 0.4f;
 			Test.bQuit = Args.Contains(TEXT("quit"));
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShiftTest %s: size %s, %s side, seed %s, shift %.2f s into the dive, bShiftToReturning %d"),
-				ModeName(Test.Mode), *Size, *Side, *Seed, Test.Delay, D->Tuning.bShiftToReturning ? 1 : 0);
+			Test.MinExposure = 0.6f;
+			Test.AtSeconds = -1.0;
+			for (const FString& A : Args)
+			{
+				// exp0.8, not the side "exposed".
+				if (A.Len() > 3 && A.StartsWith(TEXT("exp")) && (FChar::IsDigit(A[3]) || A[3] == TEXT('.'))) Test.MinExposure = FCString::Atof(*A.Mid(3));
+				if (A.Len() > 2 && A.StartsWith(TEXT("at")) && (FChar::IsDigit(A[2]) || A[2] == TEXT('.'))) Test.AtSeconds = FCString::Atod(*A.Mid(2));
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShiftTest %s: size %s, %s side, seed %s, shift %.2f s into the dive, dive from exposure %.2f, at %.2f s, bShiftToReturning %d"),
+				ModeName(Test.Mode), *Size, *Side, *Seed, Test.Delay, Test.MinExposure, Test.AtSeconds, D->Tuning.bShiftToReturning ? 1 : 0);
 			RunCommand(World, FString::Printf(TEXT("Leaf.TestLines 1 %s %s %s"), *Size, *Side, *Seed));
 			Test.Worker = INDEX_NONE;
 			for (int32 i = 0; i < D->NumWorkers(); ++i)
@@ -192,6 +213,14 @@ namespace
 			Test.RequestedAt = -1.0;
 			Test.DiveSim = -1.0;
 			Test.Tries = 0;
+			Test.NextExposureLog = Test.StartSim;
+			if (Test.AtSeconds > 0.0)
+			{
+				// The scout walks on the fixed clock from the send-home, so this is the same step of its walk in every run.
+				Test.RequestedAt = Test.StartSim + Test.AtSeconds;
+				L->ScheduleAtSim(Test.RequestedAt, TEXT("Leaf.BirdNow"));
+				Test.Tries = 1;
+			}
 			Test.BlownBefore = D->GetStats().BlownOff;
 			Test.TakenBefore = Bird->GetPiecesTaken();
 			if (!Test.Handle.IsValid()) Test.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&ShiftTestTick), 0.f);

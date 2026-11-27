@@ -1002,7 +1002,7 @@ void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
 	// Shift to any ant: a pending hand-off (after a send-home) must not pull control away from the ant just shifted to,
 	// which can be the one that was sent home.
 	if (Tuning.bShiftToReturning) PendingPossess = 0.f;
-	Player->Possess(Ant);
+	if (Player->GetPawn() != Ant) Player->Possess(Ant);
 	if (bTakeOver) TakeOver(Index);
 	if (bFromPrompt)
 	{
@@ -1047,9 +1047,12 @@ int32 ADayDirector::GetBirdPromptWorker() const
 	if (!Tuning.bShiftToReturning || Phase != EDayPhase::Shift) return INDEX_NONE;
 	const ABirdSystem* Bird = ABirdSystem::Get(this);
 	const AAntPawn* Target = Bird ? Bird->GetDiveTarget() : nullptr;
-	if (!Target || Target->IsRecruit() || Target->IsPlayerControlled() || Target->IsVanishing()) return INDEX_NONE;
+	if (!Target || Target->IsRecruit() || Target->IsVanishing()) return INDEX_NONE;
 	const int32 i = FindWorker(Target);
 	if (i == INDEX_NONE || (Roster[i].State != EWorkerState::Out && Roster[i].State != EWorkerState::Returning)) return INDEX_NONE;
+	// The camera may be following a scout that walks home by itself (the end of the shifts with bFastForwardHome off): that
+	// one is unattended too until the key takes it over.
+	if (Target->IsPlayerControlled() && Roster[i].State != EWorkerState::Returning) return INDEX_NONE;
 	return i;
 }
 
@@ -1195,8 +1198,8 @@ void ADayDirector::Tick(float DeltaTime)
 	{
 		if (Hunted != INDEX_NONE)
 		{
-			UE_LOG(LogLeafline, Log, TEXT("Shift prompt: the bird is after worker %d (%s, nobody controls it); the cycle key shifts to it"),
-				Hunted, Roster[Hunted].State == EWorkerState::Returning ? TEXT("walking home") : TEXT("standing out"));
+			UE_LOG(LogLeafline, Log, TEXT("Shift prompt: the bird is after worker %d (%s); the cycle key shifts to it"),
+				Hunted, Roster[Hunted].State == EWorkerState::Returning ? TEXT("walking home on its own") : TEXT("standing where it was left"));
 		}
 		BirdPromptLogged = Hunted;
 	}
