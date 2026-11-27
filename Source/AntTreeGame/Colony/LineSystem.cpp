@@ -137,7 +137,8 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	{
 		// Only a line still waiting for this scout's piece is this cut's: once its piece was lost (dropped as bait, blown
 		// off) or delivered, a cut on the same leaf from the same spot is a new piece with a line of its own.
-		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 1.0) &&
+		// (A short route that could not reach the cut itself ends on the walk within 30 cm of it.)
+		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 31.0) &&
 			Existing.bScoutPieceInFlight)
 		{
 			return; // this cut already has its line
@@ -164,7 +165,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), *Tree, Rules, L.Route, &S);
 		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; search %.1f ms, %d rounds: %d possible steps, %d tested, %d known before, %d laid, %d refused%s%s)"),
 			L.Number, S.Walked / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.SearchMs, S.Rounds, S.Queued, S.Tests, S.Reused, S.Laid,
-			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bFallback ? TEXT(", loops-only fallback") : TEXT(""));
+			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{
