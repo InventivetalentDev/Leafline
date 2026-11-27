@@ -1,0 +1,70 @@
+{
+  "created": "2026-11-15",
+  "generator": "Built-in image_gen; transparent output",
+  "notes": "Standalone assets only; not installed. Imagegen supplied all artwork. Export preparation preserves the silhouette and leaf details, removes loose alpha flecks, repairs the flat dark panel fill and resizes to the game dimensions. Bar textures and side-profile ant animation will need a renderer hook when the owner chooses to integrate them.",
+  "assets": [
+    {
+      "name": "Button_Selected",
+      "source": "Sources/Button_Selected.png",
+      "width": 512,
+      "height": 128,
+      "role": "panel"
+    },
+    {
+      "name": "Icon_Ant",
+      "source": "Sources/Icon_Ant.png",
+      "width": 128,
+      "height": 128,
+      "role": "icon"
+    },
+    {
+      "name": "Icon_Leaf",
+      "source": "Sources/Icon_Leaf.png",
+      "width": 128,
+      "height": 128,
+      "role": "icon"
+    },
+    {
+      "name": "Panel_Card",
+      "source": "Sources/Panel_Card.png",
+      "width": 512,
+      "height": 512,
+      "role": "panel"
+    },
+    {
+      "name": "Panel_Group",
+      "source": "Sources/Panel_Group.png",
+      "width": 256,
+      "height": 256,
+      "role": "panel"
+    },
+    {
+      "name": "Panel_Tag",
+      "source": "Sources/Panel_Tag.png",
+      "width": 128,
+      "height": 128,
+      "role": "panel"
+    },
+    {
+      "name": "Button_Idle",
+      "source": "Sources/Button_Idle.png",
+      "width": 512,
+      "height": 128,
+      "role": "panel"
+    },
+    {
+      "name": "Bar_Track",
+      "source": "Sources/Bar_Track.png",
+      "width": 256,
+      "height": 32,
+      "role": "meter"
+    },
+    {
+      "name": "Bar_Fill",
+      "source": "Sources/Bar_Fill.png",
+      "width": 256,
+      "height": 32,
+      "role": "mask"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+; Leafline placeholder: concept 2 leaf cards, concept 1 cyan selection
+; Generated with built-in image_gen on 2026-11-15
+scale 2
+Panel_Card 80 80 80 80
+Panel_Group 40 40 40 40
+Panel_Tag 24 24 24 24
+Button_Selected 64 64 32 32
+Button_Idle 32 64 64 32
+Bar_Track 12 12 12 12
+Bar_Fill 12 12 12 12
