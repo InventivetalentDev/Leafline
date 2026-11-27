@@ -1014,12 +1014,12 @@ void AAntPawn::UpdateRouteTint()
 	if (J.bValid && J.TintFirst != INDEX_NONE)
 	{
 		const ADayDirector* D = ADayDirector::Get(this);
-		Trails->SetRouteTint(J.TrailPath, J.TintFirst, J.TintLast, D ? D->CleanCut.RouteTintColor : FLinearColor::Red);
+		Trails->SetRouteTint(J.TrailPath, J.TintStretches, D ? D->CleanCut.RouteTintColor : FLinearColor::Red);
 		bRouteTinted = true;
 	}
 	else if (bRouteTinted)
 	{
-		Trails->SetRouteTint(INDEX_NONE, INDEX_NONE, INDEX_NONE, FLinearColor::Red);
+		Trails->SetRouteTint(INDEX_NONE, {}, FLinearColor::Red);
 		bRouteTinted = false;
 	}
 }

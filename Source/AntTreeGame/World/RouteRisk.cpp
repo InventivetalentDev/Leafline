@@ -233,15 +233,84 @@ namespace RouteRisk
 		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(Scout.GetGameInstance());
 		J.Ratio = Wind->PredictRiskRatio(Scout.DiameterForSize(Size), GI ? GI->GetGripMultiplier() : 1.f);
 
-		// The way home: from the cut spot onto the trail the route starts on (ATrailNetwork::BuildReturnRoute's and
-		// BuildShortRoute's start), then that trail back to the nest. Short routes only drop stretches of it.
+		// The way home is the line's route, built here as ALineSystem::AddLine will build it (once per cut, again if the
+		// scout's trail grows): its straight steps cross bark the scout did not walk (a short route's shortcuts, the loops
+		// cut out), and one of them can meet more exposure than the walked trail does (seed 1112 day 18: 0.765 against 0.753).
+		auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); };
+		const int32 OwnPointsNow = Trails && OwnPath >= 0 && OwnPath < Trails->NumPaths() ? Trails->GetPoints(OwnPath).Num() : 0;
+		if (Trails && (!Cache.bRouteBuilt || Cache.RouteOwnPoints != OwnPointsNow))
+		{
+			Cache.bRouteBuilt = true;
+			Cache.RouteOwnPoints = OwnPointsNow;
+			Cache.Route.Reset();
+			Cache.RouteE.Reset();
+			Cache.RouteOnPath.Reset();
+			Cache.RouteMax = 0.f;
+			Cache.RouteWorst = INDEX_NONE;
+			Cache.RoutePath = Cache.RouteStart = INDEX_NONE;
+			Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, Cache.RoutePath, Cache.RouteStart);
+			if (D && D->Tuning.bShortLines)
+			{
+				FShortRouteRules Rules;
+				Rules.Reach = D->Tuning.ShortcutReach;
+				Rules.Detour = D->Tuning.ShortcutDetour;
+				Trails->BuildShortRoute(From, N, OwnPath, 100.f, CanCross, Tree->GetField(), Rules, Cache.Route);
+			}
+			else
+			{
+				Trails->BuildReturnRoute(From, N, OwnPath, 100.f, CanCross, Cache.Route);
+			}
+			if (Cache.Route.Num() >= 2)
+			{
+				FPoint Prev;
+				for (int32 i = 0; i < Cache.Route.Num(); ++i)
+				{
+					const FTrailPoint& P = Cache.Route[i];
+					const FPoint X = Exposure(*Wind, Tree, P.Pos, P.Normal);
+					float V = X.E;
+					if (i > 0) V = FMath::Max(V, Between(*Wind, Prev, Cache.Route[i - 1].Normal, X, P.Normal));
+					Cache.RouteE.Add(V);
+					if (Cache.RouteWorst == INDEX_NONE || V > Cache.RouteMax)
+					{
+						Cache.RouteMax = V;
+						Cache.RouteWorst = i;
+					}
+					Prev = X;
+				}
+				// Which route points are points of the trail it starts on (copied, so the same position), for the tint.
+				TMap<FIntVector, int32> OnPath;
+				if (Cache.RoutePath != INDEX_NONE)
+				{
+					const TArray<FTrailPoint>& Pts = Trails->GetPoints(Cache.RoutePath);
+					for (int32 k = 0; k <= Cache.RouteStart && k < Pts.Num(); ++k)
+					{
+						OnPath.Add(FIntVector(FMath::RoundToInt(Pts[k].Pos.X * 10.0), FMath::RoundToInt(Pts[k].Pos.Y * 10.0), FMath::RoundToInt(Pts[k].Pos.Z * 10.0)), k);
+					}
+				}
+				for (const FTrailPoint& P : Cache.Route)
+				{
+					const int32* K = OnPath.Find(FIntVector(FMath::RoundToInt(P.Pos.X * 10.0), FMath::RoundToInt(P.Pos.Y * 10.0), FMath::RoundToInt(P.Pos.Z * 10.0)));
+					Cache.RouteOnPath.Add(K ? *K : INDEX_NONE);
+				}
+			}
+		}
+
 		const FPoint Spot = Exposure(*Wind, Tree, From, N);
 		J.TrailMax = Spot.E;
 		J.TrailWorstPos = From;
 		const FPathExposure* PE = nullptr;
 		int32 StartPath = INDEX_NONE, StartIndex = INDEX_NONE;
-		auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); };
-		if (Trails && Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, StartPath, StartIndex))
+		if (Cache.Route.Num() >= 2)
+		{
+			J.bOnRoute = true;
+			J.RoutePoints = Cache.Route.Num();
+			J.TrailPath = Cache.RoutePath;
+			J.TrailEnd = Cache.RouteStart;
+			J.TrailMax = Cache.RouteMax;
+			J.TrailWorst = Cache.RouteOnPath.IsValidIndex(Cache.RouteWorst) ? Cache.RouteOnPath[Cache.RouteWorst] : INDEX_NONE;
+			J.TrailWorstPos = Cache.Route[Cache.RouteWorst].Pos;
+		}
+		else if (Trails && Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, StartPath, StartIndex))
 		{
 			PE = GetPath(*Trails, StartPath, *Wind, Tree);
 			if (PE && StartIndex >= 0 && StartIndex < PE->Num())
@@ -268,7 +337,7 @@ namespace RouteRisk
 				PE = nullptr;
 			}
 		}
-		if (J.TrailPath == INDEX_NONE) J.TrailMax = 1.f; // no trail home known: the safe side
+		if (J.TrailPath == INDEX_NONE && !J.bOnRoute) J.TrailMax = 1.f; // no trail home known: the safe side
 
 		// The leaves the line would work and the recruits' walks to them from the cut spot (the cut leaf's own included),
 		// left out where ALineSystem::AddLine leaves them out (no approach).
@@ -308,8 +377,41 @@ namespace RouteRisk
 		if (J.Label == ELabel::TooBig)
 		{
 			J.Where = J.TrailMax >= J.LeafMax ? WhereAt(Tree, J.TrailWorstPos) : EWhere::Leaves;
-			// The trail's worst stretch: the run of its points around the worst one where a full gust takes the piece.
-			if (PE && J.TrailWorst != INDEX_NONE && J.TrailMax * J.Ratio >= 1.f)
+			const float NeedR = 1.f / FMath::Max(J.Ratio, 1e-3f);
+			if (J.bOnRoute && J.TrailPath != INDEX_NONE && J.TrailMax * J.Ratio >= 1.f)
+			{
+				// The route's points over the line (route ratio 1 or more), mapped onto the trail they were walked on; a
+				// straight step's own points are not drawn yet (the line draws them when it is laid).
+				TArray<int32> Hot;
+				for (int32 k = 0; k < Cache.Route.Num(); ++k)
+				{
+					if (k > 0) J.TrailLength += FVector::Dist(Cache.Route[k - 1].Pos, Cache.Route[k].Pos);
+					if (Cache.RouteE[k] < NeedR) continue;
+					if (k > 0 && Cache.RouteE[k - 1] >= NeedR) J.TintLength += FVector::Dist(Cache.Route[k - 1].Pos, Cache.Route[k].Pos);
+					if (Cache.RouteOnPath[k] != INDEX_NONE) Hot.Add(Cache.RouteOnPath[k]);
+				}
+				Hot.Sort();
+				for (int32 i : Hot)
+				{
+					if (J.TintStretches.Num() && J.TintStretches.Last().Y >= i - 1) J.TintStretches.Last().Y = FMath::Max(J.TintStretches.Last().Y, i);
+					else J.TintStretches.Add(FIntPoint(i, i));
+				}
+				// The worst stretch: the one holding the worst point, else the longest.
+				int32 Best = INDEX_NONE;
+				for (int32 s = 0; s < J.TintStretches.Num(); ++s)
+				{
+					const FIntPoint& S = J.TintStretches[s];
+					if (J.TrailWorst != INDEX_NONE && S.X <= J.TrailWorst && J.TrailWorst <= S.Y) { Best = s; break; }
+					if (Best == INDEX_NONE || S.Y - S.X > J.TintStretches[Best].Y - J.TintStretches[Best].X) Best = s;
+				}
+				if (Best != INDEX_NONE)
+				{
+					J.TintFirst = J.TintStretches[Best].X;
+					J.TintLast = J.TintStretches[Best].Y;
+				}
+			}
+			// Fallback (no route): the walked trail's points around the worst one where a full gust takes the piece.
+			else if (PE && J.TrailWorst != INDEX_NONE && J.TrailMax * J.Ratio >= 1.f)
 			{
 				const float Need = 1.f / FMath::Max(J.Ratio, 1e-3f);
 				int32 A = J.TrailWorst, B = J.TrailWorst;
@@ -317,6 +419,16 @@ namespace RouteRisk
 				while (B < J.TrailEnd && PE->E[B + 1] >= Need) ++B;
 				J.TintFirst = A;
 				J.TintLast = B;
+				// Every run of the trail home over the line, so the tint shows how little of the trail is the problem.
+				const TArray<FTrailPoint>& Pts = Trails->GetPoints(J.TrailPath);
+				for (int32 i = 0; i <= J.TrailEnd; ++i)
+				{
+					if (i > 0) J.TrailLength += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+					if (PE->E[i] < Need) continue;
+					if (J.TintStretches.Num() && J.TintStretches.Last().Y == i - 1) J.TintStretches.Last().Y = i;
+					else J.TintStretches.Add(FIntPoint(i, i));
+					if (i > 0 && PE->E[i - 1] >= Need) J.TintLength += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+				}
 			}
 		}
 		J.bValid = true;
@@ -373,13 +485,15 @@ namespace RouteRisk
 		if (!J.bValid) return TEXT("no judgement (no wind, tree or leaf)");
 		return FString::Printf(TEXT("size %.2f, arc %.3f; trail home %s%s max %.3f at %s (%.1f m high); leaves %d, max %.3f%s; route ratio %.3f: label %d (%s%s%s)%s"),
 			J.Size, J.Ratio,
-			J.TrailPath == INDEX_NONE ? TEXT("unknown (counts as 1)") : *FString::Printf(TEXT("path %d to point %d"), J.TrailPath, J.TrailEnd),
+			J.bOnRoute ? *FString::Printf(TEXT("the line's route (%d points, from path %d point %d)"), J.RoutePoints, J.TrailPath, J.TrailEnd)
+				: (J.TrailPath == INDEX_NONE ? TEXT("unknown (counts as 1)") : *FString::Printf(TEXT("path %d to point %d (no route built)"), J.TrailPath, J.TrailEnd)),
 			TEXT(","), J.TrailMax,
 			J.TrailWorst == INDEX_NONE ? TEXT("the cut spot") : *FString::Printf(TEXT("point %d"), J.TrailWorst), J.TrailWorstPos.Z / 100.0,
 			J.PatchLeaves, J.LeafMax, J.LeafWorst == INDEX_NONE ? TEXT("") : *FString::Printf(TEXT(" (walk to leaf %d, %.1f m high)"), J.LeafWorst, J.LeafWorstPos.Z / 100.0),
 			J.RouteRatio, (int32)J.Label, LabelName(J.Label), J.Label == ELabel::TooBig ? TEXT(", ") : TEXT(""),
 			J.Label == ELabel::TooBig ? WhereName(J.Where) : TEXT(""),
-			J.TintFirst != INDEX_NONE ? *FString::Printf(TEXT("; worst stretch points %d to %d"), J.TintFirst, J.TintLast) : TEXT(""));
+			J.TintFirst != INDEX_NONE ? *FString::Printf(TEXT("; worst stretch points %d to %d; over the line %d stretches, %.1f m of the trail's %.1f m"),
+				J.TintFirst, J.TintLast, J.TintStretches.Num(), J.TintLength / 100.0, J.TrailLength / 100.0) : TEXT(""));
 	}
 
 	void CheckLine(const AWindSystem& Wind, const ATreeActor* Tree, int32 LineNumber, const FJudgement& J,

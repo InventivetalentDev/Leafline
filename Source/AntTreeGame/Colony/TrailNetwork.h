@@ -168,10 +168,11 @@ public:
 	}
 
 	/**
-	 * R1 (the cut arc judges the trail): draws points First..Last of Path, and every drawn trail within MergeDistance of
-	 * them, in Color at full brightness until cleared (Path INDEX_NONE). Only the chunks that change are rebuilt.
+	 * R1 (the cut arc judges the trail): draws the stretches of Path (point ranges, first and last inclusive, as X and Y),
+	 * and every drawn trail within MergeDistance of them, in Color at full brightness until cleared (Path INDEX_NONE or no
+	 * stretches). Only the chunks that change are rebuilt.
 	 */
-	void SetRouteTint(int32 Path, int32 First, int32 Last, const FLinearColor& Color);
+	void SetRouteTint(int32 Path, const TArray<FIntPoint>& Stretches, const FLinearColor& Color);
 
 private:
 	struct FPath
@@ -189,7 +190,8 @@ private:
 		TArray<uint8> Tint;              // R1: drawn in RouteTintColor (SetRouteTint); empty when nothing is tinted
 	};
 	FLinearColor RouteTintColor = FLinearColor::Red;
-	int32 TintPath = INDEX_NONE, TintFirst = INDEX_NONE, TintLast = INDEX_NONE;
+	int32 TintPath = INDEX_NONE;
+	TArray<FIntPoint> TintStretches;
 
 	FIntVector Cell(const FVector& P) const;
 	/** BuildReturnRoute's start: OwnPath's last point, or the trail point within Reach of P (any path, facing the same way

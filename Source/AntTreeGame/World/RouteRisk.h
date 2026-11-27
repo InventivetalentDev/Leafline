@@ -84,8 +84,12 @@ namespace RouteRisk
 		float Size = 0.f;
 		/** The arc's ratio: full gust, exposure 1, without gripping. */
 		float Ratio = 0.f;
-		/** The way home: the path the route starts on (FindHomeRouteStart; the scout's own unless another trail in reach is
-		 *  nearer the nest), up to the point it starts from, and the cut spot. TrailPath INDEX_NONE: no trail (counts as 1). */
+		/** The way home: the line's route as AddLine will build it (bOnRoute), else (no route could be built) the path the
+		 *  route starts on (FindHomeRouteStart) up to its start point and the cut spot. TrailPath is that path and TrailEnd
+		 *  the start point; TrailPath INDEX_NONE: no trail at all (counts as 1). TrailWorst: index on TrailPath, INDEX_NONE for
+		 *  the cut spot or a straight step the scout did not walk. */
+		bool bOnRoute = false;
+		int32 RoutePoints = 0;
 		int32 TrailPath = INDEX_NONE;
 		int32 TrailEnd = INDEX_NONE;
 		float TrailMax = 0.f;
@@ -104,6 +108,11 @@ namespace RouteRisk
 		 *  INDEX_NONE when the trail is not what makes the piece too big. */
 		int32 TintFirst = INDEX_NONE;
 		int32 TintLast = INDEX_NONE;
+		/** Every such stretch of the trail home (points 0..TrailEnd of TrailPath; first and last as X and Y): the tint. */
+		TArray<FIntPoint> TintStretches;
+		/** Their length and the trail home's (cm). */
+		float TintLength = 0.f;
+		float TrailLength = 0.f;
 	};
 
 	/** What a scout keeps for the cut it is making: the leaves' walks from where it stands, and judgements by size. */
@@ -121,11 +130,37 @@ namespace RouteRisk
 		float Yaw = -1000.f;
 		int32 TreeShape = INDEX_NONE;
 		TMap<int32, FLeafWalk> Leaves;
+		/** The line's route home from here, built as ALineSystem::AddLine will build it (short route or loops cut), and its
+		 *  exposure point by point (with the turn or straight step from the point before). Built again when the scout's own
+		 *  trail grows. RouteOnPath: each point's index on RoutePath (the trail the route starts on), INDEX_NONE for a straight
+		 *  step's points (bark the scout did not walk). */
+		bool bRouteBuilt = false;
+		int32 RouteOwnPoints = -1;
+		TArray<FTrailPoint> Route;
+		TArray<float> RouteE;
+		TArray<int32> RouteOnPath;
+		int32 RoutePath = INDEX_NONE;
+		int32 RouteStart = INDEX_NONE;
+		float RouteMax = 0.f;
+		int32 RouteWorst = INDEX_NONE;
 		/** Judgements by leaf and size in hundredths (the arc's steps), for a second. */
 		TMap<int64, FJudgement> BySize;
 		double BySizeTime = -1.0;
 		int32 BySizePoints = -1;
-		void Reset() { Leaves.Reset(); BySize.Reset(); BySizeTime = -1.0; BySizePoints = -1; }
+		void Reset()
+		{
+			Leaves.Reset();
+			BySize.Reset();
+			BySizeTime = -1.0;
+			BySizePoints = -1;
+			bRouteBuilt = false;
+			RouteOwnPoints = -1;
+			Route.Reset();
+			RouteE.Reset();
+			RouteOnPath.Reset();
+			RoutePath = RouteStart = RouteWorst = INDEX_NONE;
+			RouteMax = 0.f;
+		}
 	};
 
 	/**
