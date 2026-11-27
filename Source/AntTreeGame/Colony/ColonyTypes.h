@@ -124,6 +124,15 @@ struct FDayTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float PathSpacing = 10.f;
 	/** How close the ant must be to a trail to ride it (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RideReach = 60.f;
+	/** Short routes (P2, Game Off): a new line's route and a scout's walk home leave out the loops and dead-end side trips
+	 *  of the scout's walk (ATrailNetwork::BuildShortRoute), keeping the side of the trunk or bough it took; the line's
+	 *  trail shows the short route and the wandering stays faint. Off: only loops closer than 35 cm are skipped, as before.
+	 *  Leaf.Tune day bShortLines 0|1 (takes effect for the next line). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = false;
+	/** Short routes: the longest straight step over bark the scout did not walk (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutReach = 150.f;
+	/** Short routes: a straight step is only taken where the walk between its two ends is at least this many times longer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutDetour = 2.f;
 	/** Ground distance from the nest that counts as home (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestRadius = 220.f;
 	/** Sun pitch (degrees below horizon) for the first and last shift of a day. */
