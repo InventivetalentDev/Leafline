@@ -198,6 +198,9 @@ void AAntCamera::Tick(float DeltaTime)
 	}
 	if (!bHasSnapped) Snap();
 	if (!Tree.IsValid()) Tree = ATreeActor::Get(this);
+	// Knot dents (Leaf.KnotDents): the camera keeps clear of the bark as drawn, which has no dent (the ant walks in it).
+	FTreeField::FNoDentsScope NoDents(Tree.IsValid() ? &Tree->GetField() : nullptr);
+	FTreeField::FNoDentsScope NoDentsVisual(Tree.IsValid() && &Tree->GetVisualField() != &Tree->GetField() ? &Tree->GetVisualField() : nullptr);
 
 	const UAntMovementComponent* M = T->GetAntMovement();
 	const double Dt = FMath::Min(DeltaTime, 0.1f);

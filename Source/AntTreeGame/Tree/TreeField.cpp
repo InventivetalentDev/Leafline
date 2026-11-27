@@ -278,24 +278,26 @@ double FTreeField::Eval(const FVector& P, int32* OutBranch, bool bGround) const
 			bAny = true;
 		}
 	}
-	if (!bGround) return bAny ? Res + DentOffset(P) : BigDist;
+	if (!bGround) return bAny ? Res + (NoDentsDepth > 0 ? 0.0 : DentOffset(P)) : BigDist;
 	Res = bAny ? SMin(Res, Ground, GroundK) : Ground;
 	if (OutBranch) *OutBranch = NearestD <= Ground ? Nearest : INDEX_NONE;
 	// Knot dents (step 2): an offset near each knot only; zero, and so the field unchanged, everywhere else.
-	return Res + DentOffset(P);
+	return NoDentsDepth > 0 ? Res : Res + DentOffset(P);
 }
 
 namespace
 {
-	// A dent reaches 2.15 ovals round its knot (the rim's outer edge) and 50 cm along its normal: full within 25 cm of
-	// the knot's plane (the dented surface is at most a few cm from it), fading to nothing at 50 (so the far side of a
-	// limb, and the air well above the bark, never see it). The bowl reaches 1.2 ovals, the rim 0.85 to 2.15.
+	// A dent reaches 2.15 ovals round its knot (the rim's outer edge) and 20 cm along its normal: full within 10 cm of
+	// the knot's plane (the dented bark is at most 6 cm below it and 2 above, the ant rides 1.5 above that), fading to
+	// nothing at 20, so the far side of a limb and the air above the bark never see it: a camera held 30 cm under a limb
+	// knot used to feel the dent's edge and jumped (10 to 40 cm in a frame). The bowl reaches 1.2 ovals, the rim 0.85
+	// to 2.15.
 	constexpr double DentBowlOut = 1.2;
 	constexpr double DentRimOut = 2.15;
 	constexpr double DentRimCentre = 1.5;
 	constexpr double DentRimHalf = 0.65;
-	constexpr double DentFullH = 25.0;
-	constexpr double DentFadeH = 50.0;
+	constexpr double DentFullH = 10.0;
+	constexpr double DentFadeH = 20.0;
 }
 
 double FTreeField::DentProfile(double R, double Depth, double Rim)
@@ -421,7 +423,7 @@ bool FTreeField::March(const FVector& From, const FVector& To, double Radius, do
 		// The distance overestimates clearance on steep tapers (the root flare), so step conservatively; inside a knot's
 		// dent more so (its walls are about as steep as the dent is deep, so the field there can overstate the gap twice).
 		bool bDent = false;
-		if (Dents.Num() > 0) DentOffset(From + Dir * T, &bDent);
+		if (Dents.Num() > 0 && NoDentsDepth == 0) DentOffset(From + Dir * T, &bDent);
 		T += D * (bDent ? 0.3 : 0.6);
 		if (T >= L) return false;
 	}

@@ -83,6 +83,17 @@ public:
 	 *  minus a rim bump of Rim (1 - x^2)^3 with x = (r - 1.5) / 0.65; zero beyond 2.15. Smooth to the second derivative,
 	 *  so the walker's normals turn without jolts. */
 	static double DentProfile(double R, double Depth, double Rim);
+	/** While one of these lives, Eval and March leave the dents out (the camera: it keeps clear of the drawn bark, which
+	 *  has no dent, and its probes grazing a rim made the boom jump). Game thread only; DentOffset itself is unaffected. */
+	struct FNoDentsScope
+	{
+		explicit FNoDentsScope(const FTreeField* InField) : Field(InField) { if (Field) ++Field->NoDentsDepth; }
+		~FNoDentsScope() { if (Field) --Field->NoDentsDepth; }
+		FNoDentsScope(const FNoDentsScope&) = delete;
+		FNoDentsScope& operator=(const FNoDentsScope&) = delete;
+	private:
+		const FTreeField* Field;
+	};
 
 	/** Number of Distance() calls since the counter was last reset (for profiling). */
 	mutable int64 EvalCount = 0;
@@ -138,4 +149,6 @@ private:
 	/** Knot dents, lowest first (a binary search on height), and how far a dent reaches from its centre (cm). */
 	TArray<FTreeFieldDent> Dents;
 	double DentReach = 0.0;
+	/** FNoDentsScope depth (dents left out of Eval and March while above 0). */
+	mutable int32 NoDentsDepth = 0;
 };
