@@ -42,6 +42,9 @@ public:
 	/** Routes of the day YesterdayDay, shown faint on the next day only. */
 	UPROPERTY(SaveGame) TArray<FSavedTrail> Yesterday;
 	UPROPERTY(SaveGame) int32 YesterdayDay = 0;
+	/** The bough (level 2 branch) of each line of the day YesterdayDay, one entry per line: where the bird watches the
+	 *  next day (ABirdSystem, FBirdTuning::bHuntOldLines). Written with Yesterday, dropped with it. */
+	UPROPERTY(SaveGame) TArray<int32> YesterdayLineBoughs;
 
 	/** Repairs malformed values after loading the supported version. */
 	void Sanitize();

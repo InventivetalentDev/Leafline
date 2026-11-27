@@ -79,6 +79,10 @@ public:
 	int32 GetSavedLeafCount() const;
 	const TArray<FSavedTrail>& GetYesterdayTrails() const;
 	int32 GetYesterdayDay() const;
+	/** Yesterday's lines' boughs, one per line (the bird watches them; see FBirdTuning::bHuntOldLines). Set after
+	 *  SetTreeState at day end (SetTree drops them, as it drops the routes); valid for GetYesterdayDay. */
+	void SetYesterdayLineBoughs(const TArray<int32>& Boughs);
+	const TArray<int32>& GetYesterdayLineBoughs() const;
 	/** Changes whenever the colony's tree changes other than by today's bites: a new stage or seed, a reset, a reload. The
 	 *  director grows the tree again when it differs from the one it grew. */
 	int32 GetTreeGeneration() const { return TreeGeneration; }

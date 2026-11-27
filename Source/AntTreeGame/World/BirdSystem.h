@@ -13,6 +13,14 @@ class UStaticMeshComponent;
 class UStaticMesh;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class ABirdSystem;
+struct FColonyLine;
+
+/** The bird has picked its target and starts its dive, or turns to a dropped piece mid-dive (Ant null for a piece).
+ *  Broadcast from the fixed sim step (ABirdSystem::Advance): a handler may read anything but must change nothing in the
+ *  sim directly (requests such as ABirdSystem::DropPiece are fine; they are taken at the next step). SecondsToPass is sim
+ *  time to the pass. For P1's "the bird is after Worker 2" prompt and P3's vignette. */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBirdTargetPicked, ABirdSystem* /*Bird*/, AAntPawn* /*Ant*/, float /*SecondsToPass*/);
 
 UENUM()
 enum class EBirdState : uint8
@@ -66,6 +74,19 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float PlayerPreference = 1.f;
 	/** Most ants knocked off in one pass. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 MaxHitsPerSwoop = 2;
+
+	/** P4, the bird hunts where the colony worked (Leaf.Tune bird bHuntOldLines): it watches the boughs of yesterday's lines
+	 *  (saved at day end) and of today's once they are laid, one group of them per swoop, and circles beside that group.
+	 *  Its target is a laden ant in that area; ants elsewhere are picked only while no laden ant is in the area at all.
+	 *  With no lines to watch (a new tree, a day after no lines) it hunts the whole crown, as with the switch off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntOldLines = false;
+	/** An ant this close (cm) to the bark of a watched bough or one of its twigs is in the bird's area. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntAreaMargin = 500.f;
+	/** Watched boughs whose middles lie within this distance (cm) of the swoop's focus bough form one area. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntGroupRadius = 2000.f;
+	/** The circle stands out from the trunk beyond the area, leaning this much toward upwind (0 straight out; the dive
+	 *  still comes in along its own clear corridor). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntCircleUpwind = 0.35f;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -192,6 +213,35 @@ public:
 	/** Where the visible bird is drawn (debug: Leaf.BirdInfo aim). */
 	FVector GetVisiblePosition() const { return VisPos; }
 
+	/** See FOnBirdTargetPicked. */
+	FOnBirdTargetPicked OnTargetPicked;
+	/** The ant the current dive is aimed at (null when not diving, or diving at a dropped piece). */
+	AAntPawn* GetDiveTarget() const { return IsDiving() && TargetBait == INDEX_NONE ? Target.Get() : nullptr; }
+
+	/** bHuntOldLines: the bird watches an area today (switch on and some line's bough to watch). */
+	bool HasHuntArea() const { return Tuning.bHuntOldLines && AreaBranches.Num() > 0; }
+	/** The middle of the watched area (valid with HasHuntArea). */
+	FVector GetHuntAreaMid() const { return AreaMid; }
+	/** P lies in the watched area (within HuntAreaMargin of a watched bough or its twigs). False without an area. */
+	bool IsInHuntArea(const FVector& P) const;
+	/** The first-bird-day hint may say "It watches where the colony cut yesterday": the switch is on and yesterday's lines
+	 *  left boughs to watch. */
+	bool WatchesYesterday() const { return Tuning.bHuntOldLines && NumYesterdayBoughs > 0; }
+	/** The bough (level 2 branch) a branch belongs to: itself for a bough, the parent for a twig; INDEX_NONE otherwise. */
+	static int32 BoughOf(const ATreeActor* Tree, int32 Branch);
+	/** Each line's bough (the bough of the leaf its scout cut, which its patch shares), one entry per line; lines with no
+	 *  bough are left out. Saved at day end for the next day's bird. */
+	static void LineBoughs(const ATreeActor* Tree, const TArray<FColonyLine>& InLines, TArray<int32>& Out);
+	/** Leaf.BirdArea: the watched boughs, the focus group, and every laden ant in or out of the area. */
+	void LogHunt() const;
+	/** Leaf.BirdCover survey: sample bark points on the trunk, limbs and boughs and log, by which way the bark faces, how
+	 *  many the bird could pick (exposed, with a clear way in) and from which side it would come. Same checks as the
+	 *  schedule (GetExposure, FindApproach); changes nothing. */
+	void LogCoverSurvey(int32 Samples, int32 InSeed) const;
+	/** Leaf.BirdCover try: the Index-th sampled bark point of a kind ("under", "flank", "lee", "windward", "top") on a
+	 *  bough or twig ("lee" and "windward": the trunk), with its normal and the branch direction. False if none was found. */
+	bool FindCoverSpot(const FString& Kind, int32 Index, int32 InSeed, FVector& OutPos, FVector& OutNormal, FVector& OutAlong) const;
+
 	static ABirdSystem* Get(const UObject* WorldContext);
 
 private:
@@ -211,10 +261,18 @@ private:
 	EBirdOutcome TestAnt(AAntPawn* Ant, float& OutExposure);
 	/** Laden ants a gust could blow off, scouts by roster index then recruits by pool index (a fixed order). */
 	void GatherLaden(TArray<AAntPawn*>& Out) const;
-	/** Best target now: exposed bait first (tier 2), else the most exposed laden ant. False if none. */
-	bool ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden) const;
+	/** Best target now: exposed bait first (tier 2), else the most exposed laden ant (bHuntOldLines: of those in the watched
+	 *  area while any laden ant is in it). False if none. OutInArea: laden ants in the area (0 without one). */
+	bool ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden, int32& OutInArea) const;
 	void GoOff(const TCHAR* Why);
 	void ClearBaits();
+	/** bHuntOldLines: bring the watched boughs up to date with today's lines (cheap when nothing changed). */
+	void RefreshHunt();
+	/** Pick the group of watched boughs the bird circles beside (seeded, weighted by lines), and build its area. */
+	void ChooseHuntFocus(const TCHAR* Why);
+	void BuildHuntArea();
+	/** One watched bough's entry (adds it, or counts one more line on it). */
+	void AddHuntBough(int32 Bough, bool bToday);
 	bool InShift() const;
 	/** "worker 1 (yours)", "recruit 4". */
 	FString Describe(const AAntPawn* Ant) const;
@@ -222,8 +280,12 @@ private:
 
 	// Visible bird.
 	void UpdateVisual(float Dt);
-	/** The circle round a point upwind of Anchor (the followed ant), clear of wood. */
-	void ComputeCircle(const FVector& Anchor);
+	/** The circle round a point out from Anchor along Dir (upwind of the followed ant, or out beyond the watched area),
+	 *  clear of wood. */
+	void ComputeCircle(const FVector& Anchor, const FVector& Dir);
+	/** What the circle is centred on now: the watched area (bHuntOldLines), else the followed ant on the upwind side. False
+	 *  (OutAnchor untouched) with neither. */
+	bool CircleAnchorNow(FVector& OutAnchor, FVector& OutDir) const;
 	void BeginVisualDive();
 	/** The visible dive's curve at time T of the dive (its state time): position, and velocity (cm/s) and progress 0..1 if
 	 *  asked. For the current target and approach; display only. */
@@ -293,6 +355,32 @@ private:
 	/** Sim: how the bird comes in to its pass (from the target's bark out along this), and how far out it pulls up. */
 	FVector ApproachDir = FVector::ForwardVector;
 	float DiveGap = 80.f;
+
+	// Where it hunts (bHuntOldLines; sim).
+	struct FHuntBough
+	{
+		int32 Bough = INDEX_NONE;
+		/** The bough and its twigs. */
+		TArray<int32> Branches;
+		/** Mean of their centreline samples. */
+		FVector Mid = FVector::ZeroVector;
+		int32 YesterdayLines = 0;
+		int32 TodayLines = 0;
+	};
+	TArray<FHuntBough> HuntBoughs;
+	/** Yesterday's lines that left a bough to watch (from the save). */
+	int32 NumYesterdayBoughs = 0;
+	/** Today's lines already counted into HuntBoughs. */
+	int32 HuntLinesSeen = 0;
+	/** HuntBoughs index of the swoop's focus; INDEX_NONE before one is chosen. */
+	int32 HuntFocus = INDEX_NONE;
+	/** Branches of the focus group (its boughs and their twigs), their bounds grown by HuntAreaMargin, and its middle. */
+	TArray<int32> AreaBranches;
+	FBox AreaBox = FBox(ForceInit);
+	FVector AreaMid = FVector::ZeroVector;
+	/** Today's dives at ants inside the watched area and elsewhere (the day summary). */
+	int32 DivesInArea = 0;
+	int32 DivesOutside = 0;
 
 	// Visible bird (real time).
 	bool bVisShown = false;
