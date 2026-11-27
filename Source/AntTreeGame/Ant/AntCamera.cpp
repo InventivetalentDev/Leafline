@@ -476,6 +476,22 @@ void AAntCamera::Tick(float DeltaTime)
 			if (Off > MaxOff && Off > 1e-3) LookDir = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(ToAnt, LookDir), MaxOff / Off).RotateVector(ToAnt).GetSafeNormal();
 		}
 	}
+	// A speeding-up ride keeps the ant in frame however the camera looks: the view turns toward the ant once it is more
+	// than RideKeepInFrame of half the vertical field of view from the centre (the follow spring trails a fast ant by
+	// metres, and a lead along the ant's facing swings the view off where the trail turns). Eased in and out.
+	RideKeepWeight = FMath::FInterpTo(RideKeepWeight, M->IsRampedRide() && Tuning.RideKeepInFrame > 0.f ? 1.f : 0.f, (float)Dt, 4.f);
+	if (RideKeepWeight > 0.001f && Tuning.RideKeepInFrame > 0.f)
+	{
+		const FVector ToAnt = (AntPos - CamPos).GetSafeNormal();
+		const double HalfV = FMath::Atan(FMath::Tan(FMath::DegreesToRadians(GetFieldOfView() * 0.5)) * 9.0 / 16.0);
+		const double MaxOff = HalfV * FMath::Clamp(Tuning.RideKeepInFrame, 0.1f, 1.f);
+		const double Off = FMath::Acos(FMath::Clamp(FVector::DotProduct(ToAnt, LookDir), -1.0, 1.0));
+		if (!ToAnt.IsNearlyZero() && Off > MaxOff && Off > 1e-3)
+		{
+			const FVector Kept = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(ToAnt, LookDir), MaxOff / Off).RotateVector(ToAnt).GetSafeNormal();
+			LookDir = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(LookDir, Kept), RideKeepWeight).RotateVector(LookDir).GetSafeNormal();
+		}
+	}
 	SetActorLocationAndRotation(CamPos, FRotationMatrix::MakeFromXZ(LookDir, CamUp).ToQuat());
 	// Framing during a trail ride: how near the ant comes to the frame's edge (1 = on it, at 16:9), summed per ride.
 	if (M->GetState() == EAntState::Riding)

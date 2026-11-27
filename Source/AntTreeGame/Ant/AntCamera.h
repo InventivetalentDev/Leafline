@@ -112,9 +112,14 @@ struct FAntCameraTuning
 	 *  speeding-up ride the look-at point leads the ant by this share of that lag, so the ride stays in frame however
 	 *  the camera looks (with no camera input, a ride across the view left the frame even at 600 cm/s). 0: no lead. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideLeadComp = 1.f;
-	/** The lead covers the whole speed (true, since 28 Nov) or only the part above RideSpeed (false: a fast ride then sits
-	 *  in the frame as a 600 cm/s ride did, which can be off-screen when the camera looks across the ride). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideLeadBase = true;
+	/** The lead covers the whole speed (true) or only the part above RideSpeed (false, the default: a fast ride sits in
+	 *  the frame as a 600 cm/s ride did). Tried on 28 Nov for the off-screen check: it centred the ant on straight runs
+	 *  but threw it out of frame, up to 47 times the frame's half-height, where the trail turned under the full lead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideLeadBase = false;
+	/** During a speeding-up ride the view turns toward the ant once it is more than this share of half the vertical
+	 *  field of view from the centre, so the ant stays in frame however the camera looks (eased in and out with the
+	 *  ride; the camera's position is unchanged). 0: off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideKeepInFrame = 0.75f;
 };
 
 /**
@@ -213,6 +218,8 @@ private:
 	/** Trail ride at speed: the boom's pull-back (0..1, eased) and the look-at point's lead (eased). */
 	float RideBoomEase = 0.f;
 	FVector RideLead = FVector::ZeroVector;
+	/** How much of RideKeepInFrame applies (eased toward 1 during a speeding-up ride, 0 otherwise). */
+	float RideKeepWeight = 0.f;
 	float RideLogTimer = 0.f;
 	/** During a ride: how close the ant came to the frame's edge (1 = on it), logged when the ride ends. */
 	bool bRideFramed = false;

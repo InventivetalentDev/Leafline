@@ -1445,17 +1445,22 @@ void AAntPawn::UpdateRecording()
 	ATrailNetwork* Trails = GetTrails();
 	if (PathIndex == INDEX_NONE || !Trails) return;
 	const EAntState State = Movement->GetState();
-	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends.
-	if (State == EAntState::Riding && RideLaid < 0)
-	{
-		RideLaid = 0;
-		RideLaidLength = 0.0;
-	}
-	else if (State != EAntState::Riding && RideLaid >= 0)
+	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends. A ride that starts in
+	// the frame another ended (F held at a trail's end where another trail goes on) has a new follow serial.
+	const int32 Serial = Movement->GetFollowSerial();
+	const bool bNewRide = State == EAntState::Riding && (RideLaid < 0 || Serial != RideRecSerial);
+	if (RideLaid >= 0 && (State != EAntState::Riding || bNewRide))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: laid %d points of its own trail while riding, %.1f m (%.1f cm apart)"), *GetName(), RideLaid,
 			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
 		RideLaid = -1;
+	}
+	if (bNewRide)
+	{
+		RideLaid = 0;
+		RideLaidLength = 0.0;
+		RideRecSerial = Serial;
+		bRideRecOn = false;
 	}
 	if (State != EAntState::Riding) bRideRecOn = false;
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;

@@ -190,6 +190,8 @@ public:
 	void SetFollowForks(TArray<uint8>&& Forks) { FollowForks = MoveTemp(Forks); }
 	/** Where on the followed path (GetFollowPoints) the point followed is: the fraction toward the next point, and the way along it. */
 	double GetFollowFrac() const { return FollowFrac; }
+	/** Changes with every StartFollow (back-to-back rides within one frame have different serials). */
+	int32 GetFollowSerial() const { return FollowSerial; }
 	int32 GetFollowDir() const { return FollowDir; }
 	/** bRideRamp, unless Leaf.RideRamp overrides it for every ant (-1: no override). */
 	bool IsRideRampOn() const;
@@ -413,6 +415,7 @@ private:
 	float RideSpeedNow = 600.f;
 	TArray<int32> FollowBranch;
 	TArray<uint8> FollowForks;
+	int32 FollowSerial = 0;
 	float RideTime = 0.f;
 	double RideDist = 0.0;
 	float RideTop = 0.f;

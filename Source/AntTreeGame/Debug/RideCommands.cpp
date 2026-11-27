@@ -58,7 +58,10 @@ namespace RideTest
 		bool bShotTaken = false;
 		bool bShotAimed = false;
 		bool bAcross = false;    // 3 s into each ride the camera turns across it and is then left alone ("across")
-		bool bHitch = false;     // "hitch": a 100 ms stall every 0.25 s while the rider is on wood under 30 cm radius
+		bool bHitch = false;     // "hitch[<cm>]": a 100 ms stall every 0.25 s while the rider is on wood under that radius (30)
+		float HitchRadius = 30.f;
+		float FromCm = 0.f;      // "from<m>": runs start this far along the trail (a laden ant at the nest would deposit)
+		float Laden = 0.f;       // "laden<size>": the ant carries a piece of that size from the start of each run
 		double LastHitch = -10.0;
 		int32 Hitches = 0;
 	};
@@ -120,14 +123,21 @@ namespace RideTest
 		GRun.bShotTaken = GRun.bShotAimed = false;
 		GRun.Hitches = 0;
 		GRun.SettleUntil = -1.0;
+		int32 From = 0;
+		while (From + 2 < P.Num() && TrailLength(P, 0, From) < GRun.FromCm) ++From;
 		if (GRun.bHome)
 		{
 			if (Ant->GetAntMovement()->GetState() == EAntState::Riding) Ant->GetAntMovement()->StopFollow();
-			Ant->GetAntMovement()->TeleportTo(P[0].Pos, P[FMath::Min(6, P.Num() - 1)].Pos - P[0].Pos);
+			Ant->GetAntMovement()->TeleportTo(P[From].Pos, P[FMath::Min(From + 6, P.Num() - 1)].Pos - P[From].Pos);
 			GRun.SettleUntil = World->GetTimeSeconds() + 1.0;
 		}
+		if (GRun.Laden > 0.f && !Ant->IsCarrying())
+		{
+			Ant->GiveFragment(GRun.Laden);
+			UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: carrying a %.2f piece (mass %.1f)"), ModeName(Mode), GRun.Laden, Ant->GetCarriedMass());
+		}
 		if (Mode == EMode::RideFlat || Mode == EMode::Ride) UAntMovementComponent::SetRideRampOverride(Mode == EMode::Ride ? 1 : 0);
-		GRun.StartIndex = GRun.Index = GRun.bHome ? 0 : GRun.StartIndex;
+		GRun.StartIndex = GRun.Index = GRun.bHome ? From : GRun.StartIndex;
 		GRun.StartTime = GRun.ProgressTime = World->GetTimeSeconds();
 		GRun.Walked = GRun.SprintTime = 0.0;
 		GRun.LastPos = GRun.StartPos = Ant->GetAntMovement()->GetSurfacePosition();
@@ -253,7 +263,7 @@ namespace RideTest
 						if (D2 < Best) { Best = D2; Radius = Br.SampleRadius[i]; }
 					}
 				}
-				if (Radius < 30.f)
+				if (Radius < GRun.HitchRadius)
 				{
 					GRun.LastHitch = Now;
 					++GRun.Hitches;
@@ -322,7 +332,7 @@ namespace RideTest
 		else if (What == TEXT("all")) Modes = { EMode::Walk, EMode::Sprint, EMode::RideFlat, EMode::Ride };
 		else
 		{
-			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch] [timeout s]"));
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch[<cm>]] [from<m>] [laden<size>] [timeout s]"));
 			return;
 		}
 		if (GRun.bActive) Finish(TEXT("replaced by a new run"));
@@ -371,7 +381,13 @@ namespace RideTest
 			if (Args[i].IsNumeric()) GRun.Timeout = FMath::Max(10.0, FCString::Atod(*Args[i]));
 			if (Args[i].Equals(TEXT("shots"), ESearchCase::IgnoreCase)) GRun.bShots = true;
 			if (Args[i].Equals(TEXT("across"), ESearchCase::IgnoreCase)) GRun.bAcross = true;
-			if (Args[i].Equals(TEXT("hitch"), ESearchCase::IgnoreCase)) GRun.bHitch = true;
+			if (Args[i].StartsWith(TEXT("hitch"), ESearchCase::IgnoreCase))
+			{
+				GRun.bHitch = true;
+				if (Args[i].Len() > 5) GRun.HitchRadius = FMath::Max(1.f, FCString::Atof(*Args[i].Mid(5)));
+			}
+			if (Args[i].StartsWith(TEXT("from"), ESearchCase::IgnoreCase)) GRun.FromCm = 100.f * FMath::Max(0.f, FCString::Atof(*Args[i].Mid(4)));
+			if (Args[i].StartsWith(TEXT("laden"), ESearchCase::IgnoreCase)) GRun.Laden = FMath::Clamp(FCString::Atof(*Args[i].Mid(5)), 0.f, 1.f);
 		}
 		const TArray<FTrailPoint>& P = Trails->GetPoints(Path);
 		UE_LOG(LogLeafline, Log, TEXT("TrailRun: %s on trail %d (%d points, %.1f m from its start, %.1f m from point %d), timeout %.0f s"),
@@ -417,6 +433,6 @@ namespace RideTest
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTrailRun(
 		TEXT("Leaf.TrailRun"),
-		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too; shots takes a screenshot 6 s into each ride; across turns the camera across each ride 3 s in and leaves it; hitch stalls the game 100 ms every 0.25 s while the rider is on wood under 30 cm radius."),
+		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch[<cm>]] [from<m>] [laden<size>] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too; shots takes a screenshot 6 s into each ride; across turns the camera across each ride 3 s in and leaves it; hitch stalls the game 100 ms every 0.25 s while the rider is on wood under 30 cm radius (hitch60: 60 cm); from5 starts runs 5 m along the trail; laden0.4 gives the ant a 0.4 piece at the start of each run."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartRuns));
 }

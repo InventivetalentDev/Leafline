@@ -356,6 +356,7 @@ private:
 	int32 RideRecIndex = 0;
 	double RideRecFrac = 0.0;
 	bool bRideRecOn = false;
+	int32 RideRecSerial = -1;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
 	bool bFollowHeld = false;

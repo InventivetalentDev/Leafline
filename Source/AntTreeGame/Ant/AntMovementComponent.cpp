@@ -1124,6 +1124,7 @@ void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32
 	RideSpeedNow = Tuning.RideSpeed;
 	FollowBranch.Reset();
 	FollowForks.Reset();
+	++FollowSerial;
 	RideTime = 0.f;
 	RideDist = 0.0;
 	RideTop = 0.f;
