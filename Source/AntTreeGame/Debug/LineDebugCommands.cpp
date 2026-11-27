@@ -646,7 +646,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRouteView(
 		TEXT("Leaf.RouteView"),
-		TEXT("Leaf.RouteView [metres] [up metres] | off: R1 shots. Holds the game camera on the middle of the trail stretch the controlled scout's cut arc tints (the worst stretch of its trail home), from that far off the bark (default 6) and that far above it (default 2); off gives the camera back."),
+		TEXT("Leaf.RouteView [metres] [up metres] | off: R1 shots. Holds the game camera on the middle of the trail stretch the controlled scout's cut arc tints (the worst stretch of its trail home), from that far off the bark along its normal (default 3) and that far above (default 0), aimed so the stretch shows above the arc; off gives the camera back."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
@@ -673,11 +673,14 @@ namespace
 			}
 			const TArray<FTrailPoint>& Pts = D->GetTrails()->GetPoints(J.TrailPath);
 			const FTrailPoint& Mid = Pts[(J.TintFirst + J.TintLast) / 2];
-			const double Off = (Args.Num() > 0 ? FCString::Atod(*Args[0]) : 6.0) * 100.0;
-			const double Up = (Args.Num() > 1 ? FCString::Atod(*Args[1]) : 2.0) * 100.0;
+			const double Off = (Args.Num() > 0 ? FCString::Atod(*Args[0]) : 3.0) * 100.0;
+			const double Up = (Args.Num() > 1 ? FCString::Atod(*Args[1]) : 0.0) * 100.0;
 			const FVector CamPos = Mid.Pos + Mid.Normal * Off + FVector::UpVector * Up;
 			AntCam->BeginExternalDrive();
-			AntCam->DriveExternal(FTransform((Mid.Pos - CamPos).Rotation(), CamPos), 70.f, Mid.Pos);
+			// Aimed 12 degrees below the stretch, so it shows in the upper part of the screen, clear of the cut arc in the middle.
+			FRotator Aim = (Mid.Pos - CamPos).Rotation();
+			Aim.Pitch -= 12.f;
+			AntCam->DriveExternal(FTransform(Aim, CamPos), 70.f, Mid.Pos);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteView: camera %.0f cm off the stretch's middle (point %d of %d to %d, %.1f m high)"),
 				Off, (J.TintFirst + J.TintLast) / 2, J.TintFirst, J.TintLast, Mid.Pos.Z / 100.0);
 		}));

@@ -6,7 +6,7 @@
 #   discover   only lays the walk and logs how the arc judges sizes 0.1 to 1.0 there (pick SIZES from it), no shots
 # Environment: ROOT (default this tree), SEED (base seed, default 1112), LEAF (Leaf.RouteWalk's leaf: climb, exposed,
 #   sheltered or an index; default sheltered), PICK (its seed, default 7), PEAK (Leaf.Tune wind PeakForceDay1, default the
-#   game's), SIZES (three sizes, default "0.3 0.6 0.95"), VIEW (Leaf.RouteView's metres off and up, default "6 2").
+#   game's), SIZES (three sizes, default "0.3 0.6 0.95"), VIEW (Leaf.RouteView's metres off and up, default "3 0").
 # Output: Saved/RefShots/r1-<label>-<n>-<what>.png (1920x1080) and the R1 lines of the log.
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
@@ -17,7 +17,7 @@ MODE=${2:-shots}
 LEAF=${LEAF:-sheltered}
 PICK=${PICK:-7}
 read -r S1 S2 S3 <<< "${SIZES:-0.3 0.6 0.95}"
-VIEW=${VIEW:-6 2}
+VIEW=${VIEW:-3 0}
 CMDS="Leaf.Tune day BaseSeed ${SEED:-1112},Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1,Leaf.Bird 0,Leaf.Tune cut bRouteRisk 1"
 [ -n "${PEAK:-}" ] && CMDS="$CMDS,Leaf.Tune wind PeakForceDay1 $PEAK"
 NAMES=()
