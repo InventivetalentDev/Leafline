@@ -28,6 +28,8 @@ public:
 	UPROPERTY(SaveGame) int32 BaseSeed = 1112;
 	/** Set once the end card has been shown. Until then, a colony past the last milestone shows it at the next recap. */
 	UPROPERTY(SaveGame) bool bEndCardSeen = false;
+	/** Set once a later scout at the nest has been shown the large ride prompt (once per save; FDayTuning::bBigRidePrompt). */
+	UPROPERTY(SaveGame) bool bRidePromptSeen = false;
 
 	// One tree per stage (version 3). Written at day end together with the day's haul.
 	/** The colony's tree, 0 for the first. */

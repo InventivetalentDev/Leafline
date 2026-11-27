@@ -96,6 +96,10 @@ public:
 	bool IsEndCardDue() const;
 	/** Records that the end card was shown, and saves. */
 	void MarkEndCardSeen();
+	/** The large ride prompt (once per save): shown yet? Marking it is written by the next SaveNow (at day end), so the
+	 *  day's haul is never saved early. */
+	bool HasSeenRidePrompt() const;
+	void MarkRidePromptSeen();
 
 	/** Call after configuring a spawned ant. Captures its original tuning once; repeat calls never stack. */
 	void ApplyUpgradesToAnt(AAntPawn* Ant);

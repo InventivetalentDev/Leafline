@@ -349,6 +349,9 @@ private:
 	int32 WorkerIndex = INDEX_NONE;
 	int32 PathIndex = INDEX_NONE;
 	FVector LastRecordPos = FVector::ZeroVector;
+	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
+	int32 RideLaid = -1;
+	double RideLaidLength = 0.0;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
 	bool bFollowHeld = false;
@@ -415,6 +418,8 @@ private:
 
 	// Idle (P7). Visual only: its own random stream, never the sim's; nothing here feeds back into movement or logic.
 	void UpdateIdle(float Dt);
+	/** Back to rest at once: no blend, no event, all four parameters zero (pushed if the body wears M_Ant3). */
+	void ResetIdle();
 	void StartIdleEvent();
 	void PushIdle();
 	FString IdleWho() const;
