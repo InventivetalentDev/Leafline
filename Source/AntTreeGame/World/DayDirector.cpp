@@ -1,6 +1,7 @@
 #include "World/DayDirector.h"
 #include "AntTreeGame.h"
 #include "Ant/AntPawn.h"
+#include "World/FlySystem.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
@@ -965,6 +966,12 @@ AAntPawn* ADayDirector::DebugTakeNextScout()
 
 bool ADayDirector::IsNestRowVisible(int32 Upgrade) const
 {
+	if (Upgrade == static_cast<int32>(ELeaflineUpgrade::Guards))
+	{
+		// Guards (N3 tier 2): only once the colony has met the flies, with flies and guards on.
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		return Flies && Flies->AreGuardsOn() && Flies->HasColonyMetFlies();
+	}
 	return Upgrade != static_cast<int32>(ELeaflineUpgrade::Brood) || AreRecruitsOn();
 }
 

@@ -155,6 +155,20 @@ Assumptions and limits:
 
 `python3 Tools/econ_sim.py --check-cpp` validates all four milestone sets, stage defaults, finite supply/trips, deferred moves, continuation, and harvest equivalence. One-tree-off simulation results remain unchanged.
 
+### Flies and guards (27 Nov, Game Off N3)
+
+`--flies <share>` (with `--one-tree`) loses that share of unguarded pieces (recruits' and scouts' returns, after the wind's share) on every day from tree 2, and offers **Guards** as a sixth purchase once the flies have come (the nest after the first fly day; the row is hidden before): level 1 guards a third of recruit trips and every scout piece, level 2 half the recruit trips, level 3 all. `--guard-costs a,b,c` tries other prices. Without `--flies` the model is unchanged (and `--flies 0` reproduces it line by line).
+
+`python3 Tools/econ_sim.py --one-tree --milestones 25,190,335 --richness height --height-scale 40 --clean-rate 0.5 --flies 0.075`, Guards at **32 / 68 / 144** (the shared ladder's second to fourth rungs):
+
+| Fly loss | First fly day (2/1) haul, without flies 62.5 | Bought after it | Guards 2 / 3 bought after day | End card, minutes |
+|---:|---:|---|---|---:|
+| 5% | 59.4 | Guards 1, Strength 2 | 10 / 11 | day 6, 19.37 |
+| 7.5% | 57.8 | Guards 1 | 7 / 12 | day 6, 19.39 |
+| 10% | 56.2 | Guards 1 | 7 / 12 | day 6, 19.39 |
+
+The greedy buyer takes Guards 1 first after the first fly day at 20, 30, 45 and 32 alike; 32 / 68 / 144 keeps the familiar prices. The end card stays on model day 6 inside the window (19.38 min without flies).
+
 ### Clean cuts (27 Nov)
 
 `python3 Tools/econ_sim.py --one-tree --milestones 25,190,335 --richness height --height-scale 40 --clean-rate 0.5` assumes half of scout and recruit cuts earn the 15% bonus. Expected piece value rises 7.5% before purchases. The model uses the game's current milestone sets.

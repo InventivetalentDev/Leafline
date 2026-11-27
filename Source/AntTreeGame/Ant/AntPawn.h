@@ -301,6 +301,8 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "Ant")
 	TObjectPtr<UProceduralMeshComponent> FragmentMesh;
+	/** Guards (N3 tier 2): the ant mesh at a third size standing on the carried piece (made on first use). */
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GuardMesh;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FragmentMID;

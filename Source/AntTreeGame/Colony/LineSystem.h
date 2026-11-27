@@ -245,6 +245,7 @@ private:
 		int32 LegStart = 0;           // route index where the approach begins
 		int32 ReturnFrom = 0;         // route index to walk home from (where it stopped to cut)
 		double StateSince = 0.0;      // sim time of the last state change
+		bool bGuarded = false;        // Guards (N3 tier 2): this trip's piece carries a guard
 		FVector ProgressPos = FVector::ZeroVector; // fallen: where it last made headway, and when
 		double ProgressTime = 0.0;
 		TArray<FTrailPoint> Route;    // line route + approach
@@ -299,6 +300,8 @@ private:
 	float CutReach = 80.f;
 	mutable double PreviewCacheTime = 0.0;
 	int32 RecruitLosses = 0;
+	/** Recruit departures today, in order (Guards pick every Nth by this count). */
+	int32 TripsToday = 0;
 	int32 Fallbacks = 0;
 	bool bGlowDirty = false;
 	double LastDeliveryReal = -1000.0;

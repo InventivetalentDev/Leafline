@@ -80,6 +80,7 @@ void ALineSystem::StartDay()
 	LeafReserved.Reset();
 	PreviewCache.Reset();
 	RecruitLosses = 0;
+	TripsToday = 0;
 	Fallbacks = 0;
 	LastDepart = -1000.0;
 	SimTime = 0.0;
@@ -548,6 +549,8 @@ void ALineSystem::Depart(int32 Index)
 	R.OutSince = SimTime;
 	R.LegSince = -1.0;
 	R.ReturnFrom = R.Route.Num() - 1;
+	R.bGuarded = Flies && Flies->IsRecruitTripGuarded(TripsToday);
+	++TripsToday;
 	SetState(R, ERecruitState::Out);
 	UE_LOG(LogLeafline, Log, TEXT("Recruit %d sets out on line %d for leaf %d (%.0f m out, %d trips left)"),
 		Index, L.Number, L.Patch[R.PatchSlot], RouteLength(R.Route) / 100.0, R.TripsLeft);
@@ -742,6 +745,7 @@ void ALineSystem::UpdateRecruit(int32 Index, float Dt)
 			// The piece is taken: its reservation is used up.
 			const int32 Leaf = Lines.IsValidIndex(R.Line) && Lines[R.Line].Patch.IsValidIndex(R.PatchSlot) ? Lines[R.Line].Patch[R.PatchSlot] : INDEX_NONE;
 			ReleaseReservation(R);
+			if (R.bGuarded) Ant->SetPieceGuarded(true);
 			StartHome(R, true);
 			UE_LOG(LogLeafline, Log, TEXT("Recruit %d cut its piece from leaf %d on line %d (patch: %d left)"),
 				Index, Leaf, Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, Lines.IsValidIndex(R.Line) ? Lines[R.Line].PatchRemaining : 0);

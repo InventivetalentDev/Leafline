@@ -1540,7 +1540,8 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			const int32 Level = GI ? GI->GetUpgradeLevel(i) : 0;
 			const int32 Cost = GI ? GI->GetUpgradeCost(i) : 0;
 			const bool bAfford = GI && GI->CanAfford(i);
-			const bool bMaxed = Level >= LeaflineUpgrades::MaxLevel;
+			const int32 RowMax = LeaflineUpgrades::GetMaxLevel(i);
+			const bool bMaxed = Level >= RowMax;
 			DrawTextAt(Info->Name, X + Style.Padding * Scale, Y + NameY, bSel ? AccentColor : TextColor, NameText, Font);
 			// Brood adds recruits, not workers: show the pool now and after buying, beside the name.
 			if (i == static_cast<int32>(ELeaflineUpgrade::Brood))
@@ -1556,7 +1557,7 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			// Level pips: bought levels solid (gold once maxed), the rest dark with a faint edge (strokes, so they also
 			// read over a skin image).
 			const float PW = 18.f * Scale, PH = Style.Bar * Scale, PY = Y + 0.5f * (BoxH - PH), T = FMath::Max(1.f, FMath::RoundToFloat(Scale));
-			for (int32 l = 0; l < LeaflineUpgrades::MaxLevel; ++l)
+			for (int32 l = 0; l < RowMax; ++l)
 			{
 				const float PX = X + 610.f * Scale + l * 30.f * Scale;
 				if (l < Level)

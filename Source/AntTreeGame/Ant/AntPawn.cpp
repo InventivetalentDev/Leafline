@@ -1,6 +1,7 @@
 #include "Ant/AntPawn.h"
 #include "AntTreeGame.h"
 #include "Colony/LineSystem.h"
+#include "World/FlySystem.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
@@ -1426,7 +1427,28 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 
 void AAntPawn::SetPieceGuarded(bool bGuarded)
 {
-	bPieceGuarded = bGuarded;
+	bPieceGuarded = bGuarded && IsCarrying();
+	if (bPieceGuarded && !GuardMesh && FragmentMesh && Body && Body->GetStaticMesh())
+	{
+		GuardMesh = NewObject<UStaticMeshComponent>(this, TEXT("Guard"));
+		GuardMesh->SetupAttachment(FragmentMesh);
+		GuardMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		GuardMesh->SetCastShadow(false);
+		GuardMesh->RegisterComponent();
+	}
+	if (!GuardMesh) return;
+	if (bPieceGuarded)
+	{
+		// Standing on the piece's upper rim (the piece is upright in its XZ plane, centred R * 0.95 up), facing along it.
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		const float S = Flies ? Flies->Tuning.GuardScale : 0.33f;
+		const float R = 0.5f * DiameterForSize(CarriedSize);
+		if (GuardMesh->GetStaticMesh() != Body->GetStaticMesh()) GuardMesh->SetStaticMesh(Body->GetStaticMesh());
+		GuardMesh->SetMaterial(0, Body->GetMaterial(0));
+		GuardMesh->SetRelativeLocationAndRotation(FVector(-2.f, 0.f, R * 1.9f + 0.4f), FRotator::ZeroRotator);
+		GuardMesh->SetRelativeScale3D(FVector(S));
+	}
+	GuardMesh->SetVisibility(bPieceGuarded);
 }
 
 void AAntPawn::DropCarried()
@@ -1538,11 +1560,18 @@ void AAntPawn::SetFragment(float Size01)
 	Movement->CarriedMass = CarriedMass;
 	BuildFragmentMesh(DiameterForSize(CarriedSize));
 	FragmentMesh->SetVisibility(true);
+	// Guards (N3 tier 2): a scout's piece is guarded from level 1 (recruits' pieces: by trip count, ALineSystem).
+	if (!bRecruit)
+	{
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		SetPieceGuarded(Flies && Flies->AreScoutPiecesGuarded());
+	}
 }
 
 void AAntPawn::ClearFragment()
 {
 	bPieceGuarded = false;
+	if (GuardMesh) GuardMesh->SetVisibility(false);
 	CarriedSize = 0.f;
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;
