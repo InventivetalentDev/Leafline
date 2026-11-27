@@ -15,6 +15,7 @@
 #   JOBS     runs at a time (default 2, the lock's slots)
 #   HOLD, HOLDGRIP, PRE   passed to tree_test.sh (auto20hold's hold, a gripping scout, commands run first)
 #   HOLDER   the name on the lock (default seeds-<label>)
+#   CFLOOR   no new run starts while C: has less than this many GB free (default 8)
 # Output (in this checkout): Saved/RefShots/seeds/<label>/summary.md (per seed: haul days 1-8, 1-15, 1-20, end card,
 # milestone days, rescues, Fatal lines, recruit pieces lost to the wind; per day: haul and wind losses), runs.tsv and
 # days.tsv (the same numbers for compare), the logs (<scenario>-s<seed>.log) and tree_test.sh's output (.out).
@@ -22,7 +23,7 @@ set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 OUTBASE=$HERE/Saved/RefShots/seeds
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 
 # parse <scenario> <seed> <log>: one "R" line (run totals) and one "D" line per day, tab-separated.
 parse() {
@@ -201,9 +202,10 @@ running=0
 for scen in $SCENS; do
 	for seed in $SEEDS; do
 		[[ $seed =~ ^[0-9]+$ ]] || { echo "seed $seed is not a number"; exit 1; }
-		# The overseer's floor: stop starting runs when C: has under 8 GB free.
+		# The overseer's floor: stop starting runs when C: has under CFLOOR GB free (default 8; main may set less when every
+		# build and run folder of ROOT is on D:).
 		free=$(df -k /c | awk 'NR == 2 { print int($4 / 1048576) }')
-		if [ "$free" -lt 8 ]; then echo "C: has ${free} GB free (under 8): not starting more runs"; break 2; fi
+		if [ "$free" -lt "${CFLOOR:-8}" ]; then echo "C: has ${free} GB free (under ${CFLOOR:-8}): not starting more runs"; break 2; fi
 		if [ "$running" -ge "$JOBS" ]; then wait -n; running=$((running - 1)); fi
 		one "$scen" "$seed" &
 		running=$((running + 1))
