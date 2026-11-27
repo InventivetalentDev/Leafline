@@ -1240,10 +1240,16 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
 {
 	FString Prompt;
+	bool bBigPrompt = false;
 	if (Ant)
 	{
 		const UAntMovementComponent* M = Ant->GetAntMovement();
 		const EAntState S = M ? M->GetState() : EAntState::Walking;
+		// The large ride prompt shows while its ant stands at the nest; it ends when that ant walks off or starts riding.
+		if (BigRideAnt.IsValid() && (BigRideAnt.Get() != Ant || !M || S != EAntState::Walking || !D || !D->IsNearNest(M->GetSurfacePosition())))
+		{
+			BigRideAnt.Reset();
+		}
 		const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
@@ -1278,7 +1284,22 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			Prompt = TEXT("{Send}: end this worker's trip");
 		else if (S == EAntState::Riding) Prompt = TEXT("Riding the trail.   Move to step off");
 		else if (D && S == EAntState::Walking && D->CanSendOnEmpty(Ant)) Prompt = TEXT("{Send}: send it on home");
-		else if (Ant->IsTrailInReach()) Prompt = TEXT("Hold {Follow}: ride the trail");
+		else if (Ant->IsTrailInReach())
+		{
+			Prompt = TEXT("Hold {Follow}: ride the trail");
+			// The first time a later scout (not the day's first) stands at the nest with a trail in reach, once per save.
+			if (!BigRideAnt.IsValid() && D && D->Tuning.bBigRidePrompt && M && S == EAntState::Walking && Ant->GetWorkerIndex() >= 1
+				&& D->IsNearNest(M->GetSurfacePosition()))
+			{
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (GI && !GI->HasSeenRidePrompt())
+				{
+					GI->MarkRidePromptSeen();
+					BigRideAnt = Ant;
+				}
+			}
+			bBigPrompt = BigRideAnt.Get() == Ant;
+		}
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)
 	{
@@ -1289,6 +1310,12 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString::Printf(TEXT("The day is over. Everyone is home: %d workers were blown off and walked back empty-handed"), Fell);
 	}
 	if (Prompt.IsEmpty()) return;
+	if (bBigPrompt)
+	{
+		// Large and in the accent colour, a little higher so the bigger panel fits above the screen's edge.
+		DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 240.f * Scale, AccentColor, ScaleForHeight(Style.HeroHeight * Scale), Scale, 1.f, 1200.f);
+		return;
+	}
 	DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 1200.f);
 }
 
