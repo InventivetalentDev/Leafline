@@ -336,6 +336,8 @@ private:
 	void UpdateWindPush();
 	/** P3: no wind push on this ant any more: the drift stops at once (logged with the reason if it was pushed). */
 	void StopWindPushNow(const TCHAR* Why);
+	/** In a shelter knot at this moment (FindKnotAt through the movement component's tree; false at once with knots off). */
+	bool IsInKnotNow() const;
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
