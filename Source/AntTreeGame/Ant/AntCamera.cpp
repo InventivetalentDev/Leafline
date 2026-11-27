@@ -114,6 +114,12 @@ float AAntCamera::OcclusionDepth(const FVector& From, const FVector& To, float E
 
 void AAntCamera::SetTarget(AAntPawn* NewTarget, bool bGlide)
 {
+	// A ride's pull-back and lead belong to the ant that rode: none on the next one.
+	if (NewTarget != Target.Get())
+	{
+		RideLead = FVector::ZeroVector;
+		RideBoomEase = 0.f;
+	}
 	Target = NewTarget;
 	if (!bGlide || !bHasSnapped)
 	{
@@ -316,13 +322,16 @@ void AAntCamera::Tick(float DeltaTime)
 		GlideRemaining -= Dt;
 		Omega = GlideOmega;
 	}
-	// A trail ride at speed (FAntMoveTuning::bRideRamp): the spring trails the ant by 2v / omega, so the look-at point
-	// leads the ant by the lag of the speed above RideSpeed (RideLeadComp), eased; zero without the ramp.
+	// A speeding-up trail ride (FAntMoveTuning::bRideRamp): the spring trails the ant by 2v / omega, so the look-at point
+	// leads the ant by that lag (RideLeadComp; with bRideLeadBase off only the part above RideSpeed), eased; zero
+	// without the ramp.
 	{
 		const double W = FMath::Max(bCinematic ? Omega * 0.4 : Omega, 0.1);
-		const float Extra = M->GetRideBoost() > 0.f ? FMath::Max(M->GetRideSpeedNow() - M->Tuning.RideSpeed, 0.f) : 0.f;
-		const FVector LeadWant = M->GetBodyForward() * (2.0 / W * Extra * Tuning.RideLeadComp);
-		RideLead = FMath::VInterpTo(RideLead, LeadWant, (float)Dt, 4.f);
+		const float Lagged = !M->IsRampedRide() ? 0.f
+			: Tuning.bRideLeadBase ? M->GetRideSpeedNow() : FMath::Max(M->GetRideSpeedNow() - M->Tuning.RideSpeed, 0.f);
+		const FVector LeadWant = M->GetBodyForward() * (2.0 / W * Lagged * Tuning.RideLeadComp);
+		// Eased in over a ride; gone within about a quarter of a second once it ends (the ant then slows to a walk).
+		RideLead = FMath::VInterpTo(RideLead, LeadWant, (float)Dt, M->IsRampedRide() ? 4.f : 12.f);
 	}
 	const FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
 	SpringDamp(Focus, FocusVelocity, Goal, bCinematic ? Omega * 0.4 : Omega, Dt);
@@ -359,7 +368,7 @@ void AAntCamera::Tick(float DeltaTime)
 	ABirdSystem* NudgeBird = ABirdSystem::Get(this);
 	const float NudgeW = NudgeBird ? NudgeBird->GetCameraNudge(Target.Get(), (float)Dt, bPlayerLook, NudgeLookAt) : 0.f;
 	// A trail ride at speed pulls the boom back a little (RideBoomScale at the top speed).
-	RideBoomEase = FMath::FInterpTo(RideBoomEase, M->GetRideBoost(), (float)Dt, Tuning.RideBoomRate);
+	RideBoomEase = FMath::FInterpTo(RideBoomEase, M->GetRideBoost(), (float)Dt, M->IsRampedRide() ? Tuning.RideBoomRate : 6.f);
 	const double BoomLen = Tuning.BoomLength * (1.0 + (NudgeBird ? FMath::Max(NudgeBird->Tuning.NudgeBoomScale - 1.f, 0.f) : 0.f) * NudgeW)
 		* (1.0 + (Tuning.RideBoomScale - 1.0) * RideBoomEase);
 	double Want = BoomLen;
@@ -470,6 +479,22 @@ void AAntCamera::Tick(float DeltaTime)
 			if (Off > MaxOff && Off > 1e-3) LookDir = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(ToAnt, LookDir), MaxOff / Off).RotateVector(ToAnt).GetSafeNormal();
 		}
 	}
+	// A speeding-up ride keeps the ant in frame however the camera looks: the view turns toward the ant once it is more
+	// than RideKeepInFrame of half the vertical field of view from the centre (the follow spring trails a fast ant by
+	// metres, and a lead along the ant's facing swings the view off where the trail turns). Eased in and out.
+	RideKeepWeight = FMath::FInterpTo(RideKeepWeight, M->IsRampedRide() && Tuning.RideKeepInFrame > 0.f ? 1.f : 0.f, (float)Dt, 4.f);
+	if (RideKeepWeight > 0.001f && Tuning.RideKeepInFrame > 0.f)
+	{
+		const FVector ToAnt = (AntPos - CamPos).GetSafeNormal();
+		const double HalfV = FMath::Atan(FMath::Tan(FMath::DegreesToRadians(GetFieldOfView() * 0.5)) * 9.0 / 16.0);
+		const double MaxOff = HalfV * FMath::Clamp(Tuning.RideKeepInFrame, 0.1f, 1.f);
+		const double Off = FMath::Acos(FMath::Clamp(FVector::DotProduct(ToAnt, LookDir), -1.0, 1.0));
+		if (!ToAnt.IsNearlyZero() && Off > MaxOff && Off > 1e-3)
+		{
+			const FVector Kept = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(ToAnt, LookDir), MaxOff / Off).RotateVector(ToAnt).GetSafeNormal();
+			LookDir = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(LookDir, Kept), RideKeepWeight).RotateVector(LookDir).GetSafeNormal();
+		}
+	}
 	SetActorLocationAndRotation(CamPos, FRotationMatrix::MakeFromXZ(LookDir, CamUp).ToQuat());
 	// Framing during a trail ride: how near the ant comes to the frame's edge (1 = on it, at 16:9), summed per ride.
 	if (M->GetState() == EAntState::Riding)
@@ -548,6 +573,9 @@ void AAntCamera::DebugAimDirection(const FVector& WorldDir, float NewPitch)
 	const FVector F = CamProjectOnPlane(WorldDir, CamUp).GetSafeNormal();
 	if (!F.IsNearlyZero()) RefForward = F;
 	Pitch = FMath::Clamp(NewPitch, Tuning.PitchMin, Tuning.PitchMax);
+	// A ride's framing numbers then cover the view from this turn on (Leaf.TrailRun across).
+	RideEdgeMax = RideEdgeSum = 0.f;
+	RideEdgeFrames = 0;
 }
 
 float AAntCamera::GetFieldOfView() const

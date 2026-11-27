@@ -42,6 +42,8 @@ struct FSavedTrail
 
 	UPROPERTY(SaveGame) TArray<FVector> Points;
 	UPROPERTY(SaveGame) TArray<FVector> Normals;
+	/** A line's short-route trail (ATrailNetwork::AddRoutePath), not a walk: left out the next day when short routes are off. */
+	UPROPERTY(SaveGame) bool bRoute = false;
 };
 
 /** One colony stage's tree (one tree per stage). Index 0 is the first tree. */
@@ -147,7 +149,7 @@ struct FDayTuning
 	 *  of the scout's walk (ATrailNetwork::BuildShortRoute), keeping the side of the trunk or bough it took; the line's
 	 *  trail shows the short route and the wandering stays faint. Off: only loops closer than 35 cm are skipped, as before.
 	 *  Leaf.Tune day bShortLines 0|1 (takes effect for the next line). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = false;
 	/** Short routes: the longest straight step over bark the scout did not walk (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutReach = 150.f;
 	/** Short routes: a straight step is only taken where the walk between its two ends is at least this many times longer. */

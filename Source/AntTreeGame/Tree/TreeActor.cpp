@@ -450,6 +450,9 @@ namespace
 	int32 GFilletWalkOverride = -1; // -1: FTreeParams::bFilletWalk decides; 0/1: Leaf.FilletWalk
 	float GFilletFrac = -1.f, GFilletMax = -1.f, GFilletBoughMul = -1.f, GFilletGroundK = -1.f, GFilletTwigMin = -1.f; // < 0: FTreeParams decides
 	int32 GKnotsOverride = -1; // -1: FTreeParams::bKnots decides; 0/1: Leaf.Knots
+	/** How far from its centre the bark material draws a knot, in ovals (the lower lip reaches 2.45: K_LIP_OUT in
+	 *  Tools/materials/bark4_knot.hlsl). Sets KnotReach and the height bands placement keeps the shader within. */
+	constexpr float KnotReachMul = 2.5f;
 }
 
 void ATreeActor::SetFilletsOverride(bool bOn, float Frac, float Max, float BoughMul, float GroundK, float TwigMinRadius)
@@ -1587,10 +1590,13 @@ void ATreeActor::PlaceKnots()
 	const FTreeParams& P = Params;
 	// Their own stream (never the skeleton's, the wind's or the bird's): the tree and every other draw are the same with
 	// knots on and off, and the same seed always gives the same knots.
-	FRandomStream R(Skeleton.Seed * 7577 + 2963);
+	// The same seed as before (seed * 7577 + 2963 wrapped to 32 bits), computed unsigned: the signed product overflowed
+	// for the stage seeds (undefined behaviour), so the knots stay where they were.
+	FRandomStream R(int32(uint32(Skeleton.Seed) * 7577u + 2963u));
 	const float Radius = FMath::Max(P.KnotRadius, 2.f);
 	const float Aspect = FMath::Max(P.KnotAspect, 0.5f);
-	// The drawn callus rim's outer edge (RIM_OUT in Tools/materials/bark4_knot.hlsl is 1.6 of the oval).
+	// The clearance kept round a knot: 1.6 of the oval, as placed since step 1 (the drawn rim's top and sides reach 1.7 and
+	// the lower lip 2.45, K_RIM_OUT and K_LIP_OUT in Tools/materials/bark4_knot.hlsl, well inside KnotBranchClear beyond it).
 	const float Rim = Radius * FMath::Max(Aspect, 1.f) * 1.6f;
 	const float SpaceMin = FMath::Max(P.KnotSpacingMin, 50.f);
 	const float SpaceMax = FMath::Max(P.KnotSpacingMax, SpaceMin);
@@ -1600,6 +1606,14 @@ void ATreeActor::PlaceKnots()
 	const double Clear = P.KnotBranchClear + Rim;
 	const double MinZ = Field.GroundZ + P.KnotMinHeight + Rim;
 	constexpr int32 KnotAngleTries = 6;
+	// How far from its centre a knot is drawn (KnotReachMul of the oval: the lower lip; bark4_knot.hlsl K_LIP_OUT), and how
+	// many knots may share a height band (the shader scans 16 after its height search; bark4_knot.hlsl).
+	const double ShaderReach = Radius * FMath::Max(Aspect, 1.f) * KnotReachMul;
+	constexpr int32 KnotMaxPerBand = 8;
+	int32 BandFull = 0;
+	// Nest spots, or the fallback spot GetNestTransform uses when the tree has none (a rootless tree).
+	TArray<FVector> NestCheck = Skeleton.NestSpots;
+	if (NestCheck.Num() == 0) NestCheck.Add(GetNestTransform(0).GetLocation());
 	int32 Tried = 0, Thin = 0, Low = 0, NoProject = 0, Elsewhere = 0, NearBranch = 0, NearNest = 0, NearKnot = 0, OnTrunk = 0;
 	for (int32 b = 0; b < Skeleton.Branches.Num(); ++b)
 	{
@@ -1657,17 +1671,22 @@ void ATreeActor::PlaceKnots()
 				}
 				if (bNear) { ++NearBranch; continue; }
 				bool bNest = false;
-				for (const FVector& Spot : Skeleton.NestSpots)
+				for (const FVector& Spot : NestCheck)
 				{
 					if (FVector::DistSquared(Q, Spot) < FMath::Square((double)P.KnotNestClear + Rim)) bNest = true;
 				}
 				if (bNest) { ++NearNest; continue; }
 				bool bClose = false;
+				int32 InBand = 0;
 				for (const FTreeKnot& K : Knots)
 				{
 					if (FVector::DistSquared(Q, K.Center) < FMath::Square((double)P.KnotMinGap)) { bClose = true; break; }
+					InBand += FMath::Abs(K.Center.Z - Q.Z) <= 2.0 * ShaderReach ? 1 : 0;
 				}
 				if (bClose) { ++NearKnot; continue; }
+				// The bark material looks at most KnotShaderScan knots per pixel after its height search: never more than
+				// KnotMaxPerBand within two reaches of height of each other, so every knot that shelters is drawn.
+				if (InBand >= KnotMaxPerBand) { ++BandFull; continue; }
 				FTreeKnot& K = Knots.AddDefaulted_GetRef();
 				K.Center = Q;
 				K.Normal = N;
@@ -1686,17 +1705,22 @@ void ATreeActor::PlaceKnots()
 	}
 	// Lowest first: the bark material finds a pixel's knots by a binary search on height.
 	Knots.Sort([](const FTreeKnot& X, const FTreeKnot& Y) { return X.Center.Z < Y.Center.Z; });
-	UE_LOG(LogLeafline, Log, TEXT("Knots: %d on tree seed %d (%d on the trunk, %d on limbs), %.0f x %.0f cm, from %.1f to %.1f m; %d spots along the trunk and limbs, %d too thin; angles left out: %d too low, %d not projected, %d on other bark, %d near a branch, %d near a nest, %d near a knot; %.1f ms"),
+	// A checksum of where the knots are, for comparing placements between builds in the log.
+	double PosSum = 0.0;
+	for (const FTreeKnot& K : Knots) PosSum += K.Center.X + K.Center.Y + K.Center.Z;
+	UE_LOG(LogLeafline, Log, TEXT("Knots: %d on tree seed %d (%d on the trunk, %d on limbs), %.0f x %.0f cm, from %.1f to %.1f m; %d spots along the trunk and limbs, %d too thin; angles left out: %d too low, %d not projected, %d on other bark, %d near a branch, %d near a nest, %d near a knot, %d in a full height band; position sum %.1f; %.1f ms"),
 		Knots.Num(), Skeleton.Seed, OnTrunk, Knots.Num() - OnTrunk, 2.f * Radius, 2.f * Radius * Aspect,
 		Knots.Num() ? Knots[0].Center.Z / 100.0 : 0.0, Knots.Num() ? Knots.Last().Center.Z / 100.0 : 0.0,
-		Tried, Thin, Low, NoProject, Elsewhere, NearBranch, NearNest, NearKnot, (FPlatformTime::Seconds() - StartTime) * 1000.0);
+		Tried, Thin, Low, NoProject, Elsewhere, NearBranch, NearNest, NearKnot, BandFull, PosSum, (FPlatformTime::Seconds() - StartTime) * 1000.0);
 }
 
 void ATreeActor::UpdateKnotMaterial()
 {
 	if (Knots.Num() == 0)
 	{
+		// Knots off: release the data texture (the cached instance would keep the old one alive) and draw no knots.
 		KnotTexture = nullptr;
+		if (KnotBarkMID) KnotBarkMID->ClearParameterValues();
 		return;
 	}
 	if (!Bark4Material)
@@ -1723,7 +1747,7 @@ void ATreeActor::UpdateKnotMaterial()
 		Px[i] = FLinearColor(K.Center.X, K.Center.Y, K.Center.Z, K.Radius);
 		Px[W + i] = FLinearColor(K.Normal.X, K.Normal.Y, K.Normal.Z, K.Aspect);
 		Px[2 * W + i] = FLinearColor(K.Along.X, K.Along.Y, K.Along.Z, K.Random);
-		Reach = FMath::Max(Reach, K.Radius * FMath::Max(K.Aspect, 1.f) * 1.7f);
+		Reach = FMath::Max(Reach, K.Radius * FMath::Max(K.Aspect, 1.f) * KnotReachMul);
 	}
 	// FLinearColor is four floats in R, G, B, A order: PF_A32B32G32R32F's texel layout.
 	// A unique name: a second transient texture under the same name would be built in place of the one the instance still

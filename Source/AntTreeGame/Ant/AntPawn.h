@@ -336,6 +336,8 @@ private:
 	void UpdateWindPush();
 	/** P3: no wind push on this ant any more: the drift stops at once (logged with the reason if it was pushed). */
 	void StopWindPushNow(const TCHAR* Why);
+	/** In a shelter knot at this moment (FindKnotAt through the movement component's tree; false at once with knots off). */
+	bool IsInKnotNow() const;
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
@@ -360,6 +362,11 @@ private:
 	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
 	int32 RideLaid = -1;
 	double RideLaidLength = 0.0;
+	/** A ramped ride lays its trail along the ridden one: how far along it (index, fraction) the laying has got. */
+	int32 RideRecIndex = 0;
+	double RideRecFrac = 0.0;
+	bool bRideRecOn = false;
+	int32 RideRecSerial = -1;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
 	bool bFollowHeld = false;
