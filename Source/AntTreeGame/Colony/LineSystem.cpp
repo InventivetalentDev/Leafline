@@ -10,6 +10,7 @@
 #include "World/BirdSystem.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
+#include "Debug/WipeoutTrace.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 
@@ -85,6 +86,7 @@ void ALineSystem::StartDay()
 	Accumulator = 0.0;
 	SpeedFactor = 1.f;
 	DeliveryChain = 0;
+	WipeoutTrace::DayStart();
 
 	if (Director && Director->WorkerClass)
 	{
@@ -238,6 +240,12 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
 		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
+	if (WipeoutTrace::IsOn())
+	{
+		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+		WipeoutTrace::LineLaid(Tree, Wind, GI ? GI->GetGripMultiplier() : 1.f, Added.Number, Added.Worker, Added.Route, Added.Template,
+			Scout->DiameterForSize(Added.Template));
+	}
 	// The short route gets a trail of its own where it leaves the drawn trails (its straight steps), in the line's colour.
 	if (bShort) Trails->AddRoutePath(Added.Route);
 	bGlowDirty = true;
@@ -818,6 +826,33 @@ void ALineSystem::StepAnts(float Dt)
 			continue;
 		}
 		Ant->SimStep(Dt, false);
+	}
+	if (WipeoutTrace::IsOn() && Tree && Wind)
+	{
+		// Debug trace (Leaf.WipeoutLog): laden ants on their way home, after this step's blow-off tests. Reads only.
+		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+		const float GripMul = GI ? GI->GetGripMultiplier() : 1.f;
+		for (int32 i = 0; i < Recruits.Num(); ++i)
+		{
+			const FRecruit& R = Recruits[i];
+			const AAntPawn* Ant = R.Pawn.Get();
+			if (R.State == ERecruitState::Laden && Ant && Ant->IsCarrying() && Lines.IsValidIndex(R.Line))
+			{
+				WipeoutTrace::Laden(Tree, Wind, GripMul, Ant, TEXT("recruit"), i, Lines[R.Line].Number, Lines[R.Line].Route, SimTime);
+			}
+		}
+		for (const TWeakObjectPtr<AAntPawn>& Driven : DrivenAnts)
+		{
+			const AAntPawn* Ant = Driven.Get();
+			if (!Ant || !Ant->IsCarrying()) continue;
+			for (int32 l = Lines.Num() - 1; l >= 0; --l)
+			{
+				if (Lines[l].Worker != Ant->GetWorkerIndex()) continue;
+				WipeoutTrace::Laden(Tree, Wind, GripMul, Ant, TEXT("scout"), Ant->GetWorkerIndex(), Lines[l].Number, Lines[l].Route, SimTime);
+				break;
+			}
+		}
+		WipeoutTrace::EndStep(Tree, Wind, SimTime);
 	}
 	// The bird's schedule and its hits, after the ants have moved (it only acts during the Shift).
 	if (Bird) Bird->Advance(Dt);

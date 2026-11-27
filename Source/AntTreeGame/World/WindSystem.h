@@ -292,6 +292,8 @@ public:
 	float GetStrength() const { return Strength; }
 	/** The direction the wind blows toward (horizontal). */
 	FVector GetDirection() const { return Direction; }
+	/** The day's direction before its wander (DirectionWanderDeg either way), as a yaw in degrees (debug traces). */
+	float GetBaseYaw() const { return BaseYaw; }
 	/** Blow-off checks run while the gust rises and holds. */
 	bool IsGustActive() const { return Phase == EWindPhase::Rising || Phase == EWindPhase::Holding; }
 	float GetPhaseTimeLeft() const { return PhaseTimeLeft; }
