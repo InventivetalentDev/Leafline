@@ -267,6 +267,12 @@ public:
 	/** Bait (the bird, tier 2): the piece is put down where the ant stands and the ant is as before its cut (no line). */
 	void DropCarried();
 	bool IsGripping() const;
+	/** Shift to any ant (FDayTuning::bShiftWalksOn): a scout walking home that the player watches grips where it stands
+	 *  while the grip is held, keeping its route; let go, it walks on home along it. */
+	void PauseReturnForGrip();
+	bool IsGripPausedReturn() const { return bGripPausedReturn; }
+	/** Taken over while so held: the grip is the player's from now on (letting go leaves it standing). */
+	void EndReturnPause() { bGripPausedReturn = false; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Ant")
@@ -328,6 +334,8 @@ private:
 	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
 	 *  component as its separate push term. */
 	void UpdateWindPush();
+	/** P3: no wind push on this ant any more: the drift stops at once (logged with the reason if it was pushed). */
+	void StopWindPushNow(const TCHAR* Why);
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
@@ -361,6 +369,10 @@ private:
 	float GustMaxExposure = 0.f;
 	bool bGustSeen = false;
 	bool bGustGripped = false;
+	/** This gust's force passed the hold of this ant while it had no piece, and it held on (FWindTuning::bEmptyNeverBlownOff). */
+	bool bGustHeldEmpty = false;
+	/** Gripping on its way home (PauseReturnForGrip): letting go resumes the walk home. */
+	bool bGripPausedReturn = false;
 	float StepDistance = 0.f;
 	FVector LastStepPos = FVector::ZeroVector;
 	bool bWasSprintLocked = false;
@@ -409,6 +421,9 @@ private:
 	float WindFeel = 0.f;
 	/** Seconds since the grip started (the grip cue's press). */
 	float GripVisTime = 0.f;
+	/** In a shelter knot (sampled with FeltExposure), and the pressed-flat rest pose's weight (0..1) while laden there. */
+	bool bInKnot = false;
+	float KnotRest = 0.f;
 	/** P3: a gust is pushing this ant (logged once per push) and the strongest drift of that push (cm/s). */
 	bool bWindPushed = false;
 	float WindPushPeak = 0.f;

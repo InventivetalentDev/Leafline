@@ -146,9 +146,20 @@ private:
 	float CreditsMaxScroll = -1.f;
 	bool bCreditsJustOpened = false;
 
-	// Wind exposure of the ant's spot, sampled a few times a second (it marches the field).
+	// Wind exposure of the ant's spot, sampled a few times a second (it marches the field); the panel, the prompt and the
+	// screen-edge warnings share it (SampleExposure, once a frame).
 	float ExposureShown = -1.f;
 	float ExposureTimer = 0.f;
+	uint64 ExposureFrame = 0;
+	void SampleExposure(const class UAntMovementComponent* M, const class AWindSystem* Wind);
+	/** Sampled with ExposureShown: the ant stands in a shelter knot (FTreeParams::bKnots; the "in a knot, safe" line). */
+	bool bKnotShown = false;
+	/** The knot hint (once a session, when a gust warning starts with a knot within 8 m): shown until this real time. */
+	float KnotHintUntil = -1.f;
+	bool bKnotHintWarnSeen = false;
+	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
+	 *  nothing drawn. */
+	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
 
 	int32 BannerShift = -1;
 	int32 BannerDay = -1;

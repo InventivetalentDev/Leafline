@@ -15,8 +15,9 @@
 
 namespace
 {
-	enum class EShiftTestMode : uint8 { Shift, Grip, Stay };
-	enum class EShiftTestStep : uint8 { Off, WaitDive, Dive, WalkHome };
+	enum class EShiftTestMode : uint8 { Shift, Grip, Stay, Look, Move };
+	/** WaitEvent: until the bird dives at the scout (or, nobird, until the event time); Dive: until the pass is over. */
+	enum class EShiftTestStep : uint8 { Off, WaitEvent, Dive, WalkHome };
 
 	struct FShiftTest
 	{
@@ -24,7 +25,7 @@ namespace
 		EShiftTestMode Mode = EShiftTestMode::Shift;
 		EShiftTestStep Step = EShiftTestStep::Off;
 		int32 Worker = INDEX_NONE;
-		/** Sim seconds from the start of the dive to the shift (the player's reaction). */
+		/** Sim seconds from the start of the dive (or the event) to the shift (the player's reaction). */
 		float Delay = 0.4f;
 		double StartSim = 0.0;
 		double NextTry = 0.0;
@@ -33,8 +34,11 @@ namespace
 		int32 Tries = 0;
 		/** exp<X>: the dive is asked for only where the scout's exposure is at least this (the exposed band starts at 0.6). */
 		float MinExposure = 0.6f;
-		/** at<S>: the dive is asked for S sim s into the scout's walk home, wherever it is (repeatable runs); <= 0: by exposure. */
+		/** at<S>: the dive (or, nobird, the event) S sim s into the scout's walk home, wherever it is (repeatable runs);
+		 *  <= 0: by exposure. */
 		double AtSeconds = -1.0;
+		/** nobird: no dive; the player's actions happen at the event time (the walk home alone, e.g. look against stay). */
+		bool bNoBird = false;
 		double NextExposureLog = 0.0;
 		bool bLastCarrying = false;
 		float LastMass = 0.f;
@@ -47,7 +51,14 @@ namespace
 
 	const TCHAR* ModeName(EShiftTestMode M)
 	{
-		return M == EShiftTestMode::Shift ? TEXT("shift") : M == EShiftTestMode::Grip ? TEXT("grip") : TEXT("stay");
+		switch (M)
+		{
+		case EShiftTestMode::Shift: return TEXT("shift");
+		case EShiftTestMode::Grip: return TEXT("grip");
+		case EShiftTestMode::Look: return TEXT("look");
+		case EShiftTestMode::Move: return TEXT("move");
+		default: return TEXT("stay");
+		}
 	}
 
 	void RunCommand(UWorld* World, const FString& Cmd)
@@ -63,6 +74,38 @@ namespace
 		RunCommand(World, TEXT("Leaf.LineInfo")); // the line's scout piece: home, or lost (dropped as bait, knocked off)
 		if (D) D->ForceHarvest();
 		if (Test.bQuit && !GIsEditor) RunCommand(World, TEXT("Leaf.QuitAfter 8"));
+	}
+
+	/** The player's answer, at sim times from T (the dive's start, or the event) so two runs act at the same step. */
+	void ScheduleAnswer(ALineSystem* L, double T)
+	{
+		const double Shift = T + Test.Delay;
+		switch (Test.Mode)
+		{
+		case EShiftTestMode::Shift:
+			// The prompt's key, then the drop (which takes the scout over); Q follows after the pass.
+			L->ScheduleAtSim(Shift, TEXT("Leaf.Cycle"));
+			L->ScheduleAtSim(Shift + 0.15, TEXT("Leaf.Drop"));
+			break;
+		case EShiftTestMode::Grip:
+			// The key, then the grip held through the pass (4 real s); let go, it walks on home by itself (no Q).
+			L->ScheduleAtSim(Shift, TEXT("Leaf.Cycle"));
+			L->ScheduleAtSim(Shift + 0.15, TEXT("Leaf.Hold grip 4"));
+			break;
+		case EShiftTestMode::Look:
+			// The key and nothing else: it must walk home exactly as if nobody had looked.
+			L->ScheduleAtSim(Shift, TEXT("Leaf.Cycle"));
+			break;
+		case EShiftTestMode::Move:
+			// The key, then a second of forward input (takes it over), then Q.
+			L->ScheduleAtSim(Shift, TEXT("Leaf.Cycle"));
+			L->ScheduleAtSim(Shift + 0.15, TEXT("Leaf.AutoMove 1"));
+			L->ScheduleAtSim(Shift + 1.15, TEXT("Leaf.AutoMove 0"));
+			L->ScheduleAtSim(Shift + 1.5, TEXT("Leaf.SendHome"));
+			break;
+		default:
+			break;
+		}
 	}
 
 	bool ShiftTestTick(float)
@@ -94,7 +137,13 @@ namespace
 		}
 		switch (Test.Step)
 		{
-		case EShiftTestStep::WaitDive:
+		case EShiftTestStep::WaitEvent:
+			if (Test.bNoBird)
+			{
+				// The answer was scheduled at the start; from here only the arrival matters.
+				Test.Step = EShiftTestStep::WalkHome;
+				break;
+			}
 			if (WS != EWorkerState::Returning || !Scout)
 			{
 				Finish(World, D, FString::Printf(TEXT("FAILED: worker %d is %s before the bird dived at it (%d tries)"), Test.Worker,
@@ -110,12 +159,7 @@ namespace
 				UE_LOG(LogLeafline, Log, TEXT("ShiftTest %s: the bird dives at worker %d (walking home, carrying %.1f, exposure %.2f) at sim %.2f; shift prompt %s"),
 					ModeName(Test.Mode), Test.Worker, Scout->GetCarriedMass(), Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal()),
 					Test.DiveSim, D->GetBirdPromptWorker() == Test.Worker ? TEXT("shown") : TEXT("not shown"));
-				// The player's answer, at sim times so two runs act at the same step: the prompt's key, then the drop or the grip.
-				if (Test.Mode != EShiftTestMode::Stay)
-				{
-					L->ScheduleAtSim(Test.DiveSim + Test.Delay, TEXT("Leaf.Cycle"));
-					L->ScheduleAtSim(Test.DiveSim + Test.Delay + 0.15, Test.Mode == EShiftTestMode::Shift ? TEXT("Leaf.Drop") : TEXT("Leaf.Hold grip 4"));
-				}
+				ScheduleAnswer(L, Test.DiveSim);
 				break;
 			}
 			// The hand-off to the next worker comes first (the scout must be unattended; it comes 1.4 s after the send-home, so
@@ -144,20 +188,16 @@ namespace
 				Sim, Test.Worker, *UEnum::GetValueAsString(WS), Test.bLastCarrying ? *FString::Printf(TEXT("carrying %.1f"), Test.LastMass) : TEXT("empty"),
 				Scout && Scout->IsPlayerControlled() ? 1 : 0);
 			Bird->LogInfo();
-			// Shifted: send it on home from where it stands, as Q (also empty: it was on its way home when taken over).
-			if (Test.Mode != EShiftTestMode::Stay)
-			{
-				if (Test.Mode == EShiftTestMode::Grip) L->ScheduleAtSim(Sim + 0.5, TEXT("Leaf.Hold grip 0"));
-				L->ScheduleAtSim(Sim + 1.0, TEXT("Leaf.SendHome"));
-			}
+			// Dropped its piece (and so taken over): send it on home from where it stands, as Q (it carries nothing now).
+			if (Test.Mode == EShiftTestMode::Shift) L->ScheduleAtSim(Sim + 1.0, TEXT("Leaf.SendHome"));
 			Test.Step = EShiftTestStep::WalkHome;
 			break;
 		case EShiftTestStep::WalkHome:
 			if (WS != EWorkerState::Home) break;
-			Finish(World, D, FString::Printf(TEXT("worker %d home %s; blown off today %d (+%d in the test), the bird knocked off %d (+%d in the test), %.0f sim s"),
+			Finish(World, D, FString::Printf(TEXT("worker %d home %s at sim %.3f into its walk; blown off today %d (+%d in the test), the bird knocked off %d (+%d in the test)"),
 				Test.Worker, Test.bLastCarrying ? *FString::Printf(TEXT("with its piece (%.1f)"), Test.LastMass) : TEXT("empty-handed"),
-				D->GetStats().BlownOff, D->GetStats().BlownOff - Test.BlownBefore, Bird->GetPiecesTaken(), Bird->GetPiecesTaken() - Test.TakenBefore,
-				Sim - Test.StartSim));
+				D->GetWorkerHomeSim(Test.Worker) - Test.StartSim, D->GetStats().BlownOff, D->GetStats().BlownOff - Test.BlownBefore,
+				Bird->GetPiecesTaken(), Bird->GetPiecesTaken() - Test.TakenBefore));
 			return false;
 		default:
 			break;
@@ -167,7 +207,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdShiftTest(
 		TEXT("Leaf.ShiftTest"),
-		TEXT("Leaf.ShiftTest <shift|grip|stay> [size] [side] [seed] [delay] [exp<X>] [at<S>] [quit]: a scout lays a line (Leaf.TestLines 1) and walks home; from 2 sim s on (nobody controls it by then), once its exposure is at least X (default 0.6, the exposed band) the bird dives at it (Leaf.BirdNow); at<S>: the dive is asked for S sim s into its walk instead, wherever it is (repeatable runs). shift: delay sim s into the dive the cycle key (the shift prompt), then the drop, then Q after the pass; grip: the cycle key, then grip through the pass, then Q; stay: nothing. Logs the outcome once the scout is home, then ends the day (Leaf.Harvest). Needs a shift."),
+		TEXT("Leaf.ShiftTest <shift|grip|stay|look|move> [size] [side] [seed] [delay] [exp<X>] [at<S>] [nobird] [quit]: a scout lays a line (Leaf.TestLines 1) and walks home; from 2 sim s on (nobody controls it by then), once its exposure is at least X (default 0.6) the bird dives at it (Leaf.BirdNow); at<S>: S sim s into its walk instead, wherever it is; nobird: no dive, the answer comes at S (default 20). Answers, delay sim s after: shift = the cycle key, the drop, Q after the pass; grip = the key, grip through the pass, let go; look = the key only; move = the key, a second of movement, Q; stay = nothing. Logs the outcome and the arrival's sim time, then ends the day. Start it with Leaf.AtSim for runs that repeat exactly."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ADayDirector* D = ADayDirector::Get(World);
@@ -179,12 +219,14 @@ namespace
 				return;
 			}
 			const FString ModeArg = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("shift"));
-			Test.Mode = ModeArg == TEXT("grip") ? EShiftTestMode::Grip : ModeArg == TEXT("stay") ? EShiftTestMode::Stay : EShiftTestMode::Shift;
+			Test.Mode = ModeArg == TEXT("grip") ? EShiftTestMode::Grip : ModeArg == TEXT("stay") ? EShiftTestMode::Stay
+				: ModeArg == TEXT("look") ? EShiftTestMode::Look : ModeArg == TEXT("move") ? EShiftTestMode::Move : EShiftTestMode::Shift;
 			const FString Size = Args.Num() > 1 ? Args[1] : FString(TEXT("0.6"));
 			const FString Side = Args.Num() > 2 ? Args[2] : FString(TEXT("exposed"));
 			const FString Seed = Args.Num() > 3 ? Args[3] : FString(TEXT("7"));
 			Test.Delay = Args.Num() > 4 ? FMath::Max(FCString::Atof(*Args[4]), 0.05f) : 0.4f;
 			Test.bQuit = Args.Contains(TEXT("quit"));
+			Test.bNoBird = Args.Contains(TEXT("nobird"));
 			Test.MinExposure = 0.6f;
 			Test.AtSeconds = -1.0;
 			for (const FString& A : Args)
@@ -193,8 +235,10 @@ namespace
 				if (A.Len() > 3 && A.StartsWith(TEXT("exp")) && (FChar::IsDigit(A[3]) || A[3] == TEXT('.'))) Test.MinExposure = FCString::Atof(*A.Mid(3));
 				if (A.Len() > 2 && A.StartsWith(TEXT("at")) && (FChar::IsDigit(A[2]) || A[2] == TEXT('.'))) Test.AtSeconds = FCString::Atod(*A.Mid(2));
 			}
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShiftTest %s: size %s, %s side, seed %s, shift %.2f s into the dive, dive from exposure %.2f, at %.2f s, bShiftToReturning %d"),
-				ModeName(Test.Mode), *Size, *Side, *Seed, Test.Delay, Test.MinExposure, Test.AtSeconds, D->Tuning.bShiftToReturning ? 1 : 0);
+			if (Test.bNoBird && Test.AtSeconds <= 0.0) Test.AtSeconds = 20.0;
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShiftTest %s: size %s, %s side, seed %s, answer %.2f s after the %s, dive from exposure %.2f, at %.2f s, bShiftToReturning %d, bShiftWalksOn %d"),
+				ModeName(Test.Mode), *Size, *Side, *Seed, Test.Delay, Test.bNoBird ? TEXT("event (no bird)") : TEXT("dive"), Test.MinExposure, Test.AtSeconds,
+				D->Tuning.bShiftToReturning ? 1 : 0, D->Tuning.bShiftWalksOn ? 1 : 0);
 			RunCommand(World, FString::Printf(TEXT("Leaf.TestLines 1 %s %s %s"), *Size, *Side, *Seed));
 			Test.Worker = INDEX_NONE;
 			for (int32 i = 0; i < D->NumWorkers(); ++i)
@@ -207,16 +251,20 @@ namespace
 				return;
 			}
 			Test.World = World;
-			Test.Step = EShiftTestStep::WaitDive;
+			Test.Step = EShiftTestStep::WaitEvent;
 			Test.StartSim = L->GetSimTime();
 			Test.NextTry = Test.StartSim;
 			Test.RequestedAt = -1.0;
 			Test.DiveSim = -1.0;
 			Test.Tries = 0;
 			Test.NextExposureLog = Test.StartSim;
-			if (Test.AtSeconds > 0.0)
+			if (Test.bNoBird)
 			{
 				// The scout walks on the fixed clock from the send-home, so this is the same step of its walk in every run.
+				ScheduleAnswer(L, Test.StartSim + Test.AtSeconds);
+			}
+			else if (Test.AtSeconds > 0.0)
+			{
 				Test.RequestedAt = Test.StartSim + Test.AtSeconds;
 				L->ScheduleAtSim(Test.RequestedAt, TEXT("Leaf.BirdNow"));
 				Test.Tries = 1;
@@ -224,7 +272,7 @@ namespace
 			Test.BlownBefore = D->GetStats().BlownOff;
 			Test.TakenBefore = Bird->GetPiecesTaken();
 			if (!Test.Handle.IsValid()) Test.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&ShiftTestTick), 0.f);
-			UE_LOG(LogLeafline, Log, TEXT("ShiftTest %s: worker %d walks home with %.1f; waiting until nobody controls it and it is on exposed bark"),
-				ModeName(Test.Mode), Test.Worker, D->GetWorkerPawn(Test.Worker)->GetCarriedMass());
+			UE_LOG(LogLeafline, Log, TEXT("ShiftTest %s: worker %d walks home with %.1f from sim %.3f"),
+				ModeName(Test.Mode), Test.Worker, D->GetWorkerPawn(Test.Worker)->GetCarriedMass(), Test.StartSim);
 		}));
 }

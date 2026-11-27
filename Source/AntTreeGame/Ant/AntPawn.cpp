@@ -659,9 +659,14 @@ void AAntPawn::UnPossessed()
 	LeafSound::Stop(GripLoop);
 	if (Movement)
 	{
+		// P3: the wind push is only for the controlled ant; the one left behind stops at once, before its next step.
+		StopWindPushNow(TEXT("no longer the controlled ant"));
 		Movement->SetMoveInput(FVector2D::ZeroVector, FVector::ForwardVector, FVector::UpVector);
 		Movement->SetSprintInput(false);
 		if (Movement->GetState() == EAntState::Riding) Movement->StopFollow();
+		// Holding still on its way home (the player watched it): with nobody on it, it walks on.
+		if (bGripPausedReturn && Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Returning);
+		bGripPausedReturn = false;
 		if (Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Walking);
 	}
 }
@@ -1092,6 +1097,8 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	{
 		FeltTimer = 0.2f;
 		FeltExposure = Wind->GetExposure(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal());
+		const ATreeActor* KnotTree = ATreeActor::Get(this);
+		bInKnot = KnotTree && KnotTree->FindKnotAt(Movement->GetSurfacePosition()) != INDEX_NONE;
 	}
 	const float Feel = Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.f) * FeltExposure : 0.f;
 	WindFeel = FMath::FInterpTo(WindFeel, Feel, Dt, 3.f);
@@ -1099,6 +1106,10 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	// The origin rides RideHeight above the surface; the mesh is drawn MeshSinkCm lower so its feet touch the bark.
 	const float Sink = (Movement && AntMesh) ? Movement->Tuning.MeshSinkCm : 0.f;
 	GripVisTime = VisState == EAntState::Gripping ? GripVisTime + Dt : 0.f;
+	// Shelter knot: a laden ant standing in one lies pressed flat as in the grip, without the tremble (eased in and out).
+	const bool bKnotRest = bInKnot && IsCarrying() && !IsCutting() && VisState == EAntState::Walking && GaitAmount < 0.2f;
+	KnotRest = FMath::FInterpTo(KnotRest, bKnotRest ? 1.f : 0.f, Dt, 8.f);
+	if (!bKnotRest && KnotRest < 0.002f) KnotRest = 0.f;
 
 	if (Body)
 	{
@@ -1132,8 +1143,20 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 		{
 			Loc.Z = FMath::Min(Loc.Z, -1.2f); // 1.2 cm down in all, as before the sink (most of it is the sink now)
 			Scale = FVector(1.06f, 1.14f, 0.78f);
-			Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f);
+			if (!bInKnot) Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f); // no tremble in a knot
 			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, GripVisTime, WindFeel, GetActorTransform().InverseTransformVectorNoScale(Wind->GetDirection()), VisTime, Loc, Rot, Scale);
+		}
+		else if (KnotRest > 0.f)
+		{
+			// Laden in a knot: the grip's pressed-flat pose with no wind (WindFeel 0: no tug, no tremble) and no press pulse.
+			FVector FlatLoc = Loc;
+			FRotator FlatRot = Rot;
+			FVector FlatScale(1.06f, 1.14f, 0.78f);
+			FlatLoc.Z = FMath::Min(FlatLoc.Z, -1.2f);
+			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, 10.f, 0.f, FVector::ZeroVector, VisTime, FlatLoc, FlatRot, FlatScale);
+			Loc = FMath::Lerp(Loc, FlatLoc, KnotRest);
+			Rot = FMath::Lerp(Rot, FlatRot, KnotRest);
+			Scale = FMath::Lerp(Scale, FlatScale, KnotRest);
 		}
 		// Leaning away from the wind where it reaches the ant.
 		else if (Wind && WindFeel > 0.02f && (VisState == EAntState::Walking || VisState == EAntState::Cutting || VisState == EAntState::Riding))
@@ -1259,10 +1282,30 @@ bool AAntPawn::IsGripping() const
 	return Movement && Movement->GetState() == EAntState::Gripping;
 }
 
+void AAntPawn::PauseReturnForGrip()
+{
+	if (!Movement || Movement->GetState() != EAntState::Returning) return;
+	bGripPausedReturn = true;
+	Movement->SetState(EAntState::Gripping);
+	UE_LOG(LogLeafline, Log, TEXT("%s: grips where it stands on its way home (it walks on when let go)"), *GetName());
+}
+
 void AAntPawn::UpdateGrip()
 {
 	if (!IsPlayerControlled()) return;
 	const EAntState State = Movement->GetState();
+	if (bGripPausedReturn)
+	{
+		// Knocked off or taken over meanwhile: the pause is over. Let go: on home along the same route.
+		if (State != EAntState::Gripping) bGripPausedReturn = false;
+		else if (!bGripHeld)
+		{
+			bGripPausedReturn = false;
+			Movement->SetState(EAntState::Returning);
+			UE_LOG(LogLeafline, Log, TEXT("%s: lets go and walks on home"), *GetName());
+		}
+		return;
+	}
 	if (bGripHeld && (State == EAntState::Walking || State == EAntState::Riding))
 	{
 		if (State == EAntState::Riding) Movement->StopFollow();
@@ -1292,13 +1335,14 @@ void AAntPawn::UpdateWind(float Dt)
 	{
 		if (bGustSeen && bCanBeBlown)
 		{
-			UE_LOG(LogLeafline, Log, TEXT("%s: rode out the gust (worst force/hold %.2f, exposure %.2f, fragment %.1f, gripped %d)"),
-				*GetName(), GustMaxRatio, GustMaxExposure, CarriedMass, bGustGripped ? 1 : 0);
+			UE_LOG(LogLeafline, Log, TEXT("%s: rode out the gust (worst force/hold %.2f, exposure %.2f, fragment %.1f, gripped %d%s)"),
+				*GetName(), GustMaxRatio, GustMaxExposure, CarriedMass, bGustGripped ? 1 : 0, bGustHeldEmpty ? TEXT(", held on without a piece") : TEXT(""));
 		}
 		bGustSeen = false;
 		GustMaxRatio = 0.f;
 		GustMaxExposure = 0.f;
 		bGustGripped = false;
+		bGustHeldEmpty = false;
 		return;
 	}
 	WindCheckTimer -= Dt;
@@ -1315,7 +1359,21 @@ void AAntPawn::UpdateWind(float Dt)
 		GustMaxRatio = Force / Hold;
 		GustMaxExposure = Exposure;
 	}
-	if (Force > Hold) BlowOff(Force, Hold, Exposure);
+	if (Force <= Hold) return;
+	// An ant without a piece is never blown off, whatever the day (design rule, P3; the gusts grow with each day on a tree
+	// and on a long save pass an empty ant's hold). Laden ants are as before.
+	if (!IsCarrying() && Wind->Tuning.bEmptyNeverBlownOff)
+	{
+		if (!bGustHeldEmpty)
+		{
+			const ADayDirector* D = GetDirector();
+			UE_LOG(LogLeafline, Log, TEXT("%s: held on without a piece (force %.2f > hold %.2f, exposure %.2f, state %s, day %d, tree %d day %d): an ant without a piece is never blown off"),
+				*GetName(), Force, Hold, Exposure, *UEnum::GetValueAsString(State), D ? D->GetDay() : 0, D ? D->GetStage() + 1 : 0, D ? D->GetDayOnTree() : 0);
+		}
+		bGustHeldEmpty = true;
+		return;
+	}
+	BlowOff(Force, Hold, Exposure);
 }
 
 void AAntPawn::UpdateWindPush()
@@ -1327,11 +1385,23 @@ void AAntPawn::UpdateWindPush()
 	const AWindSystem* Wind = AWindSystem::Get(this);
 	if (!Wind) return;
 	float Ratio = 0.f;
-	FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
-	const bool bApplies = IsPlayerControlled() && !IsCarrying() && !IsCutting() && Movement->GetState() == EAntState::Walking
-		&& Movement->GetCurrentBranch() != INDEX_NONE;
-	if (!bApplies) Push = FVector::ZeroVector;
-	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, bApplies ? Ratio : 0.f, Wind->GetDirection());
+	const FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
+	// Only the controlled empty ant walking on the tree, with the switch on. Anything else stops the drift at once (the
+	// review: an ant switched away from, or the switch turned off mid-gust, slid on while the drift eased out).
+	const TCHAR* NoPush = !Wind->Tuning.bEmptyPush ? TEXT("the push switched off")
+		: !IsPlayerControlled() ? TEXT("no longer the controlled ant")
+		: IsCarrying() ? TEXT("carrying a piece")
+		: IsCutting() ? TEXT("cutting")
+		: Movement->GetState() != EAntState::Walking ? TEXT("not walking")
+		: Movement->GetCurrentBranch() == INDEX_NONE ? TEXT("off the tree")
+		: nullptr;
+	if (NoPush)
+	{
+		StopWindPushNow(NoPush);
+		return;
+	}
+	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, Ratio, Wind->GetDirection(),
+		Wind->Tuning.EmptyPushCounterShare, Wind->Tuning.EmptyPushStepRadius);
 
 	const float Drift = (float)Movement->GetWindPush().Size();
 	const float Threshold = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
@@ -1351,6 +1421,19 @@ void AAntPawn::UpdateWindPush()
 			UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push eased (strongest drift %.0f cm/s, now %s)"), *GetName(), WindPushPeak,
 				Movement->GetState() == EAntState::Gripping ? TEXT("gripping") : *UEnum::GetValueAsString(Movement->GetState()));
 		}
+	}
+}
+
+void AAntPawn::StopWindPushNow(const TCHAR* Why)
+{
+	if (!Movement) return;
+	const float Was = (float)Movement->GetWindPush().Size();
+	Movement->StopWindPush();
+	if (bWindPushed)
+	{
+		bWindPushed = false;
+		UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push stops at once (%s; drift was %.0f cm/s, strongest %.0f, now %s)"), *GetName(), Why, Was,
+			FMath::Max(WindPushPeak, Was), *UEnum::GetValueAsString(Movement->GetState()));
 	}
 }
 

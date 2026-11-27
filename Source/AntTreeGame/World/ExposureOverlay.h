@@ -53,6 +53,8 @@ struct FExposureOverlayTuning
  *
  * Mesh: one section, each spot an 8-triangle disc. Vertex colour RGB = band colour, A = SpotAlpha x fade.
  * UV0 is disc-local: (0, 0) at the centre, unit length at the rim (for a soft round dot in the material).
+ * Shelter knots (FTreeParams::bKnots) within Radius add a ring round the hollow's edge in a brighter sheltered colour:
+ * a band of quads with UV0 = (-1, 0) on its inner edge and (1, 0) on its outer, so the material softens it across.
  */
 UCLASS()
 class ANTTREEGAME_API AExposureOverlay : public AActor
@@ -109,7 +111,8 @@ private:
 		int32 Seed = 0;
 		int32 Branches = 0;
 		int32 Leaves = 0;
-		bool operator==(const FTreeKey& O) const { return Seed == O.Seed && Branches == O.Branches && Leaves == O.Leaves; }
+		int32 Knots = 0; // shelter knots (Leaf.Knots changes them without regrowing the tree)
+		bool operator==(const FTreeKey& O) const { return Seed == O.Seed && Branches == O.Branches && Leaves == O.Leaves && Knots == O.Knots; }
 		bool operator!=(const FTreeKey& O) const { return !(*this == O); }
 	};
 

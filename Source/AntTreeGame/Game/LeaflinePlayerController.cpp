@@ -263,6 +263,12 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 			M->SetSprintInput((Held & LeafButtons::Sprint) != 0);
 		}
 		Ant->SetActionInput(!bMenu && (Held & LeafButtons::Cut) != 0, (Held & LeafButtons::Follow) != 0, (Held & LeafButtons::Grip) != 0);
+		// Shift to any ant: a scout walking home by itself goes on until the player moves it, grips, drops or cuts.
+		if (!bMenu && Director.IsValid())
+		{
+			Director->UpdateWatchedInput(Ant, Move, (ButtonsPressed & LeafButtons::Grip) != 0, (ButtonsPressed & LeafButtons::Drop) != 0,
+				(ButtonsPressed & LeafButtons::Cut) != 0);
+		}
 	}
 	if (bInputVizKey && WasInputKeyJustPressed(EKeys::F3))
 	{

@@ -77,6 +77,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "red exposed" | "Red: exposed" | |
 | "Hold {Cycle}: wind map" | keep | |
 | "Bird diving!", "Bird circling"; icons: "diving!", "circling" | keep | |
+| (new, 27 Nov, shelter knots) in a knot | icons: "in a knot, safe"; text version: "You're in a knot, safe" | The brief's "Here: in a knot, safe", in the style the exposure line has had since 14 Nov ("Here:" became "You're"). Sheltered colour and icon. |
 
 ### Cut arc, centre
 
@@ -140,6 +141,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
 | (27 Nov, P4) the hint above with `bHuntOldLines` on and yesterday's lines to watch | "A bird is out today. It watches where the colony cut yesterday. It swoops at ..." | The overseer's sentence: says where the bird looks, a reason to move on. Not shown when yesterday left no lines (it would not be true). |
 | (27 Nov, P4) the hint above with `bDiveFromAbove` on | the hint above, then "Under a bough or in the lee of the trunk it cannot reach you." | The overseer's sentence: says how to hide, now that the underside of a bough is real cover. "Stay off the red" stays: a bough's windward underside can still show red (the map is about wind) and is out of the bird's reach anyway. |
+| (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there." | From the brief. "Nothing" covers both the gust and the bird. |
 
 ### Shift banner, centre (`DrawShiftBanner`)
 

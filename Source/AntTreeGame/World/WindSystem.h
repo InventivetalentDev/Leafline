@@ -191,7 +191,7 @@ struct FWindTuning
 	// (UAntMovementComponent::SetWindPush, a separate term), so it is slowed walking into the wind and pushed sideways
 	// otherwise. Drift = EmptyPushSpeed x force over hold (as in the blow-off test: gust part x PeakForce x exposure x
 	// BodyArea / hold) x how much of the wind runs along the bark, at most EmptyPushMax; nothing on sheltered bark.
-	// Gripping stops it. It never blows the ant off (an empty ant's force over hold stays under 0.5 with these numbers).
+	// Gripping stops it. It never blows the ant off, and an ant without a piece is never blown off (bEmptyNeverBlownOff).
 	/** The switch: Leaf.Tune wind bEmptyPush True|False. On since its acceptance test (27 Nov). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") bool bEmptyPush = true;
 	/** Drift (cm/s) per unit of force over hold. Day 1, full gust, a red spot (exposure 0.75): about 65 cm/s. */
@@ -211,6 +211,17 @@ struct FWindTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushRate = 4.f;
 	/** The grip prompt shows for an empty ant while its drift is over this (cm/s), and goes under half of it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushPrompt = 20.f;
+	/** The drift is at most this share of what full input moves the ant on its branch, along it (the walk, 200) and round
+	 *  it (the lap limit: 25 cm/s on a 4 cm twig), so full input always makes headway. 0.65 matches EmptyPushMax against
+	 *  the walk, so the trunk is as before; 0 lifts the limit (the first P3 build). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushCounterShare = 0.65f;
+	/** In one substep the drift moves the ant at most this share of the branch radius (the walk takes more substeps for
+	 *  it); 0 lifts the limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushStepRadius = 0.25f;
+	/** An ant without a piece is never blown off, whatever the day (the gusts grow with each day on a tree, and on a long
+	 *  save they pass an empty ant's hold). Laden ants are as before. Leaf.Tune wind bEmptyNeverBlownOff False: the old
+	 *  rule, the same force test for every ant. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") bool bEmptyNeverBlownOff = true;
 
 	// Screen-edge warnings (P3, UI/EdgeVignette.*): drawn on the HUD canvas for the controlled ant, both scaled to nothing
 	// in shelter, times the Options row "Edge warnings". Leaf.Vignette 0|1 sets bVignette.
