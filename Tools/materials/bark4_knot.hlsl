@@ -28,9 +28,10 @@
 #define K_RIM_R 1.1        // where the roll peaks (fraction of the oval)
 #define K_RIM_W 0.17       // its half width
 #define K_RIM_OUT 1.6      // nothing beyond this (keep ATreeActor::PlaceKnots' Rim in step)
-#define K_HOLLOW float3(0.040, 0.029, 0.020) // old wood in the hollow (linear), darker than any fissure
-#define K_CALLUS float3(0.40, 0.335, 0.25)   // the rolled callus: paler, smoother bark
-#define K_CALLUS_MIX 0.75
+#define K_HOLLOW float3(0.020, 0.0145, 0.010) // old wood in the hollow (linear), darker than any fissure (0.040 read weakly in direct sun, 27 Nov)
+#define K_CALLUS float3(0.33, 0.28, 0.21)    // the rolled callus: paler, smoother bark (0.40 at mix 0.75 read near white in shade)
+#define K_CALLUS_MIX 0.6
+#define K_RINGS 0.18       // end-grain rings in the hollow, close up (0.3 made it read as a sawn stump in sun)
 #define K_DEBUG_VIEW 0     // 1: red where a knot's reach covers the pixel, green inside the oval
 
 struct FKnot
@@ -108,7 +109,7 @@ int count = (int)(Count + 0.5);
 		// The hollow: old wood, darkest in the middle, with faint end-grain rings close up.
 		float ringAmt = 1.0 - smoothstep(0.15, 0.5, fp);
 		float rings = sin(rr * 34.0 + seed * 9.0);
-		float3 inCol = K_HOLLOW * (0.7 + 0.55 * smoothstep(0.0, 1.0, rr)) * (1.0 + 0.3 * rings * ringAmt);
+		float3 inCol = K_HOLLOW * (0.7 + 0.55 * smoothstep(0.0, 1.0, rr)) * (1.0 + K_RINGS * rings * ringAmt);
 		// The callus roll: paler, with fine folds following the rim.
 		float folds = 1.0 + 0.08 * sin(rr * 60.0 + seed * 4.0) * ringAmt;
 		float3 rimCol = lerp(col, K_CALLUS, K_CALLUS_MIX) * folds;
@@ -139,6 +140,7 @@ int count = (int)(Count + 0.5);
 #undef K_HOLLOW
 #undef K_CALLUS
 #undef K_CALLUS_MIX
+#undef K_RINGS
 #undef K_DEBUG_VIEW
 Rough = rough;
 NormalW = nrm;
