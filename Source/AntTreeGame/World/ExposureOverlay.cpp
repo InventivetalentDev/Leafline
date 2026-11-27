@@ -187,7 +187,7 @@ void AExposureOverlay::Tick(float DeltaTime)
 		Key.Seed = Tree->GetSeed();
 		Key.Branches = Tree->GetSkeleton().Branches.Num();
 		Key.Leaves = Tree->GetLeaves().Num();
-		Key.Knots = Tree->GetKnots().Num();
+		Key.Knots = Tree->GetKnots().Num() * 2 + (Tree->AreKnotDentsActive() ? 1 : 0);
 
 		if (Key != TreeKey && bSampled)
 		{
@@ -619,6 +619,12 @@ void AExposureOverlay::RebuildMesh()
 	// Knot rings: round the edge of the hollow (the safe zone), brighter than the sheltered dots.
 	FLinearColor RingColor = BandColor(0) * KnotRingGain;
 	RingColor.A = FMath::Min(1.f, Alpha * 1.15f);
+	// With dents on the ring follows the dented bark: the field's own dent profile at the ring's two edges.
+	const ATreeActor* RingTree = TreeRef.Get();
+	const bool bDented = RingTree && RingTree->AreKnotDentsActive();
+	const FTreeParams* DentParams = RingTree ? &RingTree->Params : nullptr;
+	const double InnerDrop = bDented ? FTreeField::DentProfile(KnotRingInner, DentParams->KnotDentDepth, DentParams->KnotDentRim) : 0.0;
+	const double OuterDrop = bDented ? FTreeField::DentProfile(KnotRingOuter, DentParams->KnotDentDepth, DentParams->KnotDentRim) : 0.0;
 	for (const FTreeKnot* K : RingKnots)
 	{
 		const FVector Centre = K->Center + K->Normal * (Tuning.Lift + KnotRingLift);
@@ -629,8 +635,8 @@ void AExposureOverlay::RebuildMesh()
 		{
 			const double Angle = 2.0 * PI * j / KnotRingSegments;
 			const FVector Offset = K->Along * (FMath::Cos(Angle) * AlongR) + K->Side * (FMath::Sin(Angle) * SideR);
-			MeshVerts.Add(Centre + Offset * KnotRingInner);
-			MeshVerts.Add(Centre + Offset * KnotRingOuter);
+			MeshVerts.Add(Centre + Offset * KnotRingInner - K->Normal * InnerDrop);
+			MeshVerts.Add(Centre + Offset * KnotRingOuter - K->Normal * OuterDrop);
 			UV.Add(FVector2D(-1.0, 0.0));
 			UV.Add(FVector2D(1.0, 0.0));
 			for (int32 e = 0; e < 2; ++e)
