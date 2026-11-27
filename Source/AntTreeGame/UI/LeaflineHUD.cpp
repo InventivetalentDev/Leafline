@@ -309,11 +309,11 @@ void ALeaflineHUD::DrawHUD()
 		if (Bird && Bird->ShouldShowHint() && !bGoalShown)
 		{
 			// bHuntOldLines (and yesterday's lines left boughs to watch): one more sentence, where it watches. bDiveFromAbove:
-			// the underside of a bough is cover too, so the hint names both places to hide.
-			const TCHAR* Hide = Bird->Tuning.bDiveFromAbove ? TEXT("hide under a bough or on the sheltered side of the trunk") : TEXT("stay off the red");
-			DrawTextPanel(FString::Printf(TEXT("A bird is out today.%s It swoops at ants carrying pieces on exposed bark: %s%s"),
-				Bird->WatchesYesterday() ? TEXT(" It watches where the colony cut yesterday.") : TEXT(""), Hide,
-				Bird->IsBaitOn() ? TEXT(", grip when it dives, or drop your piece in the open to draw it away.") : TEXT(", or grip when it dives.")),
+			// the underside of a bough is cover too, and the hint says where to hide (the overseer's sentence, 27 Nov).
+			DrawTextPanel(FString::Printf(TEXT("A bird is out today.%s It swoops at ants carrying pieces on exposed bark: stay off the red%s%s"),
+				Bird->WatchesYesterday() ? TEXT(" It watches where the colony cut yesterday.") : TEXT(""),
+				Bird->IsBaitOn() ? TEXT(", grip when it dives, or drop your piece in the open to draw it away.") : TEXT(", or grip when it dives."),
+				Bird->Tuning.bDiveFromAbove ? TEXT(" Under a bough or in the lee of the trunk it cannot reach you.") : TEXT("")),
 				// The box at 75% of the skin's opacity (0.8 x 0.75 = 60%) so the world shows through this large card (owner,
 				// 15 Nov); the text stays fully opaque.
 				Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
