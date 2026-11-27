@@ -138,8 +138,9 @@ struct FAntMoveTuning
 	/** Junction steer: the zones that re-arm it are the fillet zones (to FilletOuter) times this. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionZoneScale = 1.f;
 	/** Junction steer: follow only as far as the carried direction disagrees with the reading: not at all within
-	 *  JunctionGateFromDeg of it, fully from JunctionGateFullDeg (a carried direction that is already right stays as it is). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionGate = true;
+	 *  JunctionGateFromDeg of it, fully from JunctionGateFullDeg (a carried direction that is already right stays as it is).
+	 *  Off by default: measured (P8), it spared 2 of 9 walks the steer made worse but cut its gain from 38 % to 30 %. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionGate = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionGateFromDeg = 20.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionGateFullDeg = 50.f;
 	/** Junction steer: the reading after a crossing is exact also on bark seen through the wood (there is no orbit to keep). */

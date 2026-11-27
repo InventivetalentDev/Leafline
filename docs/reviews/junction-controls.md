@@ -6,8 +6,11 @@ terrible at trunk-to-branch transitions". Their run was before the exact screen-
 
 ## Summary
 
-Measured on `main` of 27 Nov afternoon (P1, P2, P3, P5, P7 merged; P3's wind push on, as shipped), the exact mapping on,
-144 scripted walks a variant (`Saved/Logs/JunctionTest-final.log`):
+The switch, `bJunctionSteer` (off by default), measured on `main` with P6 and P3's push off (the final A/B below):
+**time over 45 deg at junctions 116.9 s to 72.2 s (-38 %), over 90 deg 66.0 s to 38.9 s (-41 %)**, 32 of 96 junction
+walks better by more than 0.25 s and 9 worse (each by under 1.1 s), and the 28 open-bark walks exactly the same (the
+steer never acted on them). An earlier session with the shipped defaults (P3's push on, noisier, `JunctionTest-final.log`,
+144 walks a variant) agrees:
 
 | | junction walks (96) | open-bark walks (28) |
 |---|---|---|
@@ -17,9 +20,9 @@ Measured on `main` of 27 Nov afternoon (P1, P2, P3, P5, P7 merged; P3's wind pus
 | `bJunctionSteer`: over 90 deg | **40.6 s (-34 %)** | 3.4 s |
 | `bExactBehind`: over 45 / 90 deg | 115.9 s / 61.0 s (no gain) | 3.3 s / 3.2 s |
 
-Over the 90 junction walks whose start matched between the two runs (press within 20 deg, see Noise), the steer cuts
-time over 45 deg by 35 % and over 90 deg by 40 %; 35 walks got better by more than 0.25 s, 9 worse. Its open-bark
-differences are run-to-run noise: it never acted there (see Noise).
+In that session, over the 90 junction walks whose start matched (press within 20 deg, see Noise), the steer cut time
+over 45 deg by 35 % and over 90 deg by 40 %; its open-bark differences were run-to-run noise from the push (it never
+acted there).
 
 What is left with the exact mapping, worst first:
 
@@ -47,7 +50,7 @@ the held direction had drifted 60 to 180 deg from a fresh reading.
 
 ## Findings, ranked worst first
 
-Baseline time over 45 deg (worst angle), then with `bJunctionSteer`. "View": the camera's direction round the bark from
+Baseline time over 45 deg (worst angle), then with `bJunctionSteer`, from the session with the shipped defaults. "View": the camera's direction round the bark from
 the way to the junction, and its height above the bark at the press. Limbs: 24 (58 cm, pitch 32), 18 (122 cm, pitch
 38) and 9 (195 cm, pitch 31) leave the trunk; 49 (30 cm, pitch 71) and 103 (30 cm) leave limbs (the trunk has no limb
 under 54 cm with room to walk).
@@ -94,8 +97,8 @@ Seconds over 45 deg by approach and limb, baseline [steer], sum of the four came
 Walks where the steer acted and made it worse by more than 0.25 s from the same start: r120 above cam3 (1.23 to 2.37 s),
 r120 oblique cam3 (0 to 1.26), r120 side cam0 (0 to 1.49, at most 48 deg), r60 above cam3 (0 to 1.51), r60 oblique cam3
 (0.14 to 1.38), r60 offflank cam1 (0.44 to 1.18), r60 side cam0 (0.61 to 2.22), r200 off cam3 (0 to 0.86). In most of
-them the carried direction was already right and following the live reading moved it off; `bJunctionGate` (below) is
-the answer to that.
+them the carried direction was already right and following the live reading moved it off. A gate against that
+(`bJunctionGate`) was measured in the final A/B: it spares a few of these but costs more than it saves.
 
 ### Screenshots
 
@@ -136,7 +139,41 @@ That session's game crashed after 47 minutes of offscreen play (`EXCEPTION_ACCES
 scene rendering; only engine modules in the call stack; during a `base` walk, r200 above cam3), so its last 51 walks are
 missing. Reported, not investigated; the shorter sessions did not crash.
 
-<!-- FINALAB -->
+## Final A/B (main with P6, P3's push off)
+
+`main` merged at e607cda (P1 to P7 in), P3's push off so every walk starts the same in each variant
+(`Saved/Logs/JunctionTest-finalA.log` for 30 and 58 cm, `JunctionTest-finalB.log` for 122 and 195 cm; 96 junction and
+28 open-bark walks a variant, all starts matched):
+
+| | over 45 deg | over 90 deg | walks better / worse by over 0.25 s | open bark (28 walks) |
+|---|---|---|---|---|
+| `base` (both off) | 116.9 s (1.22 s a walk) | 66.0 s | | 3.25 s, 3.19 s over 90 |
+| `bJunctionSteer` | **72.2 s (-38 %)** | **38.9 s (-41 %)** | 32 / 9 | 3.27 s; all 28 the same within 0.05 s and 2 deg; the steer acted in none |
+| `bJunctionSteer` + `bJunctionGate` | 81.9 s (-30 %) | 43.2 s (-34 %) | 28 / 7 | 3.24 s; all 28 the same; acted in none |
+
+The gate spares 2 of the 9 walks the steer makes worse but gives up a quarter of the gain, so it is off by default (the
+switch stays for a hand trial). The 9 worse walks, base then steer: r120 above cam3 1.25 to 2.32 s, r120 oblique cam3 0
+to 1.23, r120 off cam2 0.34 to 1.18, r30 below cam3 0.41 to 1.22, r30 side cam0 0.96 to 1.53, r60 oblique cam0 0.64 to
+1.15, r60 oblique cam3 0.14 to 1.11, r60 offflank cam1 0.54 to 1.16, r60 side cam3 1.33 to 1.67: each under 1.1 s more,
+against 32 walks that got better, by up to 6 s (r200 above: 6.81 to 0.73 s over the four cameras).
+
+Seconds over 45 deg by approach and limb, base [steer] [steer + gate], sum of the four cameras:
+
+| Approach | 30 cm | 58 cm | 122 cm | 195 cm |
+|---|---|---|---|---|
+| below | 5.83 [6.37] [5.96] | 7.24 [2.85] [6.10] | 7.67 [4.89] [6.32] | 0.00 [0.00] [0.00] |
+| oblique | 2.56 [1.33] [1.02] | 3.21 [2.26] [0.66] | 4.24 [3.76] [3.33] | 0.00 [0.00] [0.00] |
+| side | 7.20 [6.89] [7.52] | 5.42 [3.72] [4.96] | 3.81 [3.07] [2.99] | 0.43 [0.43] [0.42] |
+| above | 10.20 [3.53] [5.16] | 6.40 [4.97] [5.08] | 6.59 [6.39] [5.97] | 6.81 [0.73] [1.24] |
+| off | 2.56 [1.08] [1.89] | 11.80 [2.47] [5.20] | 2.89 [3.74] [4.31] | 1.89 [0.84] [0.84] |
+| offflank | 7.38 [2.60] [3.09] | 4.35 [4.96] [4.29] | 6.68 [4.94] [5.16] | 1.70 [0.39] [0.40] |
+| barkbelow (open) | no clear spot | 0.00 [0.00] [0.00] | 0.00 [0.00] [0.00] | 0.00 [0.00] [0.00] |
+| barkside (open) | no clear spot | 3.25 [3.27] [3.24] | 0.00 [0.00] [0.00] | 0.00 [0.00] [0.00] |
+| limbout (open) | 0.00 [0.00] [0.00] | no clear spot | no clear spot | no clear spot |
+
+The worst walk is unchanged by either: r120 offflank cam0, reversed from the press in a grazing view (4.98 s; 3.59 with
+the steer, which only helps after the crossing).
+
 
 
 
@@ -188,10 +225,10 @@ at the zone's edge (so the camera's own turn would not steer): it fixed the reve
 (a 200 cm limb's flank from the side with the camera behind: 0 to 3.6 s over 45 degrees) and pulled the ant back and forth
 across some crotches. It is gone.
 
-**`bJunctionGate`** (on by default, only matters with the steer on): the follow is scaled by how far the carried
+**`bJunctionGate`** (off by default; only matters with the steer on): the follow is scaled by how far the carried
 direction disagrees with the reading, nothing within 20 deg (`JunctionGateFromDeg`), fully from 50 deg
-(`JunctionGateFullDeg`), so a carried direction that is already right is left alone (the walks the ungated steer made
-worse were mostly of that kind).
+(`JunctionGateFullDeg`), so a carried direction that is already right is left alone. Measured, it spares 2 of the 9
+walks the steer makes worse but cuts the gain from 38 % to 30 %, so it stays off.
 
 **`bExactBehind`** (`Leaf.Tune move bExactBehind True`, default `False`): the exact mapping also on bark seen through the
 wood, everywhere. It is not part of the junction fix: it changes open bark too, so it is for the owner to judge (see the
@@ -202,8 +239,8 @@ questions at the end).
 Both switches are live (no restart). In a dev build press F3 for the input view: the W/A/S/D paths, the stick, the rule
 in charge.
 
-1. Open the console and type `Leaf.Tune move bJunctionSteer True` (`False` turns it off again). The gate,
-   `bJunctionGate`, is on with it by default.
+1. Open the console and type `Leaf.Tune move bJunctionSteer True` (`False` turns it off again). `Leaf.Tune move
+   bJunctionGate True` adds the gate (it leaves a carried direction alone when it is nearly right already).
 2. Hold one direction through these, once with the switch off and once on:
    - down the trunk onto a limb's top (camera behind you, then camera ahead looking back at the ant);
    - along a limb's top back onto the trunk (camera behind, then from the trunk side looking out along the limb);
@@ -225,9 +262,9 @@ in charge.
 
 ## Questions for the overseer and the owner
 
-1. **`bJunctionSteer` default.** Recommendation: on, with `bJunctionGate`, if the owner finds it right by hand. It
-   changes nothing away from junctions and halves the worst junction cases measured; the brief keeps it off until the
-   owner has played it.
+1. **`bJunctionSteer` default.** Recommendation: on (without the gate), if the owner finds it right by hand. It
+   changes nothing away from junctions and cuts time over 45 deg at junctions by 38 % and over 90 deg by 41 %; the brief
+   keeps it off until the owner has played it.
 2. **The reversed press in grazing views along limbs** (finding 1, the three worst walks; it also happens away from
    junctions). It comes from the exact mapping's hand-over to the old rule when the bark is seen at a grazing angle or
    through the wood, which the owner approved on 15 Nov for orbits round twigs. Making the exact mapping reach further
