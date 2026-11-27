@@ -119,7 +119,25 @@ streaks), 1280x720. The worktree's `Saved` is a junction to `C:\wtbuild\t3-3c6fa
 The run's other shots are `final-1.png` to `final-24.png` in the same folder (their order is in the log's
 `Junction shot` lines).
 
-<!-- CALM -->
+## Noise
+
+With P3's wind push on, a resting ant is pushed during the 3.6 s settle whenever a gust comes, so its start (and the
+camera with it) can differ between two runs of the same walk: in the session above, 6 of 96 junction walks started more
+than 20 deg apart at the press between `base` and the steer (before the steer can act), and open-bark walks differed by
+up to 200 cm of path although the steer never acted on them. In grazing views a small difference flips the reading at
+the press (r30 side cam1: 2 deg off in one run, 165 in the other).
+
+With the push off (`Leaf.Tune wind bEmptyPush False`), two runs of the identical code (`base`, `base2`; 87 junction and
+20 open-bark walks, `Saved/Logs/JunctionTest-calm.log`) agreed within 1 % (111.3 against 110.6 s over 45 deg, 67.0
+against 67.3 s over 90 deg); one walk differed by more than 0.25 s, no start differed. The final A/B below was run with
+the push off for that reason.
+
+That session's game crashed after 47 minutes of offscreen play (`EXCEPTION_ACCESS_VIOLATION` in a render worker during
+scene rendering; only engine modules in the call stack; during a `base` walk, r200 above cam3), so its last 51 walks are
+missing. Reported, not investigated; the shorter sessions did not crash.
+
+<!-- FINALAB -->
+
 
 
 ## Method
