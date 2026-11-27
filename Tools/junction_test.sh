@@ -8,7 +8,7 @@
 #   Tools/junction_test.sh shot-r120-side "Leaf.JunctionTest 120 side 1 shots=0.6/1.8" 40
 # Environment: PRE (commands before the test, comma-separated, e.g. "Leaf.Tune move bExactScreenDir False"), SEED (tree
 # seed for day 1; default the day's own), VIZ=0 (no input view in screenshots), HOLDER (name on the lock).
-# Output: Saved/Logs/JunctionTest-<label>.log; the Junction lines are printed; screenshots are copied to
+# Output: Saved/Logs/JunctionTest-<label>.log (the lock's own output in .lock.log); the Junction lines are printed; screenshots are copied to
 # Saved/RefShots/p8/<label>-<n>.png.
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
@@ -31,8 +31,10 @@ CMDS="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1${SEED:+ $SEE
 CMDS="$CMDS,Leaf.Delay 4 $TEST,Leaf.QuitAfter $T"
 # MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
 (MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-p8-junction-$LABEL}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
-	"$CMDS" "-LeafSlot=JunctionTest -unattended" >/dev/null 2>&1)
+	"$CMDS" "-LeafSlot=JunctionTest -unattended" >"$ROOT/Saved/Logs/$LOG.lock.log" 2>&1)
+RC=$?
 F=$ROOT/Saved/Logs/$LOG
+if [ ! -f "$F" ] || [ "$F" -ot "$MARK" ]; then echo "no game log (exit $RC); the lock said:"; tail -3 "$ROOT/Saved/Logs/$LOG.lock.log"; exit 1; fi
 grep -a "LogLeafline" "$F" | grep -a -E "Junction|Day 1 starts|Control trace" | sed 's/^.*LogLeafline: //'
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
 n=0

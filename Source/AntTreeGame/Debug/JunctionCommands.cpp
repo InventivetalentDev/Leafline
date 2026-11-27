@@ -226,13 +226,15 @@ namespace
 			Why = TEXT("start too near the ground");
 			return false;
 		}
-		// The straight line to the target (and, for open bark, 400 cm on) must meet only the parent and the child.
+		// The straight line to the target must meet only the parent and the child. Open bark: the whole walk (to the target
+		// and 700 cm on) stays on the start branch and 50 cm outside every junction zone on it (the junction steer's zones:
+		// fillet zones of branches from 20 cm at the base), so no junction rule can act there.
 		const FVector Dir = (Out.Target - Out.Start);
-		const double Len = Dir.Size() + (IsOpenCase(Case) ? 400.0 : 0.0);
+		const double Len = Dir.Size() + (IsOpenCase(Case) ? 700.0 : 0.0);
 		const FVector U = Dir.GetSafeNormal();
-		for (int32 k = 1; k <= 16; ++k)
+		for (int32 k = 0; k <= 24; ++k)
 		{
-			FVector Q = Out.Start + U * (Len * k / 16.0), Qn;
+			FVector Q = Out.Start + U * (Len * k / 24.0), Qn;
 			if (!Field.Project(Q, Qn, 1.5)) continue;
 			int32 QB = INDEX_NONE;
 			Field.Distance(Q, &QB);
@@ -241,6 +243,20 @@ namespace
 			{
 				Why = FString::Printf(TEXT("the way meets branch %d"), QB);
 				return false;
+			}
+			if (IsOpenCase(Case))
+			{
+				for (int32 b = 0; b < S.Branches.Num(); ++b)
+				{
+					const FTreeBranch& Z = S.Branches[b];
+					if ((b != Out.StartBranch && Z.Parent != Out.StartBranch) || Z.Parent == INDEX_NONE || Z.FilletOuter <= 0.f) continue;
+					if (Z.SampleRadius.Num() == 0 || Z.SampleRadius[0] < 20.f) continue;
+					if (FVector::Dist(Q, Z.FilletCenter) < Z.FilletOuter + 50.0)
+					{
+						Why = FString::Printf(TEXT("the walk passes the junction zone of branch %d"), b);
+						return false;
+					}
+				}
 			}
 		}
 		return true;
@@ -498,7 +514,7 @@ namespace
 			const TArray<int32> Cands = Candidates(S, GJ.Spec.Radius, GJ.bAny);
 			bool bFound = false;
 			FString Why;
-			for (int32 k = 0; k < Cands.Num() && k < 12 && !bFound; ++k)
+			for (int32 k = 0; k < Cands.Num() && k < 40 && !bFound; ++k)
 			{
 				FJunction J;
 				FJPlan Plan;
