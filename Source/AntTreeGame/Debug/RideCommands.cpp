@@ -13,6 +13,8 @@
 #include "Ant/AntCamera.h"
 #include "HAL/IConsoleManager.h"
 #include "World/DayDirector.h"
+#include "Tree/TreeActor.h"
+#include "HAL/PlatformProcess.h"
 
 namespace RideTest
 {
@@ -55,6 +57,13 @@ namespace RideTest
 		bool bShots = false;     // a screenshot 6 s into each ride ("shots")
 		bool bShotTaken = false;
 		bool bShotAimed = false;
+		bool bAcross = false;    // 3 s into each ride the camera turns across it and is then left alone ("across")
+		bool bHitch = false;     // "hitch[<cm>]": a 100 ms stall every 0.25 s while the rider is on wood under that radius (30)
+		float HitchRadius = 30.f;
+		float FromCm = 0.f;      // "from<m>": runs start this far along the trail (a laden ant at the nest would deposit)
+		float Laden = 0.f;       // "laden<size>": the ant carries a piece of that size from the start of each run
+		double LastHitch = -10.0;
+		int32 Hitches = 0;
 	};
 	FRun GRun;
 	/** The trail of the last run, for "home" from where no trail is in reach (say, at the end of the last one). */
@@ -112,15 +121,23 @@ namespace RideTest
 		GRun.Mode = Mode;
 		GRun.bRode = false;
 		GRun.bShotTaken = GRun.bShotAimed = false;
+		GRun.Hitches = 0;
 		GRun.SettleUntil = -1.0;
+		int32 From = 0;
+		while (From + 2 < P.Num() && TrailLength(P, 0, From) < GRun.FromCm) ++From;
 		if (GRun.bHome)
 		{
 			if (Ant->GetAntMovement()->GetState() == EAntState::Riding) Ant->GetAntMovement()->StopFollow();
-			Ant->GetAntMovement()->TeleportTo(P[0].Pos, P[FMath::Min(6, P.Num() - 1)].Pos - P[0].Pos);
+			Ant->GetAntMovement()->TeleportTo(P[From].Pos, P[FMath::Min(From + 6, P.Num() - 1)].Pos - P[From].Pos);
 			GRun.SettleUntil = World->GetTimeSeconds() + 1.0;
 		}
+		if (GRun.Laden > 0.f && !Ant->IsCarrying())
+		{
+			Ant->GiveFragment(GRun.Laden);
+			UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: carrying a %.2f piece (mass %.1f)"), ModeName(Mode), GRun.Laden, Ant->GetCarriedMass());
+		}
 		if (Mode == EMode::RideFlat || Mode == EMode::Ride) UAntMovementComponent::SetRideRampOverride(Mode == EMode::Ride ? 1 : 0);
-		GRun.StartIndex = GRun.Index = GRun.bHome ? 0 : GRun.StartIndex;
+		GRun.StartIndex = GRun.Index = GRun.bHome ? From : GRun.StartIndex;
 		GRun.StartTime = GRun.ProgressTime = World->GetTimeSeconds();
 		GRun.Walked = GRun.SprintTime = 0.0;
 		GRun.LastPos = GRun.StartPos = Ant->GetAntMovement()->GetSurfacePosition();
@@ -209,9 +226,17 @@ namespace RideTest
 		{
 			LeafDebug::HoldFollow = 0.5f;
 			const bool bRiding = M->GetState() == EAntState::Riding;
-			// Screenshots: at 5 s the camera turns to look along the ride (as a player would), at 6 s the shot.
+			// Screenshots: at 5 s the camera turns to look along the ride (as a player would), at 6 s the shot. With
+			// "across" it turns across the ride at 3 s instead (the ant then crosses the view) and is left alone.
 			ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(World->GetFirstPlayerController());
-			if (bRiding && GRun.bShots && !GRun.bShotAimed && Elapsed >= 5.0 && PC && PC->GetAntCamera())
+			if (bRiding && GRun.bAcross && !GRun.bShotAimed && Elapsed >= 3.0 && PC && PC->GetAntCamera())
+			{
+				GRun.bShotAimed = true;
+				const FVector Side = FVector::CrossProduct(M->GetBodyUp(), M->GetBodyForward()).GetSafeNormal();
+				PC->GetAntCamera()->DebugAimDirection(Side, PC->GetAntCamera()->Tuning.DefaultPitch);
+				UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: camera turned across the ride at %.1f s, %.0f cm/s"), ModeName(GRun.Mode), Elapsed, M->GetRideSpeedNow());
+			}
+			if (bRiding && GRun.bShots && !GRun.bAcross && !GRun.bShotAimed && Elapsed >= 5.0 && PC && PC->GetAntCamera())
 			{
 				GRun.bShotAimed = true;
 				PC->GetAntCamera()->DebugAimDirection(M->GetBodyForward(), PC->GetAntCamera()->Tuning.DefaultPitch);
@@ -221,6 +246,31 @@ namespace RideTest
 				GRun.bShotTaken = true;
 				UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: screenshot at %.1f s, %.0f cm/s"), ModeName(GRun.Mode), Elapsed, M->GetRideSpeedNow());
 				PC->ConsoleCommand(TEXT("shot showui"));
+			}
+			// Forced hitches on thin wood: the next frame is 100 ms long (the longest a step takes), at speed on a twig.
+			if (bRiding && GRun.bHitch && Now - GRun.LastHitch > 0.25)
+			{
+				const ATreeActor* Tree = ATreeActor::Get(World);
+				const int32 B = M->GetCurrentBranch();
+				float Radius = 1.0e6f;
+				if (Tree && Tree->GetSkeleton().Branches.IsValidIndex(B))
+				{
+					const FTreeBranch& Br = Tree->GetSkeleton().Branches[B];
+					double Best = TNumericLimits<double>::Max();
+					for (int32 i = 0; i < Br.Samples.Num(); ++i)
+					{
+						const double D2 = FVector::DistSquared(Pos, Br.Samples[i]);
+						if (D2 < Best) { Best = D2; Radius = Br.SampleRadius[i]; }
+					}
+				}
+				if (Radius < GRun.HitchRadius)
+				{
+					GRun.LastHitch = Now;
+					++GRun.Hitches;
+					UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: 100 ms hitch %d on branch %d (radius %.0f cm) at %.0f cm/s"), ModeName(GRun.Mode), GRun.Hitches, B,
+						Radius, M->GetRideSpeedNow());
+					FPlatformProcess::Sleep(0.1f);
+				}
 			}
 			if (bRiding) GRun.bRode = true;
 			if (GRun.bRode && (!bRiding || ToEnd < 20.0))
@@ -282,7 +332,7 @@ namespace RideTest
 		else if (What == TEXT("all")) Modes = { EMode::Walk, EMode::Sprint, EMode::RideFlat, EMode::Ride };
 		else
 		{
-			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [timeout s]"));
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch[<cm>]] [from<m>] [laden<size>] [timeout s]"));
 			return;
 		}
 		if (GRun.bActive) Finish(TEXT("replaced by a new run"));
@@ -330,6 +380,14 @@ namespace RideTest
 		{
 			if (Args[i].IsNumeric()) GRun.Timeout = FMath::Max(10.0, FCString::Atod(*Args[i]));
 			if (Args[i].Equals(TEXT("shots"), ESearchCase::IgnoreCase)) GRun.bShots = true;
+			if (Args[i].Equals(TEXT("across"), ESearchCase::IgnoreCase)) GRun.bAcross = true;
+			if (Args[i].StartsWith(TEXT("hitch"), ESearchCase::IgnoreCase))
+			{
+				GRun.bHitch = true;
+				if (Args[i].Len() > 5) GRun.HitchRadius = FMath::Max(1.f, FCString::Atof(*Args[i].Mid(5)));
+			}
+			if (Args[i].StartsWith(TEXT("from"), ESearchCase::IgnoreCase)) GRun.FromCm = 100.f * FMath::Max(0.f, FCString::Atof(*Args[i].Mid(4)));
+			if (Args[i].StartsWith(TEXT("laden"), ESearchCase::IgnoreCase)) GRun.Laden = FMath::Clamp(FCString::Atof(*Args[i].Mid(5)), 0.f, 1.f);
 		}
 		const TArray<FTrailPoint>& P = Trails->GetPoints(Path);
 		UE_LOG(LogLeafline, Log, TEXT("TrailRun: %s on trail %d (%d points, %.1f m from its start, %.1f m from point %d), timeout %.0f s"),
@@ -343,6 +401,61 @@ namespace RideTest
 			GRun.bTicker = true;
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&RideTest::Tick));
 		}
+	}
+
+	/** Leaf.TrailFork <metres> [degrees]: a new trail that copies the trail in reach (from its start) for that many metres,
+	 *  then turns off it by that angle (30) round the surface normal for 3 m, every point projected onto the bark. */
+	void MakeTrailFork(const TArray<FString>& Args, UWorld* World)
+	{
+		AAntPawn* Ant = ControlledAnt(World);
+		ATrailNetwork* Trails = TrailsOf(World);
+		const ATreeActor* Tree = World ? ATreeActor::Get(World) : nullptr;
+		ADayDirector* D = World ? ADayDirector::Get(World) : nullptr;
+		if (!Ant || !Trails || !Tree || Args.Num() < 1)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork <metres> [degrees]: needs a running day, a controlled ant and a trail in reach"));
+			return;
+		}
+		const UAntMovementComponent* M = Ant->GetAntMovement();
+		int32 Path = INDEX_NONE, Index = 0;
+		if (!Trails->FindRideStart(M->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, M->GetBodyForward(), Path, Index, Ant->GetPathIndex()))
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork: no trail in reach"));
+			return;
+		}
+		const TArray<FTrailPoint>& P = Trails->GetPoints(Path);
+		const double At = 100.0 * FMath::Max(1.0, FCString::Atod(*Args[0]));
+		const double Deg = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 30.0;
+		TArray<FTrailPoint> Fork;
+		int32 Split = 0;
+		for (double Along = 0.0; Split < P.Num(); ++Split)
+		{
+			if (Split > 0) Along += FVector::Dist(P[Split - 1].Pos, P[Split].Pos);
+			// From 1.5 m up, so a ride from the nest takes the original trail (the newer path would win a tie there).
+			if (Along >= 150.0) Fork.Add(P[Split]);
+			if (Along >= At) break;
+		}
+		if (Split + 1 >= P.Num() || Fork.Num() < 2)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork: trail %d is shorter than %.0f m"), Path, At / 100.0);
+			return;
+		}
+		const FTreeField& F = Tree->GetField();
+		FVector Pos = Fork.Last().Pos, N = Fork.Last().Normal;
+		FVector Dir = (P[Split + 1].Pos - P[Split].Pos).GetSafeNormal();
+		Dir = FQuat(N, FMath::DegreesToRadians(Deg)).RotateVector(Dir);
+		for (int32 k = 0; k < 30; ++k)
+		{
+			Dir = (Dir - N * FVector::DotProduct(Dir, N)).GetSafeNormal();
+			FVector Q = Pos + Dir * 10.0, QN;
+			if (!F.Project(Q, QN, M->Tuning.RideHeight)) break;
+			Fork.Add({ Q, QN });
+			Pos = Q;
+			N = QN;
+		}
+		const int32 NewPath = Trails->AddRoutePath(Fork);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.TrailFork: trail %d copies trail %d for %.1f m (to point %d), then turns %.0f deg off it for %.1f m"),
+			NewPath, Path, At / 100.0, Split, Deg, (Fork.Num() - Split - 1) * 0.1);
 	}
 
 	void SetRideRamp(const TArray<FString>& Args, UWorld* World)
@@ -373,8 +486,13 @@ namespace RideTest
 		TEXT("Leaf.RideRamp [0|1|-1]: trail rides speed up (1) or keep the constant speed of before (0), for every ant from now on; -1 leaves it to each ant's bRideRamp. No argument toggles."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetRideRamp));
 
+	FAutoConsoleCommandWithWorldAndArgs CmdTrailFork(
+		TEXT("Leaf.TrailFork"),
+		TEXT("Leaf.TrailFork <metres> [degrees]: lay a trail that copies the trail in reach for that many metres, then turns off it by that angle (30) for 3 m (a fork in the scent trails with no branch junction; tests the ride's fork easing)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&MakeTrailFork));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdTrailRun(
 		TEXT("Leaf.TrailRun"),
-		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too; shots takes a screenshot 6 s into each ride."),
+		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [across] [hitch[<cm>]] [from<m>] [laden<size>] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too; shots takes a screenshot 6 s into each ride; across turns the camera across each ride 3 s in and leaves it; hitch stalls the game 100 ms every 0.25 s while the rider is on wood under 30 cm radius (hitch60: 60 cm); from5 starts runs 5 m along the trail; laden0.4 gives the ant a 0.4 piece at the start of each run."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartRuns));
 }

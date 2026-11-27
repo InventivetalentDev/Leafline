@@ -39,9 +39,13 @@ struct FAntMoveTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBrake = 700.f;
 	/** Back at RideSpeed this far (cm) before a junction, a sharp bend or the end. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideSlowLead = 100.f;
-	/** The speed a ride eases back to before a junction or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed. The
-	 *  trail's end always eases to RideSpeed. A higher value keeps more speed through the junction-heavy ends of a climb. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 0.f;
+	/** The speed a ride eases back to before a junction, a fork or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed.
+	 *  The trail's end always eases to RideSpeed. 800 since 28 Nov (overseer, after rides on all three stage trees, laden
+	 *  and empty, with no snap, projection failure or fall): to a 45 m patch -32% against 600's -18%. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 800.f;
+	/** A ride also eases before a fork in the scent trails (another trail leaving or joining the one ridden, found from
+	 *  the trail network when the ride starts), like a junction. False: branch junctions, bends and the end only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideEaseForks = true;
 	/** The trail turning more than this (deg, between the 30 cm before and after a point) eases the ride like a junction; 180: never. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBendDeg = 50.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float Acceleration = 1200.f;
@@ -181,6 +185,15 @@ public:
 	float GetRideBoost() const;
 	/** The ride's speed now (cm/s; RideSpeed without the ramp). */
 	float GetRideSpeedNow() const { return RideSpeedNow; }
+	/** Riding with the speed-up (the player's ride with bRideRamp on), at any speed. */
+	bool IsRampedRide() const { return State == EAntState::Riding && bRideRampActive; }
+	/** The ride's forks: 1 at each followed point where another trail leaves or joins (ATrailNetwork::FindForks). */
+	void SetFollowForks(TArray<uint8>&& Forks) { FollowForks = MoveTemp(Forks); }
+	/** Where on the followed path (GetFollowPoints) the point followed is: the fraction toward the next point, and the way along it. */
+	double GetFollowFrac() const { return FollowFrac; }
+	/** Changes with every StartFollow (back-to-back rides within one frame have different serials). */
+	int32 GetFollowSerial() const { return FollowSerial; }
+	int32 GetFollowDir() const { return FollowDir; }
 	/** bRideRamp, unless Leaf.RideRamp overrides it for every ant (-1: no override). */
 	bool IsRideRampOn() const;
 	static void SetRideRampOverride(int32 Value);
@@ -279,13 +292,16 @@ private:
 	void TickWalking(float Dt);
 	void TickRooted(float Dt);
 	void TickFollow(float Dt);
-	/** One step of following the path at Speed (TickFollow substeps fast rides). */
-	void TickFollowStep(float Dt, float Speed);
+	/** One step of following the path at Speed (TickFollow substeps fast rides). MaxMove >= 0 (ramped rides): the longest
+	 *  move this step, and a failed projection never leaves the ant off the bark; < 0: as before the ramp. */
+	void TickFollowStep(float Dt, float Speed, double MaxMove = -1.0);
+	/** A ramped ride's longest step (cm): half the branch radius at the ant or a little ahead on the trail, 2 to MaxSubstep. */
+	double RideStepLimit() const;
 	/** The ride's speed this frame: the ramp toward RideTopSpeed, capped by the braking curve to the next slow point. */
 	float UpdateRideRamp(float Dt);
 	/** Distance along the followed path (cm) from the ant to the first slow point within Window cm: a junction (the
-	 *  nearest branch changes), a bend sharper than RideBendDeg, or the end. Window when none. OutKind 0 none, 1 junction,
-	 *  2 bend, 3 end; OutIndex the point. */
+	 *  nearest branch changes), a bend sharper than RideBendDeg, a fork in the trails (bRideEaseForks) or the end. Window
+	 *  when none. OutKind 0 none, 1 junction, 2 bend, 3 end, 4 fork; OutIndex the point. */
 	double RideDistToSlow(double Window, int32& OutKind, int32& OutIndex);
 	/** The player's ride ends (state leaves Riding): log its summary. */
 	void LogRideEnd(EAntState NewState);
@@ -418,6 +434,8 @@ private:
 	bool bRideRampActive = false;
 	float RideSpeedNow = 600.f;
 	TArray<int32> FollowBranch;
+	TArray<uint8> FollowForks;
+	int32 FollowSerial = 0;
 	float RideTime = 0.f;
 	double RideDist = 0.0;
 	float RideTop = 0.f;
@@ -425,7 +443,7 @@ private:
 	int32 RideSnaps0 = 0;
 	int32 RideFails0 = 0;
 	int32 RideEaseIndex = INDEX_NONE;
-	int32 RideEases[4] = { 0, 0, 0, 0 };
+	int32 RideEases[5] = { 0, 0, 0, 0, 0 };
 	float RideLogTimer = 0.f;
 	// Test hook (Leaf.TrailRun).
 	FVector DebugSteer = FVector::ZeroVector;

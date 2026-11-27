@@ -101,7 +101,7 @@ namespace
 	int32 GRideLogOn = 0;
 	FAutoConsoleVariableRef CVarRideLog(TEXT("Leaf.RideLog"), GRideLogOn,
 		TEXT("Leaf.RideLog 0|1: the player's trail rides log speed, the next slow point and the camera's framing every 0.25 s."));
-	const TCHAR* const RideEaseNames[4] = { TEXT("none"), TEXT("junction"), TEXT("bend"), TEXT("end") };
+	const TCHAR* const RideEaseNames[5] = { TEXT("none"), TEXT("junction"), TEXT("bend"), TEXT("end"), TEXT("fork") };
 }
 
 void UAntMovementComponent::SetRideRampOverride(int32 Value) { GRideRampOverride = Value < 0 ? -1 : (Value != 0 ? 1 : 0); }
@@ -1167,6 +1167,8 @@ void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32
 	bRideRampActive = bPlayerRide && IsRideRampOn();
 	RideSpeedNow = Tuning.RideSpeed;
 	FollowBranch.Reset();
+	FollowForks.Reset();
+	++FollowSerial;
 	RideTime = 0.f;
 	RideDist = 0.0;
 	RideTop = 0.f;
@@ -1186,9 +1188,9 @@ void UAntMovementComponent::LogRideEnd(EAntState NewState)
 		: NewState == EAntState::Gripping ? TEXT("grip")
 		: NewState == EAntState::Falling ? TEXT("blown off")
 		: TEXT("state change");
-	UE_LOG(LogLeafline, Log, TEXT("%s: ride over (%s): %.1f m in %.1f s, average %.0f cm/s, top %.0f cm/s, ramp %s; eased for %d junctions, %d bends, %d end; %d snaps, %d projection fails, max lag %.0f cm"),
+	UE_LOG(LogLeafline, Log, TEXT("%s: ride over (%s): %.1f m in %.1f s, average %.0f cm/s, top %.0f cm/s, ramp %s; eased for %d junctions, %d forks, %d bends, %d end; %d snaps, %d projection fails, max lag %.0f cm"),
 		*GetOwner()->GetName(), Why, RideDist / 100.0, RideTime, RideTime > 0.f ? RideDist / RideTime : 0.0, RideTop,
-		bRideRampActive ? TEXT("on") : TEXT("off"), RideEases[1], RideEases[2], RideEases[3], FollowSnaps - RideSnaps0,
+		bRideRampActive ? TEXT("on") : TEXT("off"), RideEases[1], RideEases[4], RideEases[2], RideEases[3], FollowSnaps - RideSnaps0,
 		ProjFailCount - RideFails0, RideMaxLag);
 	bPlayerRide = false;
 	bRideRampActive = false;
@@ -1218,17 +1220,24 @@ double UAntMovementComponent::RideDistToSlow(double Window, int32& OutKind, int3
 		}
 		return FollowBranch[i];
 	};
-	// A chord of about 30 cm from point k (Step -1 or +1 along the array), for the bend test.
+	// A chord of about 30 cm from point k (Step -1 or +1 along the array), for the bend test. It stops before a step
+	// more than three times longer than what it has so far, so a short dogleg between two long straight steps (short
+	// routes) is measured on its own instead of being smoothed away.
 	auto Chord = [&](int32 k, int32 Step)
 	{
 		int32 j = k;
+		double Acc = 0.0;
 		for (int32 n = 0; n < 12 && FollowPoints.IsValidIndex(j + Step); ++n)
 		{
+			const double Seg = FVector::Dist(FollowPoints[j].Pos, FollowPoints[j + Step].Pos);
+			if (Acc >= 5.0 && Seg > 3.0 * Acc) break;
 			j += Step;
-			if (FVector::DistSquared(FollowPoints[j].Pos, FollowPoints[k].Pos) >= 30.0 * 30.0) break;
+			Acc += Seg;
+			if (Acc >= 30.0) break;
 		}
 		return FollowPoints[j].Pos - FollowPoints[k].Pos;
 	};
+	const bool bForks = Tuning.bRideEaseForks && FollowForks.Num() == Num;
 	const bool bBends = Tuning.RideBendDeg < 179.f;
 	const double CosBend = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(Tuning.RideBendDeg, 1.f, 179.f)));
 	// The ant is FollowFrac along the segment from FollowIndex to First: measure from there.
@@ -1241,6 +1250,7 @@ double UAntMovementComponent::RideDistToSlow(double Window, int32& OutKind, int3
 		const int32 B = BranchAt(k);
 		if (B != Prev) { OutKind = 1; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		Prev = B;
+		if (bForks && FollowForks[k]) { OutKind = 4; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		if (!FollowPoints.IsValidIndex(k + FollowDir)) { OutKind = 3; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		if (bBends)
 		{
@@ -1318,12 +1328,21 @@ void UAntMovementComponent::TickFollow(float Dt)
 	if (State == EAntState::Riding && bRideRampActive) Speed = UpdateRideRamp(Dt);
 	// A ramped ride is substepped like walking (MaxSubstep), so the faster straight steps toward the point followed
 	// never cut across thin wood. Without the ramp a ride steps once a frame, as before.
+	// A ramped ride takes steps no longer than RideStepLimit (half the branch radius, at most MaxSubstep), half as many
+	// again as its speed needs so a lagging ant can catch up within that limit: even a 100 ms frame at the top speed
+	// (Step clamps frames there) moves at most 2 cm a step on a 4 cm twig, never across it.
 	const FVector RideFrom = Pos;
-	const int32 Steps = bRideRampActive ? FMath::Clamp(FMath::CeilToInt(Speed * Dt / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 8) : 1;
+	int32 Steps = 1;
+	double MaxMove = -1.0;
+	if (bRideRampActive)
+	{
+		MaxMove = RideStepLimit();
+		Steps = FMath::Clamp(FMath::CeilToInt(1.5 * Speed * Dt / MaxMove), 1, 64);
+	}
 	const bool bWasPlayerRide = bPlayerRide;
 	for (int32 s = 0; s < Steps && (State == EAntState::Riding || State == EAntState::Returning); ++s)
 	{
-		TickFollowStep(Dt / Steps, Speed);
+		TickFollowStep(Dt / Steps, Speed, MaxMove);
 	}
 	if (bWasPlayerRide)
 	{
@@ -1334,9 +1353,42 @@ void UAntMovementComponent::TickFollow(float Dt)
 	}
 }
 
-void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
+double UAntMovementComponent::RideStepLimit() const
+{
+	double R = 1.0e6;
+	if (Tree.IsValid())
+	{
+		const TArray<FTreeBranch>& Branches = Tree->GetSkeleton().Branches;
+		auto RadiusNear = [&Branches](int32 B, const FVector& P)
+		{
+			const FTreeBranch& Br = Branches[B];
+			double Best = TNumericLimits<double>::Max();
+			float Radius = 1.0e6f;
+			for (int32 i = 0; i < Br.Samples.Num(); ++i)
+			{
+				const double D2 = FVector::DistSquared(P, Br.Samples[i]);
+				if (D2 < Best) { Best = D2; Radius = Br.SampleRadius[i]; }
+			}
+			return (double)Radius;
+		};
+		if (Branches.IsValidIndex(CurrentBranch)) R = RadiusNear(CurrentBranch, Pos);
+		// A little ahead on the trail (the look-ahead has looked its branch up): onto a thinner twig.
+		const int32 Ahead = FollowIndex + 3 * FollowDir;
+		if (FollowBranch.IsValidIndex(Ahead) && Branches.IsValidIndex(FollowBranch[Ahead]))
+		{
+			R = FMath::Min(R, RadiusNear(FollowBranch[Ahead], FollowPoints[Ahead].Pos));
+		}
+	}
+	return FMath::Clamp(0.5 * R, 2.0, (double)FMath::Max(Tuning.MaxSubstep, 2.f));
+}
+
+void UAntMovementComponent::TickFollowStep(float Dt, float Speed, double MaxMove)
 {
 	const FTreeField* F = GetField();
+	// Where this step starts: on the bark (projected by the last step). A ramped ride falls back here, never to a point
+	// nobody projected.
+	const FVector LastGood = Pos;
+	const bool bChecked = MaxMove >= 0.0;
 	// The point being followed waits for an ant that falls behind (a concave corner where the ground meets the trunk,
 	// a sharp turn), so the straight step toward it never cuts through wood and pins the ant there. The wait is
 	// bounded so a stuck ant still gets on, and a follow only finishes once the ant has reached the end.
@@ -1361,10 +1413,16 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 		// is on the bark. A small jump, rare, and it keeps every follower on its route.
 		if (FollowLag > 30.0 && FollowWait > 1.f)
 		{
-			Pos = Cur;
-			FollowLag = 0.0;
-			FollowWait = 0.f;
-			++FollowSnaps;
+			// A ramped ride snaps only onto a point projected onto the bark (a short route's straight step can run through
+			// wood); if that fails it keeps waiting, and the point moves on after 2 s as before.
+			FVector SnapPos = Cur, SnapN;
+			if (!bChecked || F->Project(SnapPos, SnapN, Tuning.RideHeight))
+			{
+				Pos = bChecked ? SnapPos : Cur;
+				FollowLag = 0.0;
+				FollowWait = 0.f;
+				++FollowSnaps;
+			}
 		}
 		const bool bAtEnd = !FollowPoints.IsValidIndex(NextIdx);
 		FollowWait = (FollowLag > 30.0 || bAtEnd) ? FollowWait + Dt : 0.f;
@@ -1397,7 +1455,7 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 
 	// Ease onto the path (riding starts up to RideReach away), then track it.
 	const FVector Start = Pos;
-	Pos = MoveTowards(Pos, Target, Speed * 2.0 * Dt + 1.0);
+	Pos = MoveTowards(Pos, Target, bChecked ? FMath::Min(Speed * 2.0 * Dt + 1.0, MaxMove) : Speed * 2.0 * Dt + 1.0);
 	const FVector Tried = Pos;
 	FVector N;
 	double Err = 0.0;
@@ -1405,7 +1463,7 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 	if (!bProjOk)
 	{
 		++ProjFailCount;
-		Pos = Start;
+		Pos = bChecked ? LastGood : Start;
 		N = SurfaceNormal;
 	}
 	if (FollowDiagDue(this, Pos, Dt))
