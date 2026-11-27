@@ -15,11 +15,11 @@ For every agent the main session starts. Your package is one section of `docs/br
 
 ```
 W=$(cygpath -w "$PWD")
-Scripts/unreal-lock.sh <your-name>-build -- cmd //c "C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Build\\BatchFiles\\Build.bat" AntTreeGameEditor Win64 Development "-project=$W\\AntTreeGame.uproject" -waitmutex
+Scripts/unreal-lock.sh <your-name>-build -- cmd //c "C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Build\\BatchFiles\\Build.bat" AntTreeGameEditor Win64 Development "-project=$W\\AntTreeGame.uproject" -waitmutex -NoHotReloadFromIDE
 ROOT="$PWD" HOLDER=<your-name> Tools/tree_test.sh auto20
 ```
 
-Do not set `MSYS_NO_PATHCONV` for the build: `cmd //c` then reaches cmd literally and only opens a prompt.
+`-NoHotReloadFromIDE` lets a worktree build while the editor on main runs Live Coding (each worktree builds into its own Binaries). Do not set `MSYS_NO_PATHCONV` for the build: `cmd //c` then reaches cmd literally and only opens a prompt.
 
 **Disk.** T3 makes worktrees on C:, which is nearly full. Before your first build, ask main to point your worktree's `Intermediate`, `Binaries` and `Saved` at `D:\UnrealProjects\wt\build\<worktree>\` with junctions (main does it in a minute), unless main already said it has. Check `df -h /c` before every build or run and stop if C: has under 8 GB free (the overseer's floor).
 
