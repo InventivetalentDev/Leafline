@@ -4,7 +4,8 @@
 # 1 = first tree, seed 517192; 3 = two colony moves to the tall spire, seed 15161, day 3.
 # Build this worktree first. ROOT, SEED and EXTRA can be supplied by the caller.
 set -euo pipefail
-ROOT=${ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}
+HERE=$(cygpath -m "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)")   # this checkout, as C:/... or D:/...
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 DAY=${1:-1}
 [[ "$DAY" =~ ^[1-9][0-9]*$ ]] || { echo 'day must be a positive integer' >&2; exit 2; }
 if (( DAY > 1 )); then
@@ -36,7 +37,7 @@ if [[ "${2:-}" == '--dry-run' ]]; then
 	printf '%s\n' "$CMDS"
 	exit 0
 fi
-RUN_GAME_WIN=$(wslpath -w "$ROOT/Scripts/RunGame.bat")
+RUN_GAME_WIN=$(cygpath -w "$ROOT/Scripts/RunGame.bat")
 OUT="$ROOT/Saved/RefShots/video-day$DAY"
 LOG="VideoTest-Day$DAY.log"
 mkdir -p "$OUT" "$ROOT/Saved/Logs"
@@ -44,11 +45,12 @@ MARK="$OUT/.marker"
 touch "$MARK"
 save_sig() { if [[ -e "$ROOT/Saved/SaveGames/Leafline.sav" ]]; then sha256sum "$ROOT/Saved/SaveGames/Leafline.sav"; else echo absent; fi; }
 SAVE_BEFORE=$(save_sig)
-"$ROOT/Scripts/unreal-lock.sh" --status || true
-(cd /mnt/c && "$ROOT/Scripts/unreal-lock.sh" "video-day$DAY" -- cmd.exe /c "$RUN_GAME_WIN" "$LOG" "$CMDS" \
+"$HERE/Scripts/unreal-lock.sh" --status || true
+# MSYS_NO_PATHCONV: Git Bash passes /c to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "video-day$DAY" -- cmd.exe /c "$RUN_GAME_WIN" "$LOG" "$CMDS" \
 	"-LeafSlot=VideoTest -unattended -ResX=1920 -ResY=1080 ${EXTRA:-}") >"$OUT/launch.log" 2>&1
 [[ "$(save_sig)" == "$SAVE_BEFORE" ]] || { echo 'Owner save changed during run; stop and investigate.' >&2; exit 3; }
-python3 - "$ROOT" "$DAY" "$MARK" "$SEED" <<'PY'
+py -3 - "$ROOT" "$DAY" "$MARK" "$SEED" <<'PY'
 from pathlib import Path
 import re
 import shutil
