@@ -338,9 +338,9 @@ Deadline Tue 1 Dec 22:37 CET. Content freeze Sun 29 Nov 22:00. Every gameplay ch
 - [ ] Sounds generated while earshot was down, to be checked with earshot once it is reconnected: `cut_clean` (P5).
 - [ ] P1 Shift to any ant (`bShiftToReturning`)
 - [ ] P2 Short routes for recruits (`bShortLines`)
-- [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`)
+- [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`): merged e8d97d9, both on. Push (full gust, walk 200): red 131 into / 258 with / 62 drift, amber 155 / 214 / 38, green unchanged, gripping 0, never blown off; auto20 1497.2 / 1091.0 = baseline. Codex review running. Owner judges push strength and warning darkness.
 - [ ] P4 The bird hunts where the colony worked (`bHuntOldLines`)
-- [ ] P5 Clean cuts (`bCleanCut`): merged b3e0bf7, default off. auto20 on 2114.98 (+41%, end card day 7; 479 of it from the two gust days), off identical to baseline; model at 50% clean 19.4 min. Overseer: on by default, unchanged, once the Codex review's findings are fixed and main has built (161 of 297 cuts clean at +15% is about +8% per piece, matching the +9% outside days 16 and 18; the rest is those wipe-out days falling differently). No milestone change for P5 alone: milestones are set once from the Sunday merged-set run.
+- [ ] P5 Clean cuts (`bCleanCut`): merged b3e0bf7; review fixes eb7607c; **on by default** 4ba4741. auto20 on 2114.98 (+41%, end card day 7; 479 of it from the two gust days), off identical to baseline; model at 50% clean 19.4 min. Overseer: on by default, unchanged, once the Codex review's findings are fixed and main has built (161 of 297 cuts clean at +15% is about +8% per piece, matching the +9% outside days 16 and 18; the rest is those wipe-out days falling differently). No milestone change for P5 alone: milestones are set once from the Sunday merged-set run.
 - [ ] P6 Faster trail rides
 - [ ] P7 Idle ant
 - [ ] P8 Controls where trunk meets branch (measure first; owner plays before merge)
