@@ -128,13 +128,16 @@ The run's other shots are `final-1.png` to `final-24.png` in the same folder (th
 listed in `docs/tech.md`), run standalone by `Tools/junction_test.sh` in the save slot `JunctionTest` (fresh colony,
 day 1, one tree per stage on: "the old giant", seed 675856; bird off). Each run:
 
-1. Picks the limb leaving the trunk whose radius where it leaves the bark is nearest the one asked for (30, 60, 120,
-   200 cm: limbs 24/23-class at about 259 m, 18 at 185 m, 9 at 85 m; the start must lie on the expected bark and the
-   straight line to the junction must meet no third branch, else the next limb is taken).
+1. Picks the limb leaving the trunk whose radius where it leaves the bark is nearest the one asked for: 58 cm (limb 24,
+   at 259 m, where the trunk is 170 cm), 122 cm (limb 18, 185 m, trunk 364 cm), 195 cm (limb 9, 85 m, trunk 612 cm).
+   The trunk has no limb under 54 cm with room to walk, so for 30 cm a bough leaving a limb is taken (49, pitch 71, off
+   limb 9; or 103 off limb 17). The start must lie on the expected bark and the straight line to the junction must meet
+   no third branch, else the next limb in order is taken.
 2. Puts the ant on the bark: for the approaches onto the limb, on the trunk outside the junction's fillet zone (at
    least 150 cm before the limb's footprint) below it, 45 degrees below-side, beside it or above it; for the approaches
    off the limb, on its top or 60 degrees round on its flank, at least 250 cm out. Open-bark controls: the same walks
-   on the trunk's far side (no junction there), and along the limb toward its tip.
+   on the trunk's far side, and along the limb toward its tip, kept only where the whole walk stays 50 cm outside every
+   junction zone (where none does, the control is skipped).
 3. Aims the camera 0, 90, 180 or 270 degrees round the bark normal from the way to the junction ("cam0" behind the ant,
    "cam2" ahead of it looking back), at the default pitch (-25), waits 3.6 s for the camera to settle.
 4. Holds one stick direction: the way the bark toward the junction shows on screen at the ant, from a centred stick
@@ -167,20 +170,55 @@ at the zone's edge (so the camera's own turn would not steer): it fixed the reve
 (a 200 cm limb's flank from the side with the camera behind: 0 to 3.6 s over 45 degrees) and pulled the ant back and forth
 across some crotches. It is gone.
 
+**`bJunctionGate`** (on by default, only matters with the steer on): the follow is scaled by how far the carried
+direction disagrees with the reading, nothing within 20 deg (`JunctionGateFromDeg`), fully from 50 deg
+(`JunctionGateFullDeg`), so a carried direction that is already right is left alone (the walks the ungated steer made
+worse were mostly of that kind).
+
 **`bExactBehind`** (`Leaf.Tune move bExactBehind True`, default `False`): the exact mapping also on bark seen through the
 wood, everywhere. It is not part of the junction fix: it changes open bark too, so it is for the owner to judge (see the
 questions at the end).
 
 ## What the owner should try
 
-The switch is live: no restart. In a dev build press F3 for the input view (the W/A/S/D paths and the rule in charge).
+Both switches are live (no restart). In a dev build press F3 for the input view: the W/A/S/D paths, the stick, the rule
+in charge.
 
-1. Open the console and type `Leaf.Tune move bJunctionSteer True`; `False` turns it back off.
-2. Walk down the trunk onto a steep limb (from above, camera behind you), walk along a limb back to the trunk (once with
-   the camera behind you, once looking back at the ant from the trunk side), and walk into a limb's flank from the
-   side. Hold the stick through the junction, then do the same with the switch off.
-3. To get to the measured spots: `Leaf.JunctionTest <radius> <case> <cam> place` puts the ant and the camera exactly
-   where a measured walk starts and stops there, so you hold the stick yourself (`Leaf.JunctionTest 60 above 0 place`,
-   then hold S). Without `place` it walks by itself.
-4. Judge: does the ant keep going the way the stick points on screen through the junction, and is anything on plain bark
-   (the trunk away from limbs, the middle of a limb) different? It should not be.
+1. Open the console and type `Leaf.Tune move bJunctionSteer True` (`False` turns it off again). The gate,
+   `bJunctionGate`, is on with it by default.
+2. Hold one direction through these, once with the switch off and once on:
+   - down the trunk onto a limb's top (camera behind you, then camera ahead looking back at the ant);
+   - along a limb's top back onto the trunk (camera behind, then from the trunk side looking out along the limb);
+   - up the trunk into a limb's underside;
+   - sideways into a limb's flank.
+3. The measured spots, ready to play: `Leaf.JunctionTest <radius> <case> <cam> place` puts the ant and the camera where
+   a measured walk starts and stops there, so you hold the stick yourself. The clearest ones:
+   - `Leaf.JunctionTest 60 above 2 place`, then hold S (down the trunk onto the 58 cm limb; off: the ant turns back up
+     the limb after the crotch);
+   - `Leaf.JunctionTest 60 off 1 place`, then hold the stick toward the trunk (from the 58 cm limb onto the trunk, camera
+     from the side; off: the ant heads up the trunk instead of the way you push);
+   - `Leaf.JunctionTest 30 above 2 place` (onto a steep 30 cm bough).
+   Without `place` the walk runs by itself and logs its numbers.
+4. Judge: through a junction, does the ant keep going the way the stick points on screen, without jerks? And is
+   anything on plain bark (the trunk away from limbs, the middle of a limb) different? It should not be.
+5. Also try, as a separate question, `Leaf.Tune move bExactBehind True` on a limb's flank or underside with the camera
+   behind and low, and lowering `ExactMinFit` / `ExactFullFit` (for example 0.2 / 0.35): that is where the worst walks
+   start reversed (see questions).
+
+## Questions for the overseer and the owner
+
+1. **`bJunctionSteer` default.** Recommendation: on, with `bJunctionGate`, if the owner finds it right by hand. It
+   changes nothing away from junctions and halves the worst junction cases measured; the brief keeps it off until the
+   owner has played it.
+2. **The reversed press in grazing views along limbs** (finding 1, the three worst walks; it also happens away from
+   junctions). It comes from the exact mapping's hand-over to the old rule when the bark is seen at a grazing angle or
+   through the wood, which the owner approved on 15 Nov for orbits round twigs. Making the exact mapping reach further
+   (`bExactBehind`, lower `ExactMinFit`/`ExactFullFit`) changes open bark, so it is the owner's call. `bExactBehind` alone
+   measured no net gain (115.9 against 112.6 s at junctions, 14 walks better, 13 worse), because most of these walks are
+   grazing, not behind. Recommendation: a short design pass on the fallback in grazing views (for example reading the
+   stick against the branch on screen only for the sideways part, keeping W/S exact), not a tuning tweak this weekend.
+3. **Into a limb's underside with the camera ahead** (finding 3) stays at 2.5 to 2.7 s with the steer: after the
+   crossing the live reading is itself poor there (seen through the limb). Recommendation: leave it; the camera ahead of
+   the ant while climbing into a limb is rare in play.
+4. **Thin trunk high up.** The trunk is 82 to 170 cm thick where the thin limbs leave it, so a held sideways stick walks
+   round the trunk and reverses on screen behind it (open bark, by design today). Recommendation: no change.
