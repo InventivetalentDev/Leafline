@@ -219,10 +219,13 @@ void AWindSystem::Advance(float DeltaTime)
 
 float AWindSystem::GetExposure(const FVector& P, const FVector& Normal) const
 {
+	if (!Tree.IsValid()) const_cast<AWindSystem*>(this)->Tree = ATreeActor::Get(this);
+	// Inside a shelter knot (FTreeParams::bKnots) nothing reaches an ant: no gust, no bird. Everything that asks for
+	// exposure gets this, the player, recruits, returning scouts and the bird alike. No knots: no change.
+	if (Tree.IsValid() && Tree->FindKnotAt(P) != INDEX_NONE) return 0.f;
 	// Facing: 1 on the windward face, 0.5 on top or underneath, 0 on the lee face.
 	const float Facing = FMath::Clamp(FVector::DotProduct(Normal, -Direction) * 0.5f + 0.5f, 0.f, 1.f);
 	float Open = 1.f;
-	if (!Tree.IsValid()) const_cast<AWindSystem*>(this)->Tree = ATreeActor::Get(this);
 	if (Tree.IsValid())
 	{
 		const FVector Start = P + Normal * 25.0;

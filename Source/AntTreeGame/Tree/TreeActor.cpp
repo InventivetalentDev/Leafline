@@ -8,6 +8,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
 #include "World/GroundRelief.h"
+#include "Engine/Texture2D.h"
 
 namespace
 {
@@ -448,6 +449,7 @@ namespace
 	int32 GFilletsOverride = -1; // -1: FTreeParams::bFillets decides; 0/1: Leaf.Fillets
 	int32 GFilletWalkOverride = -1; // -1: FTreeParams::bFilletWalk decides; 0/1: Leaf.FilletWalk
 	float GFilletFrac = -1.f, GFilletMax = -1.f, GFilletBoughMul = -1.f, GFilletGroundK = -1.f, GFilletTwigMin = -1.f; // < 0: FTreeParams decides
+	int32 GKnotsOverride = -1; // -1: FTreeParams::bKnots decides; 0/1: Leaf.Knots
 }
 
 void ATreeActor::SetFilletsOverride(bool bOn, float Frac, float Max, float BoughMul, float GroundK, float TwigMinRadius)
@@ -530,7 +532,7 @@ void ATreeActor::RebuildWoodMesh()
 	TreeMeshBuilder::Build(Skeleton, Data, &GetVisualField(), nullptr, &GroundSkirt);
 	WoodMesh->CreateMeshSection_LinearColor(0, Data.Vertices, Data.Triangles, Data.Normals, Data.UV0, Data.UV1, Data.UV2, Data.UV3,
 		Data.Colors, Data.Tangents, false, false);
-	if (UMaterialInterface* Mat = PickBark()) WoodMesh->SetMaterial(0, Mat);
+	if (UMaterialInterface* Mat = PickWoodBark()) WoodMesh->SetMaterial(0, Mat);
 	BuildGrove();
 	UE_LOG(LogLeafline, Log, TEXT("Bark mesh rebuilt: %d vertices"), Data.Vertices.Num());
 }
@@ -618,7 +620,7 @@ void ATreeActor::SetNewBark(bool bOn)
 	GNewBark = bOn;
 	UMaterialInterface* Mat = PickBark();
 	if (!Mat) return;
-	if (WoodMesh) WoodMesh->SetMaterial(0, Mat);
+	if (WoodMesh) WoodMesh->SetMaterial(0, PickWoodBark()); // with knots, the knot bark instance (M_TreeBark4)
 	if (GroveMesh) GroveMesh->SetMaterial(0, Mat);
 	UE_LOG(LogLeafline, Log, TEXT("Bark material: %s"), *Mat->GetName());
 }
@@ -681,7 +683,10 @@ void ATreeActor::GrowShape(int32 Seed)
 	WoodMesh->CreateMeshSection_LinearColor(0, Data.Vertices, Data.Triangles, Data.Normals, Data.UV0, Data.UV1, Data.UV2, Data.UV3,
 		Data.Colors, Data.Tangents, false, false);
 
-	UMaterialInterface* Mat = PickBark();
+	// Shelter knots: against the final walking field (after any fillet was dropped above), from their own random stream.
+	PlaceKnots();
+	UpdateKnotMaterial();
+	UMaterialInterface* Mat = PickWoodBark();
 	if (!Mat && FallbackMaterial)
 	{
 		if (!BarkMID) BarkMID = UMaterialInstanceDynamic::Create(FallbackMaterial, this);
@@ -1396,7 +1401,10 @@ void ATreeActor::BuildGrove()
 	if (Data.Vertices.Num() == 0) return;
 	GroveMesh->CreateMeshSection_LinearColor(0, Data.Vertices, Data.Triangles, Data.Normals, Data.UV0, Data.UV1, Data.UV2, Data.UV3,
 		Data.Colors, Data.Tangents, false, false);
-	if (UMaterialInterface* Mat = WoodMesh ? WoodMesh->GetMaterial(0) : nullptr) GroveMesh->SetMaterial(0, Mat);
+	// The grove takes the wood's material, but never the knot bark instance (the grove has no knots).
+	UMaterialInterface* GroveMat = WoodMesh ? WoodMesh->GetMaterial(0) : nullptr;
+	if (GroveMat && GroveMat == KnotBarkMID) GroveMat = PickBark();
+	if (GroveMat) GroveMesh->SetMaterial(0, GroveMat);
 	UE_LOG(LogLeafline, Log, TEXT("Grove: %d distant trunks and %d understory trees, %d triangles"), Count, UCount, Data.Triangles.Num() / 3);
 	if (FootTrunk >= 0)
 	{
@@ -1510,6 +1518,232 @@ FTransform ATreeActor::GetNestTransform(int32 Index) const
 	FVector ToTrunk = Skeleton.TrunkBase - Spot;
 	ToTrunk.Z = 0.0;
 	return FTransform(ToTrunk.GetSafeNormal().Rotation(), Spot);
+}
+
+// --- Shelter knots (N1, FTreeParams::bKnots) ---
+
+void ATreeActor::SetKnotsOverride(int32 On)
+{
+	GKnotsOverride = On < 0 ? -1 : (On != 0 ? 1 : 0);
+}
+
+bool ATreeActor::AreKnotsOn(const FTreeParams& P)
+{
+	return GKnotsOverride >= 0 ? GKnotsOverride != 0 : P.bKnots;
+}
+
+int32 ATreeActor::FindKnotAt(const FVector& P) const
+{
+	for (int32 i = 0; i < Knots.Num(); ++i)
+	{
+		const FTreeKnot& K = Knots[i];
+		const double Reach = K.Radius * FMath::Max(K.Aspect, 1.f) + 40.0;
+		if (FVector::DistSquared(P, K.Center) > Reach * Reach) continue;
+		if (K.Contains(P)) return i;
+	}
+	return INDEX_NONE;
+}
+
+int32 ATreeActor::FindNearestKnot(const FVector& P, double MaxDist, double* OutDist) const
+{
+	int32 Best = INDEX_NONE;
+	double BestD2 = MaxDist * MaxDist;
+	for (int32 i = 0; i < Knots.Num(); ++i)
+	{
+		const double D2 = FVector::DistSquared(P, Knots[i].Center);
+		if (D2 <= BestD2)
+		{
+			BestD2 = D2;
+			Best = i;
+		}
+	}
+	if (OutDist) *OutDist = Best != INDEX_NONE ? FMath::Sqrt(BestD2) : -1.0;
+	return Best;
+}
+
+void ATreeActor::RebuildKnots()
+{
+	PlaceKnots();
+	UpdateKnotMaterial();
+	if (WoodMesh && WoodMesh->GetNumSections() > 0)
+	{
+		if (UMaterialInterface* Mat = PickWoodBark()) WoodMesh->SetMaterial(0, Mat);
+	}
+}
+
+UMaterialInterface* ATreeActor::PickWoodBark()
+{
+	// M_TreeBark4 is M_TreeBark3 plus the knots, so the knots are drawn with the default bark (Leaf.Bark 2) only.
+	if (Knots.Num() > 0 && KnotBarkMID && GNewBark && GBark3) return KnotBarkMID.Get();
+	UMaterialInterface* Mat = PickBark();
+	return Mat ? Mat : static_cast<UMaterialInterface*>(BarkMID.Get());
+}
+
+void ATreeActor::PlaceKnots()
+{
+	Knots.Reset();
+	if (!AreKnotsOn(Params) || !Field.IsValid() || Skeleton.Branches.Num() == 0) return;
+	const double StartTime = FPlatformTime::Seconds();
+	const FTreeParams& P = Params;
+	// Their own stream (never the skeleton's, the wind's or the bird's): the tree and every other draw are the same with
+	// knots on and off, and the same seed always gives the same knots.
+	FRandomStream R(Skeleton.Seed * 7577 + 2963);
+	const float Radius = FMath::Max(P.KnotRadius, 2.f);
+	const float Aspect = FMath::Max(P.KnotAspect, 0.5f);
+	// The drawn callus rim's outer edge (RIM_OUT in Tools/materials/bark4_knot.hlsl is 1.6 of the oval).
+	const float Rim = Radius * FMath::Max(Aspect, 1.f) * 1.6f;
+	const float SpaceMin = FMath::Max(P.KnotSpacingMin, 50.f);
+	const float SpaceMax = FMath::Max(P.KnotSpacingMax, SpaceMin);
+	float TopZ = 0.f;
+	for (const FVector& S : Skeleton.Branches[0].Samples) TopZ = FMath::Max(TopZ, (float)S.Z);
+	const float CrownZ0 = P.LowestLeafyHeight;
+	const double Clear = P.KnotBranchClear + Rim;
+	const double MinZ = Field.GroundZ + P.KnotMinHeight + Rim;
+	constexpr int32 KnotAngleTries = 6;
+	int32 Tried = 0, Thin = 0, Low = 0, NoProject = 0, Elsewhere = 0, NearBranch = 0, NearNest = 0, NearKnot = 0, OnTrunk = 0;
+	for (int32 b = 0; b < Skeleton.Branches.Num(); ++b)
+	{
+		const FTreeBranch& B = Skeleton.Branches[b];
+		if (B.Level != 0 && B.Level != 1) continue; // the trunk and limbs; never roots, boughs or twigs
+		const int32 NS = B.Samples.Num();
+		if (NS < 2 || B.SampleRadius.Num() != NS || B.SampleDist.Num() != NS) continue;
+		const double Length = B.Length();
+		double S = R.FRandRange(0.f, SpaceMax);
+		int32 Seg = 0;
+		while (S < Length)
+		{
+			while (Seg < NS - 2 && B.SampleDist[Seg + 1] < S) ++Seg;
+			const double D0 = B.SampleDist[Seg], D1 = B.SampleDist[Seg + 1];
+			const double A = D1 > D0 ? FMath::Clamp((S - D0) / (D1 - D0), 0.0, 1.0) : 0.0;
+			const FVector C = FMath::Lerp(B.Samples[Seg], B.Samples[Seg + 1], A);
+			const float RingR = FMath::Lerp(B.SampleRadius[Seg], B.SampleRadius[Seg + 1], (float)A);
+			FVector T = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
+			// The same draws at every step, so a rejected spot never moves the ones after it: all round the branch, and
+			// farther apart high in the crown.
+			const float Angle = R.FRandRange(0.f, 2.f * PI);
+			const float Random = R.FRand();
+			const float Crown = FMath::Clamp((float)(C.Z - CrownZ0) / FMath::Max(TopZ - CrownZ0, 1.f), 0.f, 1.f);
+			S += R.FRandRange(SpaceMin, SpaceMax) * (1.f + FMath::Max(P.KnotCrownThin, 0.f) * Crown);
+			++Tried;
+			if (RingR < P.KnotMinRadius) { ++Thin; continue; }
+			if (T.IsNearlyZero()) T = FVector::UpVector;
+			const FVector Ref = FMath::Abs(T.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector;
+			const FVector U = (Ref - T * FVector::DotProduct(Ref, T)).GetSafeNormal();
+			const FVector V = FVector::CrossProduct(T, U);
+			// Where the drawn angle is no good (a root, a limb's junction), the next tries step round the branch by the
+			// golden angle (no further draws), so roughly every spot along the way up gets its knot.
+			for (int32 Attempt = 0; Attempt < KnotAngleTries; ++Attempt)
+			{
+				const float Ang = Angle + Attempt * 2.39996323f;
+				const FVector Dir = U * FMath::Cos(Ang) + V * FMath::Sin(Ang);
+				const FVector Want = C + Dir * RingR;
+				if (Want.Z < MinZ) { ++Low; continue; }
+				FVector Q = C + Dir * (RingR + 20.0), N;
+				if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
+				if (Q.Z < MinZ) { ++Low; continue; }
+				// On this branch's own bark: not slid onto another branch, a root or the ground.
+				int32 Nearest = INDEX_NONE;
+				Field.Distance(Q, &Nearest);
+				if (Nearest != b || FVector::DistSquared(Q, Want) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; continue; }
+				// Clear of every other branch's bark (junctions, roots) and of this branch's children's fillet zones.
+				bool bNear = false;
+				for (int32 o = 0; o < Skeleton.Branches.Num() && !bNear; ++o)
+				{
+					if (o == b) continue;
+					const FTreeBranch& Other = Skeleton.Branches[o];
+					if (!Other.Bounds.IsValid || Other.Bounds.ComputeSquaredDistanceToPoint(Q) > Clear * Clear) continue;
+					if (Field.BranchDistance(o, Q) < Clear) bNear = true;
+					if (Other.Parent == b && Other.FilletK > 0.f && FVector::Dist(Q, Other.FilletCenter) < Other.FilletOuter + Rim) bNear = true;
+				}
+				if (bNear) { ++NearBranch; continue; }
+				bool bNest = false;
+				for (const FVector& Spot : Skeleton.NestSpots)
+				{
+					if (FVector::DistSquared(Q, Spot) < FMath::Square((double)P.KnotNestClear + Rim)) bNest = true;
+				}
+				if (bNest) { ++NearNest; continue; }
+				bool bClose = false;
+				for (const FTreeKnot& K : Knots)
+				{
+					if (FVector::DistSquared(Q, K.Center) < FMath::Square((double)P.KnotMinGap)) { bClose = true; break; }
+				}
+				if (bClose) { ++NearKnot; continue; }
+				FTreeKnot& K = Knots.AddDefaulted_GetRef();
+				K.Center = Q;
+				K.Normal = N;
+				FVector Along = T - N * FVector::DotProduct(T, N);
+				if (!Along.Normalize()) Along = (U - N * FVector::DotProduct(U, N)).GetSafeNormal();
+				K.Along = Along;
+				K.Side = FVector::CrossProduct(N, Along);
+				K.Radius = Radius;
+				K.Aspect = Aspect;
+				K.Branch = b;
+				K.Random = Random;
+				OnTrunk += B.Level == 0 ? 1 : 0;
+				break;
+			}
+		}
+	}
+	// Lowest first: the bark material finds a pixel's knots by a binary search on height.
+	Knots.Sort([](const FTreeKnot& X, const FTreeKnot& Y) { return X.Center.Z < Y.Center.Z; });
+	UE_LOG(LogLeafline, Log, TEXT("Knots: %d on tree seed %d (%d on the trunk, %d on limbs), %.0f x %.0f cm, from %.1f to %.1f m; %d spots along the trunk and limbs, %d too thin; angles left out: %d too low, %d not projected, %d on other bark, %d near a branch, %d near a nest, %d near a knot; %.1f ms"),
+		Knots.Num(), Skeleton.Seed, OnTrunk, Knots.Num() - OnTrunk, 2.f * Radius, 2.f * Radius * Aspect,
+		Knots.Num() ? Knots[0].Center.Z / 100.0 : 0.0, Knots.Num() ? Knots.Last().Center.Z / 100.0 : 0.0,
+		Tried, Thin, Low, NoProject, Elsewhere, NearBranch, NearNest, NearKnot, (FPlatformTime::Seconds() - StartTime) * 1000.0);
+}
+
+void ATreeActor::UpdateKnotMaterial()
+{
+	if (Knots.Num() == 0)
+	{
+		KnotTexture = nullptr;
+		return;
+	}
+	if (!Bark4Material)
+	{
+		// Loaded by path, so a missing asset only means the knots are not drawn (they still shelter).
+		Bark4Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_TreeBark4.M_TreeBark4"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		static bool bWarned = false;
+		if (!Bark4Material && !bWarned)
+		{
+			bWarned = true;
+			UE_LOG(LogLeafline, Warning, TEXT("M_TreeBark4 not found: the knots shelter ants but are not drawn (Tools/materials/build_bark4_mcp.py)"));
+		}
+		if (!Bark4Material) return;
+	}
+	// One column per knot, three rows: centre and half width; normal and aspect; long axis and a random. Float texels,
+	// nearest filtering, so the shader reads the values exactly.
+	const int32 W = Knots.Num();
+	TArray<FLinearColor> Px;
+	Px.SetNumZeroed(3 * W);
+	float Reach = 0.f;
+	for (int32 i = 0; i < W; ++i)
+	{
+		const FTreeKnot& K = Knots[i];
+		Px[i] = FLinearColor(K.Center.X, K.Center.Y, K.Center.Z, K.Radius);
+		Px[W + i] = FLinearColor(K.Normal.X, K.Normal.Y, K.Normal.Z, K.Aspect);
+		Px[2 * W + i] = FLinearColor(K.Along.X, K.Along.Y, K.Along.Z, K.Random);
+		Reach = FMath::Max(Reach, K.Radius * FMath::Max(K.Aspect, 1.f) * 1.7f);
+	}
+	// FLinearColor is four floats in R, G, B, A order: PF_A32B32G32R32F's texel layout.
+	// A unique name: a second transient texture under the same name would be built in place of the one the instance still
+	// holds (same address), so the instance would see no change and keep the old resource (Leaf.Knots 0 then 1 drew none).
+	const FName TexName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("KnotData"));
+	UTexture2D* Tex = UTexture2D::CreateTransient(W, 3, PF_A32B32G32R32F, TexName,
+		TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Px.GetData()), (int64)Px.Num() * sizeof(FLinearColor)));
+	if (!Tex) return;
+	Tex->Filter = TF_Nearest;
+	Tex->SRGB = false;
+	Tex->CompressionSettings = TC_HDR;
+	Tex->AddressX = TA_Clamp;
+	Tex->AddressY = TA_Clamp;
+	Tex->NeverStream = true;
+	Tex->UpdateResource();
+	KnotTexture = Tex;
+	if (!KnotBarkMID) KnotBarkMID = UMaterialInstanceDynamic::Create(Bark4Material, this);
+	KnotBarkMID->SetTextureParameterValue(TEXT("KnotTex"), Tex);
+	KnotBarkMID->SetScalarParameterValue(TEXT("KnotCount"), (float)W);
+	KnotBarkMID->SetScalarParameterValue(TEXT("KnotReach"), Reach);
 }
 
 ATreeActor* ATreeActor::Get(const UObject* WorldContext)

@@ -306,11 +306,13 @@ void ALeaflineHUD::DrawHUD()
 		}
 	}
 	// The first bird day (of the session): what the bird does and what helps, while it is about.
+	bool bBirdHint = false;
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift)
 	{
 		const ABirdSystem* Bird = ABirdSystem::Get(this);
 		if (Bird && Bird->ShouldShowHint() && !bGoalShown)
 		{
+			bBirdHint = true;
 			DrawTextPanel(Bird->IsBaitOn()
 				? TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away.")
 				: TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives."),
@@ -319,6 +321,8 @@ void ALeaflineHUD::DrawHUD()
 				Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 	}
+	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
+	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -330,6 +334,38 @@ void ALeaflineHUD::DrawHUD()
 	DrawDeliveryPops(Lines, Scale);
 	DrawPrompt(Ant, D, Scale);
 	if (D) DrawShiftBanner(D, Scale, Dt);
+}
+
+namespace
+{
+	/** The knot hint has shown this game session (display only, like the bird's first-day hint). */
+	bool GKnotHintShown = false;
+}
+
+bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
+{
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
+	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
+	// Only as a warning starts (not part-way through one), and not while a goal or the bird's hint has the spot.
+	if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !bBlocked)
+	{
+		const ATreeActor* Tree = ATreeActor::Get(this);
+		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+		double Dist = -1.0;
+		const int32 Knot = Tree && M ? Tree->FindNearestKnot(M->GetSurfacePosition(), 800.0, &Dist) : INDEX_NONE;
+		if (Knot != INDEX_NONE)
+		{
+			GKnotHintShown = true;
+			KnotHintUntil = Now + 9.f;
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown: a gust warning with knot %d %.1f m from the ant"), Knot, Dist / 100.0);
+		}
+	}
+	bKnotHintWarnSeen = bWarn;
+	if (bBlocked || Now >= KnotHintUntil) return false;
+	DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+		SecondaryText(Scale), Scale, 0.75f, 700.f);
+	return true;
 }
 
 void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
@@ -729,6 +765,8 @@ void ALeaflineHUD::SampleExposure(const UAntMovementComponent* M, const AWindSys
 	{
 		ExposureTimer = 0.2f;
 		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
+		const ATreeActor* KnotTree = ATreeActor::Get(this);
+		bKnotShown = KnotTree && KnotTree->FindKnotAt(M->GetSurfacePosition()) != INDEX_NONE;
 	}
 }
 
@@ -857,7 +895,8 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		{
 			const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 			const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
-			const TCHAR* EL = bSheltered ? TEXT("You're sheltered") : (bPartly ? TEXT("You're partly exposed") : TEXT("You're exposed"));
+			const TCHAR* EL = bKnotShown ? TEXT("You're in a knot, safe")
+				: bSheltered ? TEXT("You're sheltered") : (bPartly ? TEXT("You're partly exposed") : TEXT("You're exposed"));
 			DrawTextAt(EL, GX, RowY, EC, SecondaryText(Scale), Font);
 		}
 		// The wind map (hold Tab / LB): its legend while shown, otherwise a quiet reminder that it exists (in play only:
@@ -2002,7 +2041,8 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 		const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
 		DrawIcon(bSheltered ? TEXT("Icon_Sheltered") : (bPartly ? TEXT("Icon_Partly") : TEXT("Icon_Exposed")), IconX, RowY + 10.f * Scale, IconSize, EC);
-		DrawTextAt(bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
+		// In a shelter knot exposure is 0, so the sheltered icon and colour, with its own words.
+		DrawTextAt(bKnotShown ? TEXT("in a knot, safe") : bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
 	}
 	if (M && D->GetPhase() == EDayPhase::Shift)
 	{
