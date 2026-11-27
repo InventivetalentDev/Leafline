@@ -443,6 +443,23 @@ void AAntPawn::UpdateIdle(float Dt)
 		IdleHead = FVector(HeadYaw, HeadPitch, 0.f) * Bl;
 		IdleLeg = FVector(Leg[0] * Bl, Leg[1] * Bl, (Leg[0] > 0.f || Leg[1] > 0.f) ? Stroke : 0.f);
 	}
+	if (FliesShakeTime >= 0.f)
+	{
+		// Flies: a quick shake of the head (and a flick of the antennae) as the piece goes. Visual only.
+		FliesShakeTime += Dt;
+		constexpr float ShakeSeconds = 0.8f;
+		if (FliesShakeTime >= ShakeSeconds)
+		{
+			FliesShakeTime = -1.f;
+		}
+		else
+		{
+			const float Shake = FMath::Sin(FliesShakeTime * 2.f * PI * 5.f) * 0.38f * FMath::Sin(PI * FliesShakeTime / ShakeSeconds);
+			IdleHead.X += Shake;
+			IdleAntL.X += 0.6f * Shake;
+			IdleAntR.X -= 0.6f * Shake;
+		}
+	}
 	PushIdle();
 
 	if (IdleLogging() && (IsPlayerControlled() || IdleStand > 0.f || IdleBlend > 0.f))
@@ -1319,6 +1336,38 @@ void AAntPawn::UpdateWindPush()
 
 void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause)
 {
+	if (Cause == EBlowOffCause::Flies)
+	{
+		// Pestered by flies (World/FlySystem.*): the ant shakes its head and lets its piece go; it does not fall, and walks
+		// on home on the route it was following. The callbacks are a blow-off's, so the line counts the piece as lost, a
+		// recruit loses this trip, and the day's flow (HasWork, the roster) needs nothing new.
+		const bool bHadPiece = IsCarrying();
+		UE_LOG(LogLeafline, Log, TEXT("%s: pestered by flies, lets its piece go (fragment %.1f, state %s); it walks on home"),
+			*GetName(), CarriedMass, *UEnum::GetValueAsString(Movement->GetState()));
+		if (bHadPiece && FragmentMesh)
+		{
+			// The piece slips from the jaws and tumbles down past the bark.
+			SwingTime = -1.f;
+			FragmentMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+			FragmentMesh->SetVisibility(true);
+			const FVector N = Movement->GetSurfaceNormal();
+			FlutterVelocity = N * 90.0 + FVector(0.0, 0.0, 40.0);
+			FlutterSpinAxis = FVector::CrossProduct(N, FVector::UpVector).GetSafeNormal();
+			if (FlutterSpinAxis.IsNearlyZero()) FlutterSpinAxis = FVector::ForwardVector;
+			FlutterTime = 0.f;
+		}
+		ClearFragment();
+		FliesShakeTime = 0.f;
+		if (bRecruit)
+		{
+			if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece, Cause);
+		}
+		else if (ADayDirector* D = GetDirector())
+		{
+			D->OnBlownOff(this, Cause);
+		}
+		return;
+	}
 	if (!bRecruit) LeafSound::Play(this, TEXT("blown_off"), 0.8f);
 	LeafSound::Stop(CutLoop);
 	if (Cause == EBlowOffCause::Bird)
@@ -1367,12 +1416,17 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 	Movement->StartFall(Wind ? Wind->GetDirection() : FVector::ForwardVector);
 	if (bRecruit)
 	{
-		if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece);
+		if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece, Cause);
 	}
 	else if (ADayDirector* D = GetDirector())
 	{
-		D->OnBlownOff(this);
+		D->OnBlownOff(this, Cause);
 	}
+}
+
+void AAntPawn::SetPieceGuarded(bool bGuarded)
+{
+	bPieceGuarded = bGuarded;
 }
 
 void AAntPawn::DropCarried()
@@ -1488,6 +1542,7 @@ void AAntPawn::SetFragment(float Size01)
 
 void AAntPawn::ClearFragment()
 {
+	bPieceGuarded = false;
 	CarriedSize = 0.f;
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;

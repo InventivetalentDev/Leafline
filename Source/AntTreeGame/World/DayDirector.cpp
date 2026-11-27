@@ -572,12 +572,20 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 	PendingFrom = Ant;
 }
 
-void ADayDirector::OnBlownOff(AAntPawn* Ant)
+void ADayDirector::OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause)
 {
 	const int32 i = FindWorker(Ant);
 	if (i == INDEX_NONE) return;
 	const EWorkerState Was = Roster[i].State;
 	if (Was != EWorkerState::Out && Was != EWorkerState::Returning) return;
+	if (Cause == EBlowOffCause::Flies)
+	{
+		// Flies made it let its piece go: it walks on home empty on its route (the roster entry stays as it is), and the
+		// line laid at its send-home loses that piece. Not a fall: the day's "blown off" count is unchanged.
+		if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d lost its piece to flies (was %s); it walks on home empty-handed"), i, *UEnum::GetValueAsString(Was));
+		return;
+	}
 	Roster[i].State = EWorkerState::BlownOff;
 	Stats.BlownOff += 1;
 	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way).

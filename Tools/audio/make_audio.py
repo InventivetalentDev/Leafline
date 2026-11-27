@@ -1,5 +1,5 @@
 """Leafline audio generator. Pure synthesis (numpy only), fixed seed.
-Run: uv run --with numpy python Tools/audio/make_audio.py [outdir]
+Run: uv run --with numpy python Tools/audio/make_audio.py [outdir] [name ...]   (names: only those sounds, e.g. flies_hum)
 Key of all tonal material: C major (chime, upgrade, milestone, day_end, pad)."""
 import sys, wave, os
 import numpy as np
@@ -346,9 +346,38 @@ def bird_pass():
     y += 0.25 * band(noise(n, r), 150, 450, 2) * np.sin(np.pi * p) ** 2   # soft air body
     return norm(fade(y, 0.02, 0.12), -10.0)
 
+def flies_hum():
+    """The hum of a swarm of small flies (N3), a 4 s loop. Twelve buzzing voices at 190 to 260 Hz, rich in harmonics,
+    each with its own quick, irregular wobble in pitch and loudness (as each fly darts about). Every frequency and
+    modulation completes whole cycles over the loop, so it repeats without a seam. earshot (27 Nov): ranked "a swarm
+    of small flies buzzing, a thin high insect hum" z +4.7 (strong), sounds most like "a bee flying by" (z +4.2)."""
+    r = rng_for("fb"); L = 4.0; n = N(L); t = tarr(n); y = np.zeros(n)
+    for k in range(12):
+        f0 = round(r.uniform(190.0, 260.0) * L) / L
+        phase = TAU * f0 * t
+        for _ in range(3):
+            m = int(r.integers(16, 60)); dev = r.uniform(0.01, 0.03) * f0; ph = r.uniform(0, TAU)
+            # integral of dev * sin(2 pi m t / L + ph): whole cycles over the loop, so the phase closes
+            phase -= dev * L / m * (np.cos(TAU * m * t / L + ph) - np.cos(ph))
+        amp = np.ones(n)
+        nA = int(r.integers(2, 12)); amp *= 0.65 + 0.35 * np.sin(TAU * nA * t / L + r.uniform(0, TAU))
+        nS = int(r.integers(1, 4)); amp *= 0.35 + 0.65 * np.sin(TAU * nS * t / L + r.uniform(0, TAU)) ** 2
+        v = np.zeros(n)
+        for h in range(1, 25):
+            v += np.sin(h * phase) / h ** 0.9
+        y += v * amp * r.uniform(0.5, 1.0)
+    y = band(y, 200, 6000, 3)
+    return norm(y, -12.0)
+
 # ---------- main ----------
 def main():
     os.makedirs(OUT, exist_ok=True)
+    only = [a for a in sys.argv[2:]]
+    if only:
+        for name in only:
+            write(name, globals()[name]())
+        print("done ->", os.path.abspath(OUT), only)
+        return
     write("wind_calm_loop", wind_calm()); write("wind_gust_loop", wind_gust())
     write("gust_warning", gust_warning()); write("leaves_rustle_loop", leaves_rustle())
     for i in range(1, 7): write(f"step_{i:02d}", step(i))
@@ -357,6 +386,7 @@ def main():
         write(fn.__name__, fn())
     write("ambient_pad_loop", pad())
     write("bird_call", bird_call()); write("bird_pass", bird_pass())
+    write("flies_hum", flies_hum())
     print("done ->", os.path.abspath(OUT))
 
 if __name__ == "__main__":

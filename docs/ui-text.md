@@ -77,6 +77,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "red exposed" | "Red: exposed" | |
 | "Hold {Cycle}: wind map" | keep | |
 | "Bird diving!", "Bird circling"; icons: "diving!", "circling" | keep | |
+| (new, Game Off N3) a row per swarm while it is on a trail, in that trail's colour, both versions | "Flies on Trail 2" | Names the trail the way the trail rows do; the colour ties it to the trail on the bark. |
 
 ### Cut arc, centre
 
@@ -138,6 +139,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up" | A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
+| (new, Game Off N3) the first fly day, while a swarm is on a trail | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
 ### Shift banner, centre (`DrawShiftBanner`)
 
@@ -171,6 +173,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Recruits: 9 pieces home, 2 lost to the wind" | keep | |
 | "Largest fragment: 3.1" | "Largest piece: 3.1" | Glossary. |
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
+| (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | Same form as the bird's row. |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 

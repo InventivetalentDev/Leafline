@@ -1,0 +1,1113 @@
+#include "World/FlySystem.h"
+#include "AntTreeGame.h"
+#include "Ant/AntPawn.h"
+#include "Ant/AntMovementComponent.h"
+#include "Tree/TreeActor.h"
+#include "World/WindSystem.h"
+#include "World/DayDirector.h"
+#include "Game/LeaflinePlayerController.h"
+#include "Colony/LineSystem.h"
+#include "Game/LeaflineGameInstance.h"
+#include "Game/Upgrades.h"
+#include "Audio/LeaflineAudioSubsystem.h"
+#include "Audio/LeafSound.h"
+#include "ProceduralMeshComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+
+namespace
+{
+	/** Display only: the day the hint showed this game session (reset in Init); never read by the schedule. */
+	int32 GFlyHintSessionDay = -1;
+
+	double SegDistSq(const FVector& P, const FVector& A, const FVector& B)
+	{
+		const FVector AB = B - A;
+		const double L2 = AB.SizeSquared();
+		const double T = L2 > 1e-6 ? FMath::Clamp(FVector::DotProduct(P - A, AB) / L2, 0.0, 1.0) : 0.0;
+		return FVector::DistSquared(P, A + AB * T);
+	}
+
+	/** Exponential ease toward a target (frame-rate independent). */
+	float Ease(float From, float To, float Rate, float Dt) { return FMath::Lerp(To, From, FMath::Exp(-Rate * Dt)); }
+	FVector EaseV(const FVector& From, const FVector& To, float Rate, float Dt) { return FMath::Lerp(To, From, (double)FMath::Exp(-Rate * Dt)); }
+}
+
+AFlySystem::AFlySystem()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Specks"));
+	Mesh->SetupAttachment(RootComponent);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Mesh->SetGenerateOverlapEvents(false);
+	Mesh->SetCastShadow(false);
+	Mesh->bUseAsyncCooking = false;
+	Mesh->SetAbsolute(true, true, true);
+	Mesh->SetBoundsScale(1.f);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Soft(TEXT("/Game/Leafline/Materials/M_Exposure.M_Exposure"));
+	if (Soft.Succeeded()) SoftMaterial = Soft.Object;
+}
+
+AFlySystem* AFlySystem::Get(const UObject* WorldContext)
+{
+	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
+	if (!World) return nullptr;
+	for (TActorIterator<AFlySystem> It(const_cast<UWorld*>(World)); It; ++It)
+	{
+		return *It;
+	}
+	return nullptr;
+}
+
+void AFlySystem::Init(ATreeActor* InTree, AWindSystem* InWind, ADayDirector* InDirector, ALineSystem* InLines)
+{
+	Tree = InTree;
+	Wind = InWind;
+	Director = InDirector;
+	Lines = InLines;
+	GFlyHintSessionDay = -1;
+	VisRand.Initialize(91357);
+}
+
+void AFlySystem::EndPlay(const EEndPlayReason::Type Reason)
+{
+	for (FSwarm& S : Swarms)
+	{
+		if (ULeaflineAudioLoop* L = S.Hum.Get()) L->Stop();
+	}
+	HumRefs.Reset();
+	Super::EndPlay(Reason);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Day and schedule (sim)
+
+bool AFlySystem::HasColonyMetFlies() const
+{
+	if (!Director) return false;
+	return Director->IsOneTree() ? Director->GetStage() >= Tuning.FirstFlyStage : Director->GetDay() >= Tuning.FirstFlyDayNoOneTree;
+}
+
+void AFlySystem::StartDay()
+{
+	if (!Director) return;
+	if (IsActiveToday() && !bSummaryLogged) LogDaySummary();
+	ClearAll();
+	Dwell.Reset();
+	for (FSwarm& S : Swarms)
+	{
+		if (ULeaflineAudioLoop* L = S.Hum.Get()) L->Stop();
+		S.Hum = nullptr;
+		S.Specks.Reset();
+		S.VisAlpha = 0.f;
+	}
+	HumRefs.Reset();
+	Day = Director->GetDay();
+	Seed = Director->GetSeed();
+	const bool bOneTree = Director->IsOneTree();
+	const int32 Stage = Director->GetStage();
+	bFlyDay = HasColonyMetFlies();
+	bFirstFlyDay = bFlyDay && (bOneTree ? (Stage == Tuning.FirstFlyStage && Director->GetDayOnTree() == 1) : Day == Tuning.FirstFlyDayNoOneTree);
+	const int32 Index = bOneTree ? Stage : Tuning.FirstFlyStage;
+	const int32 ByStage = Tuning.SwarmsByStage.Num() > 0 ? Tuning.SwarmsByStage[FMath::Clamp(Index, 0, Tuning.SwarmsByStage.Num() - 1)] : 1;
+	SwarmsToday = !bFlyDay ? 0 : FMath::Max(bFirstFlyDay ? Tuning.FirstDaySwarms : ByStage, 0);
+	Swarms.SetNum(SwarmsToday);
+	// Its own stream, so the wind's gusts and the bird's swoops come out the same with flies on and off. (Nothing in the
+	// schedule draws from it yet; it is here for anything that ever needs chance.)
+	Rand.Initialize((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 104723 + 2917)) & 0x7fffffff));
+	Clock = 0.0;
+	LastShifts = 0; // the director resets its count after this (the first shift is 1)
+	bWasHidden = false;
+	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = 0;
+	bSummaryLogged = false;
+	if (IsActiveToday() && SwarmsToday > 0 && GFlyHintSessionDay < 0) GFlyHintSessionDay = Day;
+	bHintDay = IsActiveToday() && GFlyHintSessionDay == Day;
+	if (bFlyDay)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Flies: day %d, %d swarm%s today%s%s (tree %d, day %d on it)"), Day, SwarmsToday, SwarmsToday == 1 ? TEXT("") : TEXT("s"),
+			bFirstFlyDay ? TEXT(", first fly day") : TEXT(""), Tuning.bFlies ? TEXT("") : TEXT(", but Leaf.Tune flies bFlies is off"),
+			Stage + 1, Director->GetDayOnTree());
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Flies: day %d, no flies (%s)"), Day,
+			bOneTree ? *FString::Printf(TEXT("tree %d; they come from tree %d"), Stage + 1, Tuning.FirstFlyStage + 1)
+			: *FString::Printf(TEXT("one tree off; they come from day %d"), Tuning.FirstFlyDayNoOneTree));
+	}
+}
+
+bool AFlySystem::InSimPhase() const
+{
+	if (!Director) return false;
+	const EDayPhase Ph = Director->GetPhase();
+	return Ph == EDayPhase::Shift || Ph == EDayPhase::Harvest;
+}
+
+bool AFlySystem::IsHiddenByWind() const
+{
+	if (!Wind) return false;
+	if (Wind->GetPhase() != EWindPhase::Calm) return true;
+	return Wind->GetPhaseDuration() - Wind->GetPhaseTimeLeft() < Tuning.CalmReturnSeconds;
+}
+
+bool AFlySystem::ShouldShowHint() const
+{
+	if (!IsActiveToday() || !(bFirstFlyDay || bHintDay)) return false;
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State == ESwarmState::Present) return true;
+	}
+	return false;
+}
+
+void AFlySystem::GetSwarmLines(TArray<int32>& Out) const
+{
+	Out.Reset();
+	if (!Tuning.bFlies) return;
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State == ESwarmState::Present && S.Line != INDEX_NONE) Out.AddUnique(S.Line);
+	}
+}
+
+FString AFlySystem::Describe(const AAntPawn* A) const
+{
+	if (!A) return TEXT("(gone)");
+	if (A->IsRecruit())
+	{
+		for (int32 i = 0; Lines && i < Lines->GetPoolSize(); ++i)
+		{
+			if (Lines->GetRecruitPawn(i) == A) return FString::Printf(TEXT("recruit %d"), i);
+		}
+		return TEXT("a recruit");
+	}
+	return FString::Printf(TEXT("worker %d%s"), A->GetWorkerIndex(), A->IsPlayerControlled() ? TEXT(" (yours)") : TEXT(""));
+}
+
+double AFlySystem::DistToStretch(const FSwarm& S, const FVector& P) const
+{
+	if (S.Pts.Num() == 0) return 1e9;
+	const double ToBounds = FVector::Dist(P, S.BoundsCenter) - S.BoundsRadius;
+	if (ToBounds > 400.0) return ToBounds;
+	double Best = FVector::DistSquared(P, S.Pts[0]);
+	for (int32 k = 1; k < S.Pts.Num(); ++k) Best = FMath::Min(Best, SegDistSq(P, S.Pts[k - 1], S.Pts[k]));
+	return FMath::Sqrt(Best);
+}
+
+bool AFlySystem::FindStretchOnLine(int32 LineIdx, int32 SkipSlot, FStretchPick& Out) const
+{
+	if (!Lines || !Wind || !Tree || !Lines->GetLines().IsValidIndex(LineIdx)) return false;
+	const FColonyLine& L = Lines->GetLines()[LineIdx];
+	const TArray<FTrailPoint>& R = L.Route;
+	if (R.Num() < 2) return false;
+	TArray<double> S;
+	S.SetNumUninitialized(R.Num());
+	S[0] = 0.0;
+	for (int32 k = 1; k < R.Num(); ++k) S[k] = S[k - 1] + FVector::Dist(R[k - 1].Pos, R[k].Pos);
+	const double Len = S.Last();
+	const double Lo = Tuning.MinFromNest, Hi = Len - Tuning.MinFromPatch;
+	const double Spacing = FMath::Max(Tuning.SampleSpacing, 10.f);
+	const int32 W = FMath::Max(FMath::RoundToInt(Tuning.StretchLength / Spacing), 1);
+	if (Hi - Lo < W * Spacing) return false;
+	struct FSample { int32 Index; float E; bool bOk; };
+	TArray<FSample> Samples;
+	const double GroundZ = Tree->GetSkeleton().TrunkBase.Z;
+	int32 k = 0;
+	for (double At = Lo; At <= Hi + 1e-3; At += Spacing)
+	{
+		while (k + 1 < R.Num() && S[k + 1] < At) ++k;
+		const int32 Idx = (k + 1 < R.Num() && S[k + 1] - At < At - S[k]) ? k + 1 : k;
+		FSample Sm;
+		Sm.Index = Idx;
+		Sm.bOk = R[Idx].Pos.Z - GroundZ >= Tuning.MinHeight;
+		Sm.E = Sm.bOk ? Wind->GetExposure(R[Idx].Pos, R[Idx].Normal) : 1.f;
+		Samples.Add(Sm);
+	}
+	const double Apart = Tuning.StretchLength + 2.0 * Tuning.PesterRadius;
+	bool bFound = false;
+	for (int32 i = 0; i + W < Samples.Num(); ++i)
+	{
+		float Sum = 0.f, Max = 0.f;
+		bool bOk = true;
+		for (int32 j = i; j <= i + W && bOk; ++j)
+		{
+			bOk = Samples[j].bOk && Samples[j].E < Tuning.MaxExposure;
+			Sum += Samples[j].E;
+			Max = FMath::Max(Max, Samples[j].E);
+		}
+		if (!bOk) continue;
+		const FVector Mid = R[Samples[i + W / 2].Index].Pos;
+		bool bNear = false;
+		for (int32 s = 0; s < Swarms.Num() && !bNear; ++s)
+		{
+			if (s == SkipSlot || Swarms[s].State != ESwarmState::Present) continue;
+			bNear = FVector::Dist(Swarms[s].Center, Mid) < Apart;
+		}
+		if (bNear) continue;
+		const float Mean = Sum / (W + 1);
+		if (!bFound || Mean < Out.Exposure - 1e-5f)
+		{
+			bFound = true;
+			Out.Line = LineIdx;
+			Out.From = Samples[i].Index;
+			Out.To = Samples[i + W].Index;
+			Out.Exposure = Mean;
+		}
+	}
+	return bFound;
+}
+
+bool AFlySystem::FindStretch(int32 LineIdx, int32 SkipSlot, bool bPreferFreeLines, FStretchPick& Out) const
+{
+	if (!Lines) return false;
+	if (LineIdx != INDEX_NONE) return FindStretchOnLine(LineIdx, SkipSlot, Out);
+	for (int32 Pass = bPreferFreeLines ? 0 : 1; Pass < 2; ++Pass)
+	{
+		bool bFound = false;
+		for (int32 i = 0; i < Lines->GetLines().Num(); ++i)
+		{
+			if (!Lines->GetLines()[i].IsLive()) continue;
+			if (Pass == 0)
+			{
+				bool bTaken = false;
+				for (int32 s = 0; s < Swarms.Num(); ++s) bTaken |= s != SkipSlot && Swarms[s].State == ESwarmState::Present && Swarms[s].Line == i;
+				if (bTaken) continue;
+			}
+			FStretchPick P;
+			if (FindStretchOnLine(i, SkipSlot, P) && (!bFound || P.Exposure < Out.Exposure - 1e-5f))
+			{
+				Out = P;
+				bFound = true;
+			}
+		}
+		if (bFound) return true;
+	}
+	return false;
+}
+
+int32 AFlySystem::BusiestLiveLine(int32 SkipSlot) const
+{
+	if (!Lines) return INDEX_NONE;
+	// Busiest first: most recruits on it, then most pieces left, then the lower number. The first with a stretch wins.
+	TArray<int32> Order;
+	for (int32 i = 0; i < Lines->GetLines().Num(); ++i)
+	{
+		if (Lines->GetLines()[i].IsLive()) Order.Add(i);
+	}
+	const TArray<FColonyLine>& All = Lines->GetLines();
+	Order.StableSort([&All](int32 A, int32 B)
+	{
+		if (All[A].Assigned != All[B].Assigned) return All[A].Assigned > All[B].Assigned;
+		if (All[A].PatchRemaining != All[B].PatchRemaining) return All[A].PatchRemaining > All[B].PatchRemaining;
+		return A < B;
+	});
+	for (int32 i : Order)
+	{
+		FStretchPick P;
+		if (FindStretchOnLine(i, SkipSlot, P)) return i;
+	}
+	return INDEX_NONE;
+}
+
+void AFlySystem::Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why)
+{
+	if (!Swarms.IsValidIndex(Slot) || !Lines || !Lines->GetLines().IsValidIndex(Pick.Line)) return;
+	const FColonyLine& L = Lines->GetLines()[Pick.Line];
+	FSwarm& S = Swarms[Slot];
+	S.State = ESwarmState::Present;
+	S.bFixed = false;
+	S.Line = Pick.Line;
+	S.From = FMath::Clamp(FMath::Min(Pick.From, Pick.To), 0, L.Route.Num() - 1);
+	S.To = FMath::Clamp(FMath::Max(Pick.From, Pick.To), 0, L.Route.Num() - 1);
+	S.Exposure = Pick.Exposure;
+	S.Pts.Reset();
+	S.Normals.Reset();
+	double Since = 1e9;
+	for (int32 k = S.From; k <= S.To; ++k)
+	{
+		if (k > S.From) Since += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
+		if (Since >= 20.0 || k == S.To)
+		{
+			S.Pts.Add(L.Route[k].Pos);
+			S.Normals.Add(L.Route[k].Normal);
+			Since = 0.0;
+		}
+	}
+	const int32 Mid = (S.From + S.To) / 2;
+	S.Center = L.Route[Mid].Pos;
+	S.CenterN = L.Route[Mid].Normal.GetSafeNormal();
+	FBox B(ForceInit);
+	for (const FVector& P : S.Pts) B += P;
+	S.BoundsCenter = B.GetCenter();
+	S.BoundsRadius = B.GetExtent().Size();
+	++S.Serial;
+	++Placements;
+	double FromNest = 0.0;
+	for (int32 k = 1; k <= Mid; ++k) FromNest += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
+	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on Trail %d (%s), %.1f m along it from the nest at %s, exposure %.2f (route points %d..%d)"),
+		Slot, L.Number, Why, FromNest / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To);
+}
+
+void AFlySystem::TryPlaceWaiting(const TCHAR* Why)
+{
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		if (Swarms[i].State != ESwarmState::Waiting) continue;
+		FStretchPick P;
+		if (FindStretch(INDEX_NONE, i, true, P))
+		{
+			Place(i, P, Why);
+		}
+		else if (Lines && Lines->NumLiveLines() > 0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch (%s): no live trail with %.0f m of bark under exposure %.2f, %.0f m from the nest and the leaves"),
+				i, Why, Tuning.StretchLength / 100.f, Tuning.MaxExposure, FMath::Min(Tuning.MinFromNest, Tuning.MinFromPatch) / 100.f);
+		}
+	}
+}
+
+void AFlySystem::ReForm(int32 Slot, const TCHAR* Why)
+{
+	if (!Swarms.IsValidIndex(Slot)) return;
+	FSwarm& S = Swarms[Slot];
+	S.State = ESwarmState::Waiting;
+	S.Line = INDEX_NONE;
+	const int32 Line = BusiestLiveLine(Slot);
+	FStretchPick P;
+	if (Line != INDEX_NONE && FindStretchOnLine(Line, Slot, P))
+	{
+		Place(Slot, P, Why);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d (%s) finds no live trail with a sheltered stretch; it waits for the next shift"), Slot, Why);
+	}
+}
+
+void AFlySystem::Scatter(int32 Slot, const AAntPawn* By)
+{
+	FSwarm& S = Swarms[Slot];
+	const int32 Number = Lines && Lines->GetLines().IsValidIndex(S.Line) ? Lines->GetLines()[S.Line].Number : 0;
+	S.State = ESwarmState::Scattered;
+	S.Until = Clock + FMath::Max(Tuning.ScatterSeconds, 0.f);
+	++S.ScatterSerial;
+	++Scatters;
+	UE_LOG(LogLeafline, Log, TEXT("Flies: %s scatters swarm %d on Trail %d; it re-forms in %.0f s"), *Describe(By), Slot, Number, Tuning.ScatterSeconds);
+}
+
+void AFlySystem::Clear(int32 Slot)
+{
+	if (!Swarms.IsValidIndex(Slot)) return;
+	FSwarm& S = Swarms[Slot];
+	S.State = ESwarmState::Waiting;
+	S.Line = INDEX_NONE;
+	S.bFixed = false;
+	S.Pts.Reset();
+	S.Normals.Reset();
+}
+
+void AFlySystem::ClearAll()
+{
+	for (int32 i = 0; i < Swarms.Num(); ++i) Clear(i);
+}
+
+void AFlySystem::GatherLaden(TArray<AAntPawn*>& Out) const
+{
+	Out.Reset();
+	// Scouts walking home on their own (by roster index), then recruits walking back laden (by pool index): a fixed order.
+	if (Director)
+	{
+		for (int32 i = 0; i < Director->NumWorkers(); ++i)
+		{
+			AAntPawn* A = Director->GetWorkerPawn(i);
+			if (!A || A->IsVanishing() || !A->IsCarrying() || A->IsPlayerControlled() || Director->GetWorkerState(i) != EWorkerState::Returning) continue;
+			const UAntMovementComponent* M = A->GetAntMovement();
+			if (M && M->GetState() == EAntState::Returning) Out.Add(A);
+		}
+	}
+	if (Lines)
+	{
+		for (int32 i = 0; i < Lines->GetPoolSize(); ++i)
+		{
+			AAntPawn* A = Lines->GetRecruitPawn(i);
+			if (A && !A->IsVanishing() && A->IsCarrying() && Lines->GetRecruitState(i) == ERecruitState::Laden) Out.Add(A);
+		}
+	}
+}
+
+bool AFlySystem::IsGuarded(const AAntPawn* Ant) const
+{
+	return Ant && AreGuardsOn() && Ant->IsPieceGuarded();
+}
+
+bool AFlySystem::IsRecruitTripGuarded(int32 TripCount) const
+{
+	return false; // tier 2 (Guards)
+}
+
+bool AFlySystem::AreScoutPiecesGuarded() const
+{
+	return false; // tier 2 (Guards)
+}
+
+void AFlySystem::RequestSwarmNow(int32 LineNumber, bool bHere)
+{
+	bRequest = true;
+	RequestLine = LineNumber;
+	bRequestHere = bHere;
+	bRequestAtAnt = false;
+}
+
+void AFlySystem::RequestSwarmAtAnt(float UpCm)
+{
+	bRequest = true;
+	bRequestAtAnt = true;
+	RequestUp = UpCm;
+}
+
+void AFlySystem::LogTrailExposure(int32 LineNumber) const
+{
+	if (!Lines || !Wind) return;
+	for (const FColonyLine& L : Lines->GetLines())
+	{
+		if (LineNumber > 0 && L.Number != LineNumber) continue;
+		int32 Bands[3] = { 0, 0, 0 };
+		float Min = 1.f, Max = 0.f;
+		double Since = 1e9, Len = 0.0;
+		int32 N = 0;
+		for (int32 k = 0; k < L.Route.Num(); ++k)
+		{
+			const double Step = k > 0 ? FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos) : 0.0;
+			Since += Step;
+			Len += Step;
+			if (Since < 50.0) continue;
+			Since = 0.0;
+			const float E = Wind->GetExposure(L.Route[k].Pos, L.Route[k].Normal);
+			Min = FMath::Min(Min, E);
+			Max = FMath::Max(Max, E);
+			++Bands[E < 0.25f ? 0 : (E < 0.6f ? 1 : 2)];
+			++N;
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Flies: Trail %d exposure along its %.1f m route (every 50 cm, %d samples): min %.2f, max %.2f; sheltered %d, partly %d, exposed %d"),
+			L.Number, Len / 100.0, N, Min, Max, Bands[0], Bands[1], Bands[2]);
+	}
+}
+
+void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
+{
+	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	if (!Ant || !Ant->GetAntMovement() || !Swarms.IsValidIndex(Slot) || Swarms[Slot].Pts.Num() == 0)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesGoto: no controlled ant or no swarm %d placed"), Slot);
+		return;
+	}
+	const FSwarm& S = Swarms[Slot];
+	FVector P = S.Pts[0], Facing = S.Pts.Num() > 1 ? S.Pts[1] - S.Pts[0] : FVector::UpVector;
+	if (Lines && Lines->GetLines().IsValidIndex(S.Line))
+	{
+		const TArray<FTrailPoint>& R = Lines->GetLines()[S.Line].Route;
+		int32 k = FMath::Clamp(S.From, 0, R.Num() - 1);
+		double Back = 0.0;
+		while (k > 0 && Back < Metres * 100.0)
+		{
+			Back += FVector::Dist(R[k - 1].Pos, R[k].Pos);
+			--k;
+		}
+		P = R[k].Pos;
+		Facing = R[FMath::Min(k + 1, R.Num() - 1)].Pos - P;
+	}
+	Ant->GetAntMovement()->TeleportTo(P, Facing.GetSafeNormal());
+	UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesGoto: worker %d put %.1f m before swarm %d at %s"), Ant->GetWorkerIndex(), Metres, Slot, *P.ToCompactString());
+	if (bAim)
+	{
+		const FVector D = (S.Center + S.CenterN * Tuning.HoverHeight) - P;
+		const FString Aim = FString::Printf(TEXT("Leaf.Delay 0.4 Leaf.Aim %.0f %.0f"), FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)),
+			FMath::RadiansToDegrees(FMath::Atan2(D.Z, D.Size2D())));
+		PC->ConsoleCommand(Aim);
+	}
+}
+
+void AFlySystem::DoRequest()
+{
+	bRequest = false;
+	if (!Tuning.bFlies || !Lines)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: flies are off (Leaf.Tune flies bFlies True)"));
+		return;
+	}
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	const FVector AntPos = Ant && Ant->GetAntMovement() ? Ant->GetAntMovement()->GetSurfacePosition() : FVector::ZeroVector;
+	if (bRequestAtAnt)
+	{
+		// A test swarm over the bark at the ant: points every 20 cm along the bark's "up" through a centre UpCm above it.
+		if (!Ant || !Tree) return;
+		const FTreeField& Field = Tree->GetField();
+		const FVector N0 = Ant->GetAntMovement()->GetSurfaceNormal();
+		FVector Up = FVector::UpVector - N0 * FVector::DotProduct(FVector::UpVector, N0);
+		if (Up.SizeSquared() < 0.01) Up = Ant->GetActorForwardVector() - N0 * FVector::DotProduct(Ant->GetActorForwardVector(), N0);
+		Up = Up.GetSafeNormal();
+		if (Swarms.Num() == 0) Swarms.SetNum(1);
+		FSwarm& S = Swarms[0];
+		S.Pts.Reset();
+		S.Normals.Reset();
+		const int32 Steps = FMath::Max(FMath::RoundToInt(Tuning.StretchLength / 20.f), 1);
+		for (int32 k = 0; k <= Steps; ++k)
+		{
+			FVector P = AntPos + Up * (RequestUp - Tuning.StretchLength * 0.5f + Tuning.StretchLength * k / Steps) + N0 * 5.0;
+			FVector Nn = N0;
+			Field.Project(P, Nn, 1.5f);
+			S.Pts.Add(P);
+			S.Normals.Add(Nn);
+		}
+		S.State = ESwarmState::Present;
+		S.bFixed = true;
+		S.Line = INDEX_NONE;
+		S.Center = S.Pts[Steps / 2];
+		S.CenterN = S.Normals[Steps / 2].GetSafeNormal();
+		S.Exposure = Wind ? Wind->GetExposure(S.Center, S.CenterN) : 0.f;
+		FBox B(ForceInit);
+		for (const FVector& P : S.Pts) B += P;
+		S.BoundsCenter = B.GetCenter();
+		S.BoundsRadius = B.GetExtent().Size();
+		++S.Serial;
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow ant: test swarm at %s (%.0f cm up the bark from worker %d), exposure %.2f"),
+			*S.Center.ToCompactString(), RequestUp, Ant->GetWorkerIndex(), S.Exposure);
+		return;
+	}
+	int32 LineIdx = INDEX_NONE;
+	int32 NearestPt = INDEX_NONE;
+	const TArray<FColonyLine>& All = Lines->GetLines();
+	if (RequestLine > 0)
+	{
+		for (int32 i = 0; i < All.Num(); ++i) if (All[i].Number == RequestLine) LineIdx = i;
+	}
+	double Best = 1e18;
+	for (int32 i = 0; i < All.Num(); ++i)
+	{
+		if (LineIdx != INDEX_NONE && i != LineIdx) continue;
+		for (int32 k = 0; k < All[i].Route.Num(); ++k)
+		{
+			const double D = FVector::DistSquared(All[i].Route[k].Pos, AntPos);
+			if (D < Best)
+			{
+				Best = D;
+				if (RequestLine <= 0) LineIdx = i;
+				NearestPt = k;
+			}
+		}
+	}
+	if (LineIdx == INDEX_NONE)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: no trail %s"), RequestLine > 0 ? *FString::Printf(TEXT("%d today"), RequestLine) : TEXT("laid today"));
+		return;
+	}
+	if (Swarms.Num() == 0) Swarms.SetNum(1);
+	FStretchPick P;
+	if (bRequestHere)
+	{
+		// The stretch centred on the route point nearest the controlled ant (tests: ignores exposure and the 8 m rule).
+		const TArray<FTrailPoint>& R = All[LineIdx].Route;
+		int32 A = NearestPt, B = NearestPt;
+		double Half = 0.0;
+		while (Half < Tuning.StretchLength * 0.5 && (A > 0 || B + 1 < R.Num()))
+		{
+			if (A > 0) { Half += 0.5 * FVector::Dist(R[A - 1].Pos, R[A].Pos); --A; }
+			if (B + 1 < R.Num()) { Half += 0.5 * FVector::Dist(R[B].Pos, R[B + 1].Pos); ++B; }
+		}
+		P.Line = LineIdx;
+		P.From = A;
+		P.To = B;
+		P.Exposure = Wind ? Wind->GetExposure(R[NearestPt].Pos, R[NearestPt].Normal) : 0.f;
+	}
+	else if (!FindStretchOnLine(LineIdx, 0, P))
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: Trail %d has no stretch under exposure %.2f, %.0f m from the nest and the leaves: no swarm"),
+			All[LineIdx].Number, Tuning.MaxExposure, Tuning.MinFromNest / 100.f);
+		return;
+	}
+	Place(0, P, TEXT("Leaf.FliesNow"));
+}
+
+void AFlySystem::LogDaySummary()
+{
+	bSummaryLogged = true;
+	UE_LOG(LogLeafline, Log, TEXT("Flies: day %d summary: %d swarm placements, %d scattered, %d pieces dropped (%d recruits', %d scouts'), %d guarded pieces passed"),
+		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses);
+}
+
+void AFlySystem::LogInfo() const
+{
+	UE_LOG(LogLeafline, Log, TEXT("Flies: %s, day %d (%s%s), %d swarm slots, hidden by the wind %d, clock %.1f s; today %d dropped (%d recruits'), %d scattered"),
+		Tuning.bFlies ? TEXT("on") : TEXT("off"), Day, bFlyDay ? TEXT("fly day") : TEXT("no flies"), bFirstFlyDay ? TEXT(", first") : TEXT(""),
+		Swarms.Num(), IsHiddenByWind() ? 1 : 0, Clock, PiecesDropped, RecruitPiecesDropped, Scatters);
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		const FSwarm& S = Swarms[i];
+		const int32 Number = Lines && Lines->GetLines().IsValidIndex(S.Line) ? Lines->GetLines()[S.Line].Number : 0;
+		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d %s, Trail %d, at %s, exposure %.2f%s"), i,
+			S.State == ESwarmState::Present ? TEXT("present") : S.State == ESwarmState::Scattered ? TEXT("scattered") : TEXT("waiting"),
+			Number, *S.Center.ToCompactString(), S.Exposure,
+			S.State == ESwarmState::Scattered ? *FString::Printf(TEXT(", re-forms in %.0f s"), S.Until - Clock) : TEXT(""));
+	}
+}
+
+void AFlySystem::Advance(float Dt)
+{
+	if (!Director) return;
+	if (bRequest) DoRequest();
+	if (!Tuning.bFlies)
+	{
+		bool bAny = false;
+		for (const FSwarm& S : Swarms) bAny |= S.State != ESwarmState::Waiting;
+		if (bAny) ClearAll();
+		Dwell.Reset();
+		return;
+	}
+	if (!InSimPhase())
+	{
+		const EDayPhase Ph = Director->GetPhase();
+		if (Ph == EDayPhase::AllHome || Ph == EDayPhase::Recap || Ph == EDayPhase::EndCard || Ph == EDayPhase::Nest)
+		{
+			if (IsActiveToday() && !bSummaryLogged) LogDaySummary();
+			bool bAny = false;
+			for (const FSwarm& S : Swarms) bAny |= S.State != ESwarmState::Waiting;
+			if (bAny) ClearAll();
+		}
+		Dwell.Reset();
+		return;
+	}
+	Clock += Dt;
+	const bool bShift = Director->GetPhase() == EDayPhase::Shift;
+
+	// At the start of each shift, swarms without a place look at the live lines.
+	const int32 Shifts = Director->GetShiftsStarted();
+	if (Shifts != LastShifts)
+	{
+		LastShifts = Shifts;
+		// Also in the harvest: AutoPlay's scouts lay their lines in one frame and the harvest starts in the same frame.
+		if (IsActiveToday()) TryPlaceWaiting(TEXT("a shift starts"));
+	}
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		FSwarm& S = Swarms[i];
+		if (S.State == ESwarmState::Scattered && Clock + 1e-6 >= S.Until && S.bFixed)
+		{
+			S.State = ESwarmState::Present; // a test swarm re-forms where it was
+			++S.Serial;
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d re-forms at %s (test swarm)"), i, *S.Center.ToCompactString());
+		}
+		else if (S.State == ESwarmState::Scattered && Clock + 1e-6 >= S.Until) ReForm(i, TEXT("re-forms after scattering"));
+		else if (S.State == ESwarmState::Present && !S.bFixed && (!Lines || !Lines->GetLines().IsValidIndex(S.Line) || !Lines->GetLines()[S.Line].IsLive()))
+		{
+			ReForm(i, TEXT("its trail ran dry"));
+		}
+	}
+
+	bool bAnyPresent = false;
+	for (const FSwarm& S : Swarms) bAnyPresent |= S.State == ESwarmState::Present;
+	const bool bHidden = IsHiddenByWind();
+	if (bHidden != bWasHidden)
+	{
+		bWasHidden = bHidden;
+		if (bAnyPresent) UE_LOG(LogLeafline, Verbose, TEXT("Flies: %s"), bHidden ? TEXT("a gust is coming: the swarms sink out of sight") : TEXT("calm again: the swarms are back"));
+	}
+	if (!bAnyPresent || bHidden)
+	{
+		Dwell.Reset();
+		return;
+	}
+
+	// The controlled ant scatters a swarm by walking into it (with or without a piece; no button).
+	if (bShift)
+	{
+		const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+		const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+		const UAntMovementComponent* M = Mine ? Mine->GetAntMovement() : nullptr;
+		if (M && !Mine->IsVanishing() && M->GetState() != EAntState::Falling && M->GetState() != EAntState::WalkingHome)
+		{
+			for (int32 i = 0; i < Swarms.Num(); ++i)
+			{
+				if (Swarms[i].State == ESwarmState::Present && DistToStretch(Swarms[i], M->GetSurfacePosition()) < Tuning.ScatterRadius) Scatter(i, Mine);
+			}
+		}
+	}
+
+	// Laden ants inside a swarm: longer than PesterSeconds and the piece goes (a guarded piece passes).
+	TArray<AAntPawn*> Laden;
+	GatherLaden(Laden);
+	TMap<TWeakObjectPtr<AAntPawn>, float> Next;
+	for (AAntPawn* A : Laden)
+	{
+		const FVector P = A->GetAntMovement()->GetSurfacePosition();
+		int32 In = INDEX_NONE;
+		for (int32 i = 0; i < Swarms.Num() && In == INDEX_NONE; ++i)
+		{
+			if (Swarms[i].State == ESwarmState::Present && DistToStretch(Swarms[i], P) < Tuning.PesterRadius) In = i;
+		}
+		if (In == INDEX_NONE) continue;
+		const float* Was = Dwell.Find(A);
+		const float T = (Was ? *Was : 0.f) + Dt;
+		const int32 Number = Lines && Lines->GetLines().IsValidIndex(Swarms[In].Line) ? Lines->GetLines()[Swarms[In].Line].Number : 0;
+		if (IsGuarded(A))
+		{
+			if (!Was)
+			{
+				++GuardedPasses;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes the swarm on Trail %d untouched: its piece is guarded"), *Describe(A), Number);
+			}
+			Next.Add(A, T);
+			continue;
+		}
+		if (T <= Tuning.PesterSeconds)
+		{
+			Next.Add(A, T);
+			continue;
+		}
+		++PiecesDropped;
+		if (A->IsRecruit()) ++RecruitPiecesDropped;
+		UE_LOG(LogLeafline, Log, TEXT("Flies: %s drops its piece (%.1f) after %.1f s in the swarm on Trail %d, at %s (cause Flies)"),
+			*Describe(A), A->GetCarriedValue(), T, Number, *P.ToCompactString());
+		A->BlowOff(0.f, 0.f, Swarms[In].Exposure, EBlowOffCause::Flies);
+	}
+	Dwell = MoveTemp(Next);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Visible (real time; reads the sim state, never changes it)
+
+void AFlySystem::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	UpdateVisual(DeltaTime);
+}
+
+void AFlySystem::UpdateHum(FSwarm& S, bool bShown)
+{
+	ULeaflineAudioLoop* Hum = S.Hum.Get();
+	const float Vol = Tuning.HumVolume * S.VisAlpha;
+	if (bShown && Vol > 0.005f)
+	{
+		if (!Hum)
+		{
+			if (ULeaflineAudioSubsystem* Audio = LeafSound::Get(this))
+			{
+				Hum = Audio->StartLoopAt(FName(TEXT("flies_hum")), S.VisCenter, Vol, Tuning.HumInner, Tuning.HumFalloff);
+				if (Hum)
+				{
+					S.Hum = Hum;
+					HumRefs.Add(Hum);
+				}
+			}
+		}
+		if (Hum)
+		{
+			Hum->SetVolume(Vol);
+			Hum->SetLocation(S.VisCenter);
+		}
+	}
+	else if (Hum)
+	{
+		Hum->Stop();
+		HumRefs.Remove(Hum);
+		S.Hum = nullptr;
+	}
+}
+
+void AFlySystem::UpdateVisual(float Dt)
+{
+	const UWorld* World = GetWorld();
+	const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	const bool bCam = PC && PC->PlayerCameraManager;
+	const FVector CamPos = bCam ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	const bool bPhase = InSimPhase() && Tuning.bFlies;
+	const bool bHidden = IsHiddenByWind();
+	FVector Lee = Wind ? Wind->GetDirection().GetSafeNormal() : FVector::ForwardVector;
+
+	TArray<AAntPawn*> Laden;
+	if (bPhase) GatherLaden(Laden);
+
+	// Quads: per speck a body and two wings.
+	TArray<FVector> V;
+	TArray<FLinearColor> C;
+	int32 Used = 0;
+	const int32 PerSwarm = FMath::Max(Tuning.SpecksMax, 1) * 3;
+	const int32 Capacity = FMath::Max(Swarms.Num(), 1) * PerSwarm;
+	V.SetNumZeroed(Capacity * 4);
+	C.SetNumZeroed(Capacity * 4);
+	auto AddQuad = [&](const FVector& A, const FVector& B, float HalfWidth, const FLinearColor& Col)
+	{
+		if (Used >= Capacity || !bCam) return;
+		const FVector Mid = (A + B) * 0.5;
+		const FVector ToCam = CamPos - Mid;
+		if (ToCam.SizeSquared() < 10.0 * 10.0) return;
+		const FVector S0 = FVector::CrossProduct(B - A, ToCam).GetSafeNormal();
+		if (S0.IsNearlyZero()) return;
+		const FVector Sd = S0 * HalfWidth;
+		const int32 I = Used * 4;
+		V[I] = A - Sd;
+		V[I + 1] = A + Sd;
+		V[I + 2] = B - Sd;
+		V[I + 3] = B + Sd;
+		C[I] = C[I + 1] = C[I + 2] = C[I + 3] = Col;
+		++Used;
+	};
+
+	for (int32 si = 0; si < Swarms.Num(); ++si)
+	{
+		FSwarm& S = Swarms[si];
+		const bool bPlaced = S.State == ESwarmState::Present;
+		if (S.VisSerial != S.Serial && bPlaced)
+		{
+			// A new place: a fresh ball of specks.
+			S.VisSerial = S.Serial;
+			S.VisScatterSerial = S.ScatterSerial;
+			S.VisScatter = -1.f;
+			S.VisAlpha = 0.f;
+			S.VisN = S.CenterN;
+			S.VisCenter = S.Center + S.CenterN * Tuning.HoverHeight * 0.3f;
+			const int32 N = VisRand.RandRange(FMath::Max(Tuning.SpecksMin, 1), FMath::Max(Tuning.SpecksMax, Tuning.SpecksMin));
+			S.Specks.SetNum(N);
+			for (FSwarm::FSpeck& K : S.Specks)
+			{
+				K.Phase = FVector(VisRand.FRandRange(0.f, 2.f * PI), VisRand.FRandRange(0.f, 2.f * PI), VisRand.FRandRange(0.f, 2.f * PI));
+				K.Freq = FVector(VisRand.FRandRange(0.35f, 0.75f), VisRand.FRandRange(0.45f, 0.9f), VisRand.FRandRange(0.6f, 1.3f)) * (VisRand.FRand() < 0.5f ? -1.f : 1.f);
+				K.WingHz = VisRand.FRandRange(9.f, 14.f);
+				K.Wing = VisRand.FRandRange(0.f, 2.f * PI);
+				K.Pos = S.VisCenter + VisRand.VRand() * Tuning.BallRadius * 0.5f;
+				K.Vel = FVector::ZeroVector;
+			}
+		}
+		if (S.Specks.Num() == 0) continue;
+		if (S.VisScatterSerial != S.ScatterSerial)
+		{
+			// Scattered: every speck darts outward and fades.
+			S.VisScatterSerial = S.ScatterSerial;
+			S.VisScatter = 0.f;
+			for (FSwarm::FSpeck& K : S.Specks)
+			{
+				K.Out = (K.Pos - S.VisCenter).GetSafeNormal() * VisRand.FRandRange(250.f, 450.f) + S.VisN * VisRand.FRandRange(80.f, 200.f);
+				if (K.Out.IsNearlyZero()) K.Out = VisRand.VRand() * 300.f;
+			}
+		}
+		const FVector N = S.VisN;
+		FVector T1 = FVector::CrossProduct(N, FMath::Abs(N.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector T2 = FVector::CrossProduct(N, T1);
+		const FVector LeeOnBark = (Lee - N * FVector::DotProduct(Lee, N)).GetSafeNormal();
+
+		float Target = 0.f;
+		FVector CenterTarget = S.Center + N * Tuning.HoverHeight;
+		if (S.VisScatter >= 0.f)
+		{
+			S.VisScatter += Dt;
+			Target = 0.f;
+		}
+		else if (bPlaced && bPhase && !bHidden)
+		{
+			Target = 1.f;
+		}
+		else if (bPlaced && bPhase && bHidden)
+		{
+			// A gust: the ball sinks toward the bark's lee and fades.
+			CenterTarget = S.Center + N * (Tuning.MinSpeckHeight * 0.3f) + LeeOnBark * 60.f;
+		}
+		const float Rate = Target > S.VisAlpha ? 3.f / FMath::Max(Tuning.FadeInSeconds, 0.05f) : 3.f / FMath::Max(Tuning.FadeOutSeconds, 0.05f);
+		S.VisAlpha = S.VisScatter >= 0.f ? Ease(S.VisAlpha, 0.f, 2.5f, Dt) : Ease(S.VisAlpha, Target, Rate, Dt);
+		S.VisCenter = EaseV(S.VisCenter, CenterTarget, 2.5f, Dt);
+
+		// Drift toward a laden ant inside the swarm (the nearest one).
+		float ChaseW = 0.f;
+		FVector Chase = S.VisCenter;
+		if (bPlaced && !bHidden && S.VisScatter < 0.f)
+		{
+			double Best = Tuning.PesterRadius + 60.0;
+			for (AAntPawn* A : Laden)
+			{
+				const UAntMovementComponent* M = A->GetAntMovement();
+				const double D = DistToStretch(S, M->GetSurfacePosition());
+				if (D < Best)
+				{
+					Best = D;
+					Chase = M->GetShownPosition() + M->GetSurfaceNormal() * 18.0;
+					ChaseW = FMath::Clamp(Tuning.ChaseShare, 0.f, 1.f);
+				}
+			}
+		}
+		S.VisChaseW = Ease(S.VisChaseW, ChaseW, 3.f, Dt);
+		if (ChaseW > 0.f) S.VisChase = Chase;
+		const FVector Ball = FMath::Lerp(S.VisCenter, S.VisChase, (double)S.VisChaseW);
+		const float R = Tuning.BallRadius * FMath::Lerp(1.f, 0.45f, S.VisChaseW);
+
+		if (S.VisAlpha < 0.004f)
+		{
+			UpdateHum(S, false);
+			continue;
+		}
+		UpdateHum(S, true);
+		for (FSwarm::FSpeck& K : S.Specks)
+		{
+			FVector Want;
+			if (S.VisScatter >= 0.f)
+			{
+				Want = K.Pos + K.Out * Dt;
+				K.Out *= FMath::Pow(0.4f, Dt);
+			}
+			else
+			{
+				const float Tm = (float)Now * Tuning.CircleSpeed;
+				const FVector Off = T1 * FMath::Sin(Tm * K.Freq.X + K.Phase.X) + T2 * FMath::Sin(Tm * K.Freq.Y + K.Phase.Y)
+					+ N * (0.45f * FMath::Sin(Tm * K.Freq.Z + K.Phase.Z));
+				Want = Ball + Off * R;
+				// Never below MinSpeckHeight over the bark plane at the stretch (the sinking ball goes lower).
+				const double H = FVector::DotProduct(Want - S.Center, N);
+				const double Floor = bHidden ? 3.0 : Tuning.MinSpeckHeight;
+				if (H < Floor) Want += N * (Floor - H);
+			}
+			const FVector Prev = K.Pos;
+			K.Pos = S.VisScatter >= 0.f ? Want : EaseV(K.Pos, Want, 5.f, Dt);
+			K.Vel = Dt > 1e-4f ? (K.Pos - Prev) / Dt : K.Vel;
+			K.Wing += Dt * K.WingHz * 2.f * PI;
+			if (!bCam) continue;
+			const FVector View = (K.Pos - CamPos).GetSafeNormal();
+			FVector Axis = K.Vel - View * FVector::DotProduct(K.Vel, View);
+			if (Axis.SizeSquared() < 1.0) Axis = FVector::CrossProduct(View, N);
+			Axis = Axis.GetSafeNormal();
+			const FVector Side = FVector::CrossProduct(View, Axis).GetSafeNormal();
+			const float A = S.VisAlpha;
+			// Body: a short dark ellipse along its flight.
+			FLinearColor BodyC = Tuning.BodyColor;
+			BodyC.A *= A;
+			AddQuad(K.Pos - Axis * Tuning.BodyLength * 0.5f, K.Pos + Axis * Tuning.BodyLength * 0.5f, Tuning.BodyWidth * 0.5f, BodyC);
+			// Wings: two pale quads out to the sides, a little behind the middle; they beat (length) and glint (alpha).
+			const float Beat = FMath::Abs(FMath::Cos(K.Wing));
+			const float Len = Tuning.WingLength * (0.55f + 0.45f * Beat);
+			FLinearColor WingC = Tuning.WingColor;
+			WingC.A = FMath::Clamp(WingC.A + Tuning.WingGlint * FMath::Pow(FMath::Max(0.f, FMath::Sin(K.Wing)), 6.f), 0.f, 1.f) * A;
+			for (const float Sgn : { -1.f, 1.f })
+			{
+				const FVector Root = K.Pos - Axis * Tuning.BodyLength * 0.12f + Side * Sgn * Tuning.BodyWidth * 0.35f;
+				AddQuad(Root, Root + (Side * Sgn - Axis * 0.35f).GetSafeNormal() * Len, Tuning.WingWidth * 0.5f, WingC);
+			}
+		}
+	}
+
+	// Unused quads collapse onto one point; the section is rebuilt only when its size changes.
+	const FVector Park = Swarms.Num() > 0 ? Swarms[0].Center : GetActorLocation();
+	for (int32 i = Used * 4; i < Capacity * 4; ++i)
+	{
+		V[i] = Park;
+		C[i] = FLinearColor::Transparent;
+	}
+	if (Used == 0 && BuiltQuads == 0)
+	{
+		// Nothing to draw and nothing drawn.
+	}
+	else if (BuiltQuads != Capacity || !Mesh->GetProcMeshSection(0))
+	{
+		TArray<int32> Tri;
+		TArray<FVector> Nrm;
+		TArray<FVector2D> UV;
+		Tri.Reserve(Capacity * 6);
+		Nrm.Init(FVector::UpVector, Capacity * 4);
+		UV.Reserve(Capacity * 4);
+		for (int32 q = 0; q < Capacity; ++q)
+		{
+			const int32 B = q * 4;
+			Tri.Append({ B, B + 2, B + 1, B + 1, B + 2, B + 3 });
+			UV.Append({ FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) });
+		}
+		Mesh->CreateMeshSection_LinearColor(0, V, Tri, Nrm, UV, {}, {}, {}, C, {}, false, false);
+		if (SoftMaterial) Mesh->SetMaterial(0, SoftMaterial);
+		BuiltQuads = Capacity;
+	}
+	else
+	{
+		Mesh->UpdateMeshSection_LinearColor(0, V, {}, {}, {}, {}, {}, C, {}, false);
+	}
+
+	// The wind map's hatched patch over each swarm's stretch, while the map shows.
+	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(PC);
+	BuildHatch(LPC && LPC->IsWindMapShown() && bPhase);
+}
+
+void AFlySystem::BuildHatch(bool bShown)
+{
+	uint32 Key = bShown ? 1u : 0u;
+	for (const FSwarm& S : Swarms)
+	{
+		if (bShown && S.State == ESwarmState::Present) Key = HashCombineFast(Key, uint32(S.Serial * 31 + 7));
+	}
+	if (Key == HatchKey && bShown == bHatchShown) return;
+	HatchKey = Key;
+	bHatchShown = bShown;
+	Mesh->ClearMeshSection(1);
+	if (!bShown || !Tree) return;
+	const FTreeField& Field = Tree->GetField();
+	TArray<FVector> V;
+	TArray<FLinearColor> C;
+	TArray<int32> Tri;
+	TArray<FVector> Nrm;
+	TArray<FVector2D> UV;
+	const int32 Across = 4;
+	const float Half = Tuning.PesterRadius;
+	const float Stripe = FMath::Max(Tuning.HatchStripe, 4.f);
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Present || S.Pts.Num() < 2) continue;
+		// Rows across the route every half stripe; each row is skewed by half a stripe (diagonal hatching).
+		TArray<FVector> Rows;
+		TArray<FVector> RowN;
+		TArray<FVector> RowSide;
+		double Acc = 0.0;
+		for (int32 k = 0; k < S.Pts.Num(); ++k)
+		{
+			if (k > 0) Acc += FVector::Dist(S.Pts[k - 1], S.Pts[k]);
+			if (k == 0 || Acc >= Stripe * 0.5 || k == S.Pts.Num() - 1)
+			{
+				const FVector Tan = (S.Pts[FMath::Min(k + 1, S.Pts.Num() - 1)] - S.Pts[FMath::Max(k - 1, 0)]).GetSafeNormal();
+				const FVector Nk = S.Normals[k].GetSafeNormal();
+				Rows.Add(S.Pts[k]);
+				RowN.Add(Nk);
+				RowSide.Add(FVector::CrossProduct(Nk, Tan).GetSafeNormal());
+				Acc = 0.0;
+			}
+		}
+		for (int32 r = 0; r + 1 < Rows.Num(); ++r)
+		{
+			const FLinearColor Col = (r % 2 == 0) ? Tuning.HatchDark : Tuning.HatchLight;
+			const int32 Base = V.Num();
+			for (int32 e = 0; e < 2; ++e)
+			{
+				const int32 Row = r + e;
+				for (int32 a = 0; a <= Across; ++a)
+				{
+					const float U = -1.f + 2.f * a / Across;
+					const FVector Skew = (Rows[FMath::Min(Row + 1, Rows.Num() - 1)] - Rows[FMath::Max(Row - 1, 0)]).GetSafeNormal() * (U * Stripe * 0.5f);
+					FVector P = Rows[Row] + RowSide[Row] * (U * Half) + Skew + RowN[Row] * 10.0;
+					FVector Nn = RowN[Row];
+					if (!Field.Project(P, Nn, 2.f)) P = Rows[Row] + RowSide[Row] * (U * Half) + RowN[Row] * 2.0;
+					V.Add(P);
+					C.Add(Col);
+					Nrm.Add(Nn);
+					UV.Add(FVector2D(0, 0));
+				}
+			}
+			for (int32 a = 0; a < Across; ++a)
+			{
+				const int32 I0 = Base + a, I1 = Base + a + 1, J0 = Base + Across + 1 + a, J1 = J0 + 1;
+				Tri.Append({ I0, J0, I1, I1, J0, J1 });
+				Tri.Append({ I0, I1, J0, I1, J1, J0 }); // both faces
+			}
+		}
+	}
+	if (V.Num() == 0) return;
+	Mesh->CreateMeshSection_LinearColor(1, V, Tri, Nrm, UV, {}, {}, {}, C, {}, false, false);
+	if (SoftMaterial) Mesh->SetMaterial(1, SoftMaterial);
+}

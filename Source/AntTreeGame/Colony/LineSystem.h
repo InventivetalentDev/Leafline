@@ -12,6 +12,8 @@ class AWindSystem;
 class ADayDirector;
 class AAntPawn;
 class ABirdSystem;
+class AFlySystem;
+enum class EBlowOffCause : uint8;
 
 /** Recruit, line and harvest numbers. */
 USTRUCT(BlueprintType)
@@ -173,7 +175,7 @@ public:
 	void OnScoutPieceResolved(int32 Worker, bool bHome, float Mass);
 
 	// Recruit callbacks from AAntPawn.
-	void OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece);
+	void OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece, EBlowOffCause Cause);
 
 	/** Sim speed: 1 during shifts. The director sets HarvestSpeed or SkipSpeed. */
 	void SetSpeedFactor(float Factor) { SpeedFactor = FMath::Max(Factor, 0.f); }
@@ -206,6 +208,8 @@ public:
 	AAntPawn* GetRecruitPawn(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].Pawn.Get() : nullptr; }
 	/** The bird (World/BirdSystem.*) steps in the same fixed steps, after the ants. */
 	void SetBird(ABirdSystem* InBird) { Bird = InBird; }
+	/** The flies (World/FlySystem.*) step in the same fixed steps, after the bird. */
+	void SetFlies(AFlySystem* InFlies) { Flies = InFlies; }
 	/** The patch around a leaf at a template size (cached by leaf and size). False if the leaf is invalid. */
 	bool GetPatchPreview(int32 Leaf, float Template, FPatchPreview& Out) const;
 	/** Deliveries of the last few seconds (scouts and recruits), oldest first. */
@@ -273,6 +277,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<AWindSystem> Wind;
 	UPROPERTY(Transient) TObjectPtr<ADayDirector> Director;
 	UPROPERTY(Transient) TObjectPtr<ABirdSystem> Bird;
+	UPROPERTY(Transient) TObjectPtr<AFlySystem> Flies;
 
 	TArray<FColonyLine> Lines;
 	TArray<FRecruit> Recruits;
