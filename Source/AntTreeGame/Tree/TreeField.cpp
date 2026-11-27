@@ -21,6 +21,8 @@ void FTreeField::Reset()
 	Groups.Reset();
 	bAnyFillets = false;
 	bGroundFillet = false;
+	Dents.Reset();
+	DentReach = 0.0;
 }
 
 void FTreeField::Build(const FTreeSkeleton& S, bool bWithFillets)
@@ -276,10 +278,81 @@ double FTreeField::Eval(const FVector& P, int32* OutBranch, bool bGround) const
 			bAny = true;
 		}
 	}
-	if (!bGround) return bAny ? Res : BigDist;
+	if (!bGround) return bAny ? Res + DentOffset(P) : BigDist;
 	Res = bAny ? SMin(Res, Ground, GroundK) : Ground;
 	if (OutBranch) *OutBranch = NearestD <= Ground ? Nearest : INDEX_NONE;
-	return Res;
+	// Knot dents (step 2): an offset near each knot only; zero, and so the field unchanged, everywhere else.
+	return Res + DentOffset(P);
+}
+
+namespace
+{
+	// A dent reaches 1.55 ovals round its knot (the rim's outer edge) and 50 cm along its normal: full within 25 cm of
+	// the knot's plane (the dented surface is at most a few cm from it), fading to nothing at 50 (so the far side of a
+	// limb, and the air well above the bark, never see it).
+	constexpr double DentRimOut = 1.55;
+	constexpr double DentRimCentre = 1.2;
+	constexpr double DentRimHalf = 0.35;
+	constexpr double DentFullH = 25.0;
+	constexpr double DentFadeH = 50.0;
+}
+
+double FTreeField::DentProfile(double R, double Depth, double Rim)
+{
+	double D = 0.0;
+	if (R < 1.0)
+	{
+		const double T = 1.0 - R * R;
+		D += Depth * T * T;
+	}
+	const double X = (R - DentRimCentre) / DentRimHalf;
+	if (X > -1.0 && X < 1.0)
+	{
+		const double T = 1.0 - X * X;
+		D -= Rim * T * T;
+	}
+	return D;
+}
+
+void FTreeField::SetDents(const TArray<FTreeFieldDent>& InDents)
+{
+	Dents = InDents;
+	Dents.Sort([](const FTreeFieldDent& A, const FTreeFieldDent& B) { return A.Center.Z < B.Center.Z; });
+	DentReach = 0.0;
+	for (const FTreeFieldDent& D : Dents)
+	{
+		DentReach = FMath::Max(DentReach, FMath::Sqrt(FMath::Square(DentRimOut * FMath::Max(D.RadiusAlong, D.RadiusSide)) + DentFadeH * DentFadeH));
+	}
+}
+
+double FTreeField::DentOffset(const FVector& P, bool* bOutNear) const
+{
+	if (bOutNear) *bOutNear = false;
+	if (Dents.Num() == 0) return 0.0;
+	// First dent whose centre is no more than DentReach below P (sorted by height), then up while within reach above.
+	int32 Lo = 0, Hi = Dents.Num();
+	const double ZLo = P.Z - DentReach;
+	while (Lo < Hi)
+	{
+		const int32 Mid = (Lo + Hi) / 2;
+		if (Dents[Mid].Center.Z < ZLo) Lo = Mid + 1; else Hi = Mid;
+	}
+	for (int32 i = Lo; i < Dents.Num() && Dents[i].Center.Z <= P.Z + DentReach; ++i)
+	{
+		const FTreeFieldDent& D = Dents[i];
+		const FVector Q = P - D.Center;
+		const double H = FVector::DotProduct(Q, D.Normal);
+		if (H <= -DentFadeH || H >= DentFadeH) continue;
+		const double U = FVector::DotProduct(Q, D.Along) / D.RadiusAlong;
+		const double V = FVector::DotProduct(Q, D.Side) / D.RadiusSide;
+		const double R2 = U * U + V * V;
+		if (R2 >= DentRimOut * DentRimOut) continue;
+		if (bOutNear) *bOutNear = true;
+		const double AbsH = FMath::Abs(H);
+		const double W = AbsH <= DentFullH ? 1.0 : 1.0 - FMath::SmoothStep(DentFullH, DentFadeH, AbsH);
+		return DentProfile(FMath::Sqrt(R2), D.Depth, D.Rim) * W; // knots are metres apart: at most one dent here
+	}
+	return 0.0;
 }
 
 FVector FTreeField::RawGradient(const FVector& P, double* OutD) const
@@ -341,8 +414,11 @@ bool FTreeField::March(const FVector& From, const FVector& To, double Radius, do
 			OutT = T / L;
 			return true;
 		}
-		// The distance overestimates clearance on steep tapers (the root flare), so step conservatively.
-		T += D * 0.6;
+		// The distance overestimates clearance on steep tapers (the root flare), so step conservatively; inside a knot's
+		// dent more so (its walls are about as steep as the dent is deep, so the field there can overstate the gap twice).
+		bool bDent = false;
+		if (Dents.Num() > 0) DentOffset(From + Dir * T, &bDent);
+		T += D * (bDent ? 0.3 : 0.6);
 		if (T >= L) return false;
 	}
 	// Out of steps while still grazing a surface: report a hit where we stopped rather than a clear path.

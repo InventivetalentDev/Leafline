@@ -224,6 +224,15 @@ struct FTreeParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotMinHeight = 150.f;
 	/** No two knots closer than this (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotMinGap = 400.f;
+	// Step 2 (Leaf.KnotDents): a real dent in the walking field at each knot, so the ant sits in the hollow. A smooth offset
+	// added to the field inside the knot's oval and its rim only (zero everywhere else, so the field away from knots and
+	// every leaf are unchanged); the bark shows it with M_TreeBark5's pixel depth offset (no mesh change). Off until its
+	// walks pass.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnotDents = false;
+	/** Depth of the dent at the knot's centre (cm; the brief allows about 12). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentDepth = 8.f;
+	/** Height of the raised rim round it (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentRim = 2.5f;
 };
 
 /** A shelter knot (FTreeParams::bKnots): an oval hollow on the bark of the trunk or a limb. */

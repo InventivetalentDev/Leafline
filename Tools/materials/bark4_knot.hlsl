@@ -20,6 +20,13 @@
 // lies on or inside that oval; the rim is drawn, not sheltering, and may reach outside it. Below means world down in the
 // knot's plane (along the branch toward its base where the knot faces straight up or down).
 //
+// M_TreeBark5 (step 2, knot dents) uses this same code with "#define KNOT_DENTS 1" put in front by build_bark5_mcp.py:
+// two more inputs, DentDepth and DentRim (FTreeParams::KnotDentDepth / KnotDentRim), and one more output, PDO, wired to
+// the material's Pixel Depth Offset. The walking field then has a real dent at each knot (FTreeField::DentProfile) while
+// the mesh stays as it is (its triangles are far coarser than a knot), so the pixel's depth is pushed back along the view
+// ray to where the dented bark lies: an ant sitting in the dent shows in front of the bark, as in a hollow. M_TreeBark4
+// compiles without the define and has neither.
+//
 // Finding the knot: a binary search on height (the columns are sorted by centre z) for the first knot whose centre is
 // within Reach below the pixel, then a short scan up while centres are within Reach above it: about ten texel reads per
 // bark pixel whatever the knot count. Knots are at least 4 m apart, so a pixel is in at most one. Placement keeps at most
@@ -68,6 +75,9 @@ FKnot KK;
 #define KROW(i, r) Texture2DSampleLevel(KnotTex, KnotTexSampler, float2(((float)(i) + 0.5) / W, ((float)(r) + 0.5) / 3.0), 0)
 
 float3 col = BaseCol;
+#if defined(KNOT_DENTS)
+PDO = 0.0;
+#endif
 float rough = BaseRough;
 float3 nrm = BaseNormal;
 float ao = BaseAO;
@@ -101,6 +111,20 @@ int count = (int)(Count + 0.5);
 		float seed = ar.w;
 		float2 uv = float2(dot(d, ka) / RA, dot(d, ks) / R);
 		if (dot(uv, uv) > K_LIP_OUT * K_LIP_OUT) continue;
+#if defined(KNOT_DENTS)
+		{
+			// The field's dent at this point (the same profile as FTreeField::DentProfile, on the sim's oval): positive into
+			// the wood. Along the view ray the dented bark lies dent / cos(view, normal) further away (the rim, which rises
+			// out of the wood, cannot be drawn nearer: PDO only pushes back).
+			float rD = length(uv);
+			float dent = 0.0;
+			if (rD < 1.0) { float tD = 1.0 - rD * rD; dent += DentDepth * tD * tD; }
+			float xD = (rD - 1.2) / 0.35;
+			if (abs(xD) < 1.0) { float tD = 1.0 - xD * xD; dent -= DentRim * tD * tD; }
+			float3 Vw = normalize(Cam.xyz - P);
+			PDO = max(dent, 0.0) / max(dot(normalize(N.xyz), Vw), 0.25);
+		}
+#endif
 		// World down in the knot's plane, as a direction in uv (toward the branch base where the knot faces up or down).
 		float3 dw = float3(0.0, 0.0, -1.0) + kn * kn.z;
 		dw = dot(dw, dw) > 0.06 ? normalize(dw) : -ka;

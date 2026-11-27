@@ -52,6 +52,28 @@ namespace
 			bOn ? 1 : 0, Tree->GetKnots().Num());
 	}
 
+	/** Leaf.KnotDents [0|1] [depth cm] [rim cm]: the knots' dents in the walking field (step 2) on or off, optionally their
+	 *  size; the knots are placed again (where they were) and the dents put in at once. */
+	void KnotDentsCmd(UWorld* World, const TArray<FString>& Args)
+	{
+		ATreeActor* Tree = ATreeActor::Get(World);
+		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !ATreeActor::AreKnotDentsOn(Tree ? Tree->Params : FTreeParams());
+		ATreeActor::SetKnotDentsOverride(bOn ? 1 : 0);
+		const bool bForce = Args.ContainsByPredicate([](const FString& A) { return A.Equals(TEXT("force"), ESearchCase::IgnoreCase); });
+		ATreeActor::SetKnotDentsForce(bOn && bForce);
+		if (!Tree)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotDents %d: no tree yet; dents %s on every tree grown from now on"), bOn ? 1 : 0, bOn ? TEXT("on") : TEXT("off"));
+			return;
+		}
+		if (Args.Num() > 1 && Args[1].IsNumeric()) Tree->Params.KnotDentDepth = FMath::Clamp(FCString::Atof(*Args[1]), 0.f, 20.f);
+		if (Args.Num() > 2 && Args[2].IsNumeric()) Tree->Params.KnotDentRim = FMath::Clamp(FCString::Atof(*Args[2]), 0.f, 10.f);
+		Tree->RebuildKnots();
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotDents %d: dents %s on %d knots (%.0f cm deep, rim %.1f cm)"), bOn ? 1 : 0,
+			Tree->AreKnotDentsActive() ? TEXT("in the walking field") : TEXT("not in the field"), Tree->GetKnots().Num(),
+			Tree->Params.KnotDentDepth, Tree->Params.KnotDentRim);
+	}
+
 	/** Leaf.GoKnot [n|windward|list] [beside cm] [below cm] [min m]: the controlled ant to a knot, or beside / below it. */
 	void GoKnotCmd(UWorld* World, const TArray<FString>& Args)
 	{
@@ -188,6 +210,11 @@ namespace
 		TEXT("Leaf.Knots"),
 		TEXT("Leaf.Knots [0|1]: shelter knots on today's tree (hollows in the bark where an ant's exposure is 0: no gust, no bird) on or off (FTreeParams::bKnots); placed again at once, the tree and the day unchanged; no argument toggles."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { KnotsCmd(World, Args); }));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdKnotDents(
+		TEXT("Leaf.KnotDents"),
+		TEXT("Leaf.KnotDents [0|1] [depth cm] [rim cm]: step 2, a real dent in the walking field at each knot (FTreeParams::bKnotDents, off by default) on or off, optionally its depth (8) and rim height (2.5); shown by M_TreeBark5 (without it the dents stay off, unless 'force' is given: tests only, the mesh then hides an ant in a dent); no argument toggles."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { KnotDentsCmd(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGoKnot(
 		TEXT("Leaf.GoKnot"),
