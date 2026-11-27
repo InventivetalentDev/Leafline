@@ -1726,7 +1726,10 @@ void ATreeActor::UpdateKnotMaterial()
 		Reach = FMath::Max(Reach, K.Radius * FMath::Max(K.Aspect, 1.f) * 1.7f);
 	}
 	// FLinearColor is four floats in R, G, B, A order: PF_A32B32G32R32F's texel layout.
-	UTexture2D* Tex = UTexture2D::CreateTransient(W, 3, PF_A32B32G32R32F, TEXT("KnotData"),
+	// A unique name: a second transient texture under the same name would be built in place of the one the instance still
+	// holds (same address), so the instance would see no change and keep the old resource (Leaf.Knots 0 then 1 drew none).
+	const FName TexName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("KnotData"));
+	UTexture2D* Tex = UTexture2D::CreateTransient(W, 3, PF_A32B32G32R32F, TexName,
 		TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Px.GetData()), (int64)Px.Num() * sizeof(FLinearColor)));
 	if (!Tex) return;
 	Tex->Filter = TF_Nearest;
