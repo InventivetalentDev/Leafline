@@ -332,11 +332,15 @@ Deadline Tue 1 Dec 22:37 CET. Content freeze Sun 29 Nov 22:00. Every gameplay ch
 - [x] Wave 0 (27 Nov, about 11:10): scripts run from Git Bash (port merged d45cb65; lock test 64/64), CLAUDE.md and tools.md for Windows, `.gitattributes` keeps scripts LF, `.mcp.json` for Windows (Blender path, earshot through WSL), tree clean, stale worktrees pruned, T3 worktrees build into `D:/UnrealProjects/wt/build/` through junctions (C: is nearly full). unreal-mcp works; earshot and blender-mcp need a `/mcp` reconnect after the config change. `skirt-edge` not merged: debug views only, its finding (nothing to fix in the mesh) is in its commit.
   - Baseline (main 26c67cc, 27 Nov): editor build up to date. `auto20` (log `Saved/Logs/TreeTest-auto20-base1127.log`, 176 s): 20 days all ended normally, **1497.2 hauled**, end card after **8 days**, **0 rescues**, no Fatal lines, 43 recruit pieces lost to the wind (13 on day 16 and 18 on day 18, both days 0 hauled). Per day: 38.5, 16.5, 64.9, 23.1, 36.6, 66.9, 83.6, 106.2, 45.9, 15.5, 126.7, 67.7, 101.6, 119.4, 177.9, 0, 127.2, 0, 140.6, 138.4. The bird made **0 swoops**: `auto20` skips the shift and the bird acts only in shifts, so bird packages compare with `auto20hold` (below).
   - Baseline `auto20hold` (hold240, log `Saved/Logs/TreeTest-auto20hold-base1127.log`, 664 s): 20 days ended, **1447.4 hauled**, end card after **8 days**, 0 rescues, no Fatal lines; the bird **20 swoops, 12 pieces knocked off** (7 of them recruits'), 8 missed, none held by gripping, no bait taken.
+- Comparisons report haul two ways (overseer, 27 Nov): all twenty days and days 1 to 15. Baseline auto20: 1497.2 / 1091.0; auto20hold: 1447.4 / 1051.4.
+- Known late-game issue (overseer, 27 Nov): in the baseline auto20, days 16 and 18 (tree 3, after the end card) lose every recruit piece to gusts. Left for now. After N1 and P2 merge: log peak force, exposure along the lines and piece size on those days; if a careful line (lee side, smallest piece) still loses everything, the overseer caps gust growth on tree 3; if only AutoPlay's lines lose, it stays.
+- [ ] Sunday evening: auto20 and auto20hold on the merged set (P2, P5, N1, N3 on together); milestone days must stay 1 / 6 / 8 (or the model inside 15 to 20 minutes). Report the sum, not only each package.
+- [ ] Sounds generated while earshot was down, to be checked with earshot once it is reconnected: `cut_clean` (P5).
 - [ ] P1 Shift to any ant (`bShiftToReturning`)
 - [ ] P2 Short routes for recruits (`bShortLines`)
 - [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`)
 - [ ] P4 The bird hunts where the colony worked (`bHuntOldLines`)
-- [ ] P5 Clean cuts (`bCleanCut`)
+- [ ] P5 Clean cuts (`bCleanCut`): merged b3e0bf7, default off. auto20 on 2114.98 (+41%, end card day 7; 479 of it from the two gust days), off identical to baseline; model at 50% clean 19.4 min. Overseer: on by default, unchanged, once the Codex review's findings are fixed and main has built (161 of 297 cuts clean at +15% is about +8% per piece, matching the +9% outside days 16 and 18; the rest is those wipe-out days falling differently). No milestone change for P5 alone: milestones are set once from the Sunday merged-set run.
 - [ ] P6 Faster trail rides
 - [ ] P7 Idle ant
 - [ ] P8 Controls where trunk meets branch (measure first; owner plays before merge)

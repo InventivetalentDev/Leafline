@@ -622,13 +622,15 @@ void ADayDirector::CreditHaul(float Mass, bool bByRecruit)
 	}
 }
 
-void ADayDirector::NoteCut(int32 Leaf)
+void ADayDirector::NoteCut(int32 Leaf, bool bClean, bool bByRecruit)
 {
 	if (!Tree || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return;
 	const float Z = Tree->GetLeaves().Get(Leaf).Base.Z;
 	CutZMin = CutCount == 0 ? Z : FMath::Min(CutZMin, Z);
 	CutZSum += Z;
 	++CutCount;
+	if (bClean) ++Stats.CleanCuts;
+	if (!bByRecruit && ShouldTeachCleanCut()) ++ScoutCutsForHint;
 }
 
 void ADayDirector::CheckAllHome()
@@ -869,6 +871,7 @@ void ADayDirector::EndDay()
 	}
 	UE_LOG(LogLeafline, Log, TEXT("Day %d cuts: %d at mean height %.1f m (lowest %.1f m), tree %d day %d"), Day, CutCount,
 		CutCount > 0 ? CutZSum / CutCount / 100.0 : 0.0, CutZMin / 100.f, Stage + 1, GetDayOnTree());
+	if (CleanCut.bCleanCut) UE_LOG(LogLeafline, Log, TEXT("Day %d cuts: %d clean, %d normal"), Day, Stats.CleanCuts, CutCount - Stats.CleanCuts);
 	UE_LOG(LogLeafline, Log, TEXT("Day %d: all workers home (hauled %.1f, recruits %d pieces home and %d lost, %d lines, %d fallback cuts%s)"),
 		Day, Stats.MassHauled, Stats.RecruitPieces, Stats.RecruitLost, Lines ? Lines->GetLines().Num() : 0,
 		Lines ? Lines->GetFallbackCount() : 0, Stats.bNewBest ? TEXT(", best day yet") : TEXT(""));

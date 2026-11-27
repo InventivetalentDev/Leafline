@@ -94,6 +94,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day")
 	FLookTuning Look;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut")
+	FCleanCutTuning CleanCut;
+
 	/** Push Look to the level's sun, sky light, atmosphere and fog. */
 	void ApplyLook();
 
@@ -117,8 +120,9 @@ public:
 	void OnAntReachedNest(AAntPawn* Ant);
 	/** A piece reached the nest (scout or recruit): today's stats, the colony's haul, milestones. */
 	void CreditHaul(float Mass, bool bByRecruit);
-	/** A leaf was bitten (scout or recruit): today's cut heights (logged at day end). */
-	void NoteCut(int32 Leaf);
+	/** A leaf was bitten (scout or recruit): today's cut heights and clean cuts. */
+	void NoteCut(int32 Leaf, bool bClean, bool bByRecruit);
+	bool ShouldTeachCleanCut() const { return CleanCut.bCleanCut && ScoutCutsForHint < 2; }
 	/** Switch the camera between ants that are out or returning. */
 	void CycleWorker();
 	/** Leave the recap screen for the next day. */
@@ -270,6 +274,7 @@ private:
 	double CutZSum = 0.0;
 	int32 CutCount = 0;
 	float CutZMin = 0.f;
+	int32 ScoutCutsForHint = 0;
 	/** Seed and stage of the tree currently grown (one tree on); -1 when it must be grown. */
 	int32 GrownTreeSeed = -1;
 	int32 GrownStage = -1;

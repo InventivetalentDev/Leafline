@@ -16,6 +16,7 @@ class ATrailNetwork;
 class ADayDirector;
 class ULeaflineAudioLoop;
 class ALineSystem;
+class FLeafSet;
 
 /** Where a worker's last piece came from: a line is built from here, not from where send-home was pressed. */
 struct FAntCutRecord
@@ -28,6 +29,24 @@ struct FAntCutRecord
 	float Size = 0.f;
 	float Richness = 1.f;
 	bool IsValid() const { return Leaf != INDEX_NONE; }
+};
+
+struct FCutVeinWindow
+{
+	float Center = 0.f;
+	float Start = 0.f;
+	float End = 0.f;
+
+	bool Contains(float Size) const { return Size >= Start && Size <= End; }
+};
+using FCutVeinWindows = TArray<FCutVeinWindow, TInlineAllocator<4>>;
+
+struct FCutFlash
+{
+	int32 Leaf = INDEX_NONE;
+	FVector2f Center = FVector2f::ZeroVector;
+	float Radius = 0.f;
+	double EndsAt = 0.0;
 };
 
 /** Colours and surface values of the ant's look in M_Ant2 (parameters of the same names, set on the dynamic instance). */
@@ -119,13 +138,18 @@ public:
 	int32 GetLeafInReach() const { return LeafInReach; }
 	/** The leaf being cut, or INDEX_NONE. */
 	int32 GetCuttingLeaf() const { return CuttingLeaf; }
+	void GetCutVeinWindows(FCutVeinWindows& Out) const;
+	const FCutFlash& GetCutFlash() const { return CutFlash; }
+	float GetCutFlashAlpha() const;
 	bool IsTrailInReach() const { return bTrailInReach; }
 	bool IsCarrying() const { return CarriedSize > 0.f; }
 	float GetCarriedSize() const { return CarriedSize; }
 	/** Size-based mass: what slows the ant and tires it. */
 	float GetCarriedMass() const { return CarriedMass; }
-	/** What the colony is credited on delivery: the mass times the leaf's richness. */
-	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * CarriedRichness : 0.f; }
+	/** What the colony is credited on delivery: mass times richness and the cut bonus. */
+	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * GetCarriedValueMultiplier() : 0.f; }
+	/** Richness times the clean-cut bonus (the bonus only while clean cuts are on): what the HUD shows beside the weight. */
+	float GetCarriedValueMultiplier() const;
 	float GetCarriedRichness() const { return CarriedRichness; }
 	/** The last piece this ant cut (invalid until it cuts one). */
 	const FAntCutRecord& GetLastCut() const { return LastCut; }
@@ -134,7 +158,7 @@ public:
 	void MakeRecruit(ALineSystem* Owner);
 	bool IsRecruit() const { return bRecruit; }
 	/** Cut this leaf now, the piece growing to Size at the ant's cut rate, then onto the back (recruits). */
-	void StartAutoCut(int32 Leaf, float Size);
+	void StartAutoCut(int32 Leaf, float Size, float CleanRoll);
 	/** Movement and logic advance only through SimStep (recruits, and returning scouts during the harvest). */
 	void SetSimDriven(bool bDriven);
 	bool IsSimDriven() const { return bSimDriven; }
@@ -146,7 +170,7 @@ public:
 	float DiameterForSize(float Size01) const { return FMath::Lerp(Cut.DiameterMin, Cut.DiameterMax, FMath::Clamp(Size01, 0.f, 1.f)); }
 	void ClearFragment();
 	/** Hands the ant a fragment without cutting (debug). */
-	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; SetFragment(Size01); }
+	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; CarriedCutMultiplier = 1.f; SetFragment(Size01); }
 	/** Leaf.PieceVeins: rebuild the carried piece's mesh with the same outline after the look switch changed. */
 	void RebuildFragmentLook();
 	/** Cuts the leaf in reach at once with the given size (debug). Returns false if no leaf is in reach. */
@@ -214,6 +238,9 @@ private:
 	void UpdateCutting(float Dt);
 	/** The cut ends: bite the leaf and take the piece if it is big enough, else cancel. */
 	void FinishCut();
+	bool TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate);
+	void BuildCutVeinWindows(const FLeafSet& Leaves, const FCleanCutTuning& Tuning, int32 Leaf, float Cap, FCutVeinWindows& Out) const;
+	float MandiblesLevel01() const;
 	void UpdateRiding(float Dt);
 	void UpdateRecording();
 	void UpdateGrip();
@@ -260,10 +287,13 @@ private:
 	float CarriedSize = 0.f;
 	float CarriedMass = 0.f;
 	float CarriedRichness = 1.f;
+	float CarriedCutMultiplier = 1.f;
 	FAntCutRecord LastCut;
+	FCutFlash CutFlash;
 	bool bRecruit = false;
 	bool bSimDriven = false;
 	bool bAutoCut = false;
+	float AutoCutCleanRoll = 1.f;
 	TWeakObjectPtr<ALineSystem> LineOwner;
 	int32 LeafInReach = INDEX_NONE;
 	bool bTrailInReach = false;

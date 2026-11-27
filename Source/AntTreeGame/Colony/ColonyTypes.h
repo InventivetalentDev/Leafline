@@ -78,6 +78,7 @@ struct FDayStats
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 Day = 1;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") float MassHauled = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 Fragments = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 CleanCuts = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 BlownOff = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") float TrailLaid = 0.f; // cm
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") float LargestFragment = 0.f;
@@ -111,6 +112,24 @@ struct FCutTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") float LeafUsePerCut = 0.38f;
 	/** Sending home only works with a fragment, so a trip is never wasted by accident. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bSendHomeNeedsFragment = true;
+};
+
+/** Clean cut timing and recruit odds, shared across workers and days. */
+USTRUCT(BlueprintType)
+struct FCleanCutTuning
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCleanCut = false;
+	/** Timing window half-widths in fragment size, at Mandibles levels 0 and 6. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
+	float BaseHalfWidth = 0.018f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
+	float MaxHalfWidth = 0.07f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
+	float BaseRecruitChance = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
+	float MaxRecruitChance = 0.75f;
 };
 
 /** Day structure numbers. */
