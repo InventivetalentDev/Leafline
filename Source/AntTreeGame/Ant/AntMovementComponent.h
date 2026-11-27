@@ -195,15 +195,28 @@ public:
 
 	// ---- Wind push (P3, FWindTuning::bEmptyPush): a separate force term. The walk (Velocity, the wish, the controls) is
 	// untouched; while Walking the ant is also carried along the bark by GetWindPush(), which eases toward the target at
-	// Rate (1/s). Any other state drops it at once (gripping stops the push). The pawn sets it every frame. ----
+	// Rate (1/s). Any other state drops it at once (gripping stops the push), and so does StopWindPush. The pawn sets it
+	// every frame. On a branch the drift is held to CounterShare of what full input moves the ant in each direction (along
+	// it: the walk; round it: the lap limit, MaxLapsPerSecond), so full input always makes headway; and a frame is cut into
+	// enough substeps that the drift never moves the ant more than StepRadius of the branch radius in one. ----
 	/** Target drift (cm/s, along the bark; zero for none), and for the input view: exposure, force over hold, wind direction. */
-	void SetWindPush(const FVector& Target, float Rate, float Exposure, float ForceRatio, const FVector& WindDirection)
+	void SetWindPush(const FVector& Target, float Rate, float Exposure, float ForceRatio, const FVector& WindDirection,
+		float CounterShare = 0.f, float StepRadius = 0.f)
 	{
 		WindPushTarget = Target;
 		WindPushRate = Rate;
 		WindPushExposure = Exposure;
 		WindPushRatio = ForceRatio;
 		WindPushDir = WindDirection;
+		WindPushCounterShare = CounterShare;
+		WindPushStepRadius = StepRadius;
+	}
+	/** No push on this ant any more (switched away, the switch off, a piece, off the tree): the drift stops at once. */
+	void StopWindPush()
+	{
+		WindPush = FVector::ZeroVector;
+		WindPushTarget = FVector::ZeroVector;
+		WindPushRatio = 0.f;
 	}
 	/** The drift added to the walk now (cm/s). */
 	const FVector& GetWindPush() const { return WindPush; }
@@ -253,7 +266,9 @@ private:
 		const FVector& LastWish, const FVector& LastIntent, float DistToEnd);
 	/** P3, the input view: walk, wind push and net speed against the wind along the bark, and its log line every 0.5 s. */
 	FString MakeWindSpeedLine() const;
-	void LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere);
+	void LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere, const FVector& Axis);
+	/** The wind push held to what full input can counter here (see SetWindPush). */
+	FVector CapWindPush(const FVector& Drift, const FVector& N, const FVector& Axis, float RadiusHere, float CarryFactor) const;
 	void UpdateOrientation(float Dt);
 	void UpdateStamina(float Dt, bool bWantsMove);
 	void UpdateTelemetry(float Dt, double Moved, bool bHadInput);
@@ -351,4 +366,6 @@ private:
 	float WindPushRate = 4.f;
 	float WindPushExposure = 0.f;
 	float WindPushRatio = 0.f;
+	float WindPushCounterShare = 0.f;
+	float WindPushStepRadius = 0.f;
 };

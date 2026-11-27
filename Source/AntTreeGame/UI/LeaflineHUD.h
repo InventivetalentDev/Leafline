@@ -146,9 +146,12 @@ private:
 	float CreditsMaxScroll = -1.f;
 	bool bCreditsJustOpened = false;
 
-	// Wind exposure of the ant's spot, sampled a few times a second (it marches the field).
+	// Wind exposure of the ant's spot, sampled a few times a second (it marches the field); the panel, the prompt and the
+	// screen-edge warnings share it (SampleExposure, once a frame).
 	float ExposureShown = -1.f;
 	float ExposureTimer = 0.f;
+	uint64 ExposureFrame = 0;
+	void SampleExposure(const class UAntMovementComponent* M, const class AWindSystem* Wind);
 
 	int32 BannerShift = -1;
 	int32 BannerDay = -1;

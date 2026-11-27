@@ -4,6 +4,7 @@
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
 #include "Misc/App.h"
+#include "CoreGlobals.h"
 #include "Debug/LeafDebug.h"
 #include "Engine/Texture2D.h"
 #include "Game/LeaflinePlayerController.h"
@@ -265,10 +266,12 @@ void ALeaflineHUD::DrawHUD()
 		if (Lines && (Lines->IsActive() || D->IsHomeOnlyHarvest())) DrawHarvest(D, Lines, Scale);
 		return;
 	}
-	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel.
+	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel. They read the panel's own
+	// exposure sample (taken here first this frame), so the wind's is nothing wherever the panel says sheltered.
 	{
 		const ALeaflinePlayerController* VPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
-		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f);
+		SampleExposure(Ant ? Ant->GetAntMovement() : nullptr, D ? D->GetWind() : nullptr);
+		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f, ExposureShown);
 	}
 	if (D) DrawDayInfo(D, Scale);
 	if (D) DrawColonyCounter(D, Scale, Dt);
@@ -716,6 +719,19 @@ void ALeaflineHUD::DrawStamina(const AAntPawn* Ant, float Scale, float Dt)
 	DrawTrackOutline(X, BarY, W, H, Scale, StaminaAlpha);
 }
 
+void ALeaflineHUD::SampleExposure(const UAntMovementComponent* M, const AWindSystem* Wind)
+{
+	// Once a frame, whoever asks first (the edge warnings, then the panel): five samples a second of a march through the field.
+	if (ExposureFrame == GFrameCounter) return;
+	ExposureFrame = GFrameCounter;
+	ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
+	if (M && Wind && ExposureTimer <= 0.f)
+	{
+		ExposureTimer = 0.2f;
+		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
+	}
+}
+
 void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 {
 	if (GHudIcons)
@@ -792,12 +808,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		const APlayerController* PC = GetOwningPlayerController();
 		const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-		ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-		if (M && ExposureTimer <= 0.f)
-		{
-			ExposureTimer = 0.2f;
-			ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-		}
+		SampleExposure(M, Wind);
 		const float Top = (Style.Edge + Style.Padding) * Scale, LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 		const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 		const FString MapHint = TEXT("Hold {Cycle}: wind map");
@@ -1884,12 +1895,7 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-	ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-	if (M && ExposureTimer <= 0.f)
-	{
-		ExposureTimer = 0.2f;
-		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-	}
+	SampleExposure(M, Wind);
 	const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 	const float LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 	const FString MapHint = TEXT("Hold {Cycle}: wind map");

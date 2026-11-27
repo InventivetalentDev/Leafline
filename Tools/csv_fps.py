@@ -24,6 +24,7 @@ def main():
     parser.add_argument("csv")
     parser.add_argument("--skip", type=float, default=8.0, help="seconds to skip at the start (default 8)")
     parser.add_argument("--label", default="", help="name printed in front of the result")
+    parser.add_argument("--extra", nargs="*", default=[], help="more columns to average (e.g. LeafVignette/Draw)")
     args = parser.parse_args()
 
     with open(args.csv, newline="", encoding="utf-8", errors="replace") as f:
@@ -37,6 +38,7 @@ def main():
         print(f"{args.label}: no FrameTime column", file=sys.stderr)
         return 2
     extra = {k: column(header, [k]) for k in ("GameThreadTime", "RenderThreadTime", "GPUTime")}
+    more = {k: column(header, [k]) for k in args.extra}
 
     frames, t = [], 0.0
     for r in rows[1:]:
@@ -62,6 +64,9 @@ def main():
         vals = [float(r[i]) for r in frames if i < len(r) and r[i] not in ("", None)]
         if vals:
             parts.append(f"{k.replace('ThreadTime', '').replace('Time', '')} {statistics.fmean(vals):.1f} ms")
+    for k, i in more.items():
+        vals = [float(r[i]) for r in frames if i is not None and i < len(r) and r[i] not in ("", None)]
+        parts.append(f"{k} {statistics.fmean(vals):.4g} (max {max(vals):.4g})" if vals else f"{k} -")
     print(f"{args.label}: " + ", ".join(parts))
     return 0
 
