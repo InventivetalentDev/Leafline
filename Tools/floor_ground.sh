@@ -3,12 +3,12 @@
 # day-start position, so any SEED works) and, for seed 15161 only, walks out 25 m from the nest in three (fixed Leaf.Goto points). Seed 15161 (the owner's tree), RefShot slot, HUD hidden. Usage: ROOT=<tree> Tools/floor_ground.sh <label> [extra args]
 # Files: Saved/RefShots/<label>-<view>.png
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: floor_ground.sh <label> [extra args]}
 EXTRA=${2:-}
 SEED=${SEED:-15161}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 LOG=$ROOT/Saved/Logs/FloorGround.log
@@ -34,7 +34,8 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" floorground.XXXX)
 sleep 1
-(cd /mnt/c && timeout 400 "$MAIN/Scripts/unreal-lock.sh" floor-ground -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorGround.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 400 "$HERE/Scripts/unreal-lock.sh" floor-ground -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorGround.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" | sort); do
 	[ $i -ge ${#VIEWS[@]} ] && break
