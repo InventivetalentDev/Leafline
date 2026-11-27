@@ -331,13 +331,13 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTune(
 		TEXT("Leaf.Tune"),
-		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
+		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || Args.Num() < 1)
 			{
-				TuneMessage(TEXT("Leaf.Tune <cam|move|input> [Field] [Value] (needs a running game)"));
+				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut> [Field] [Value] (needs a running game)"));
 				return;
 			}
 			const FString Which = Args[0].ToLower();
@@ -358,6 +358,14 @@ namespace
 			else if (Which == TEXT("line")) UseTuning(ALineSystem::Get(World));
 			else if (Which == TEXT("wind")) UseTuning(AWindSystem::Get(World));
 			else if (Which == TEXT("bird")) UseTuning(ABirdSystem::Get(World));
+			else if (Which == TEXT("cut"))
+			{
+				if (ADayDirector* Director = ADayDirector::Get(World))
+				{
+					Type = FCleanCutTuning::StaticStruct();
+					Data = &Director->CleanCut;
+				}
+			}
 			else if (Which == TEXT("look"))
 			{
 				LookOwner = ADayDirector::Get(World);
@@ -375,7 +383,7 @@ namespace
 			}
 			if (!Type || !Data)
 			{
-				TuneMessage(FString::Printf(TEXT("Leaf.Tune: nothing to tune for '%s' (use cam, move or input)"), *Args[0]));
+				TuneMessage(FString::Printf(TEXT("Leaf.Tune: nothing to tune for '%s'"), *Args[0]));
 				return;
 			}
 			auto Print = [&](const FProperty* P)

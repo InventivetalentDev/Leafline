@@ -154,3 +154,15 @@ Assumptions and limits:
 - Scripted lowest cuts plateau before reaching 57.9 m on day 13. Its random 0.3–0.95 sizes and days losing every recruit trip are not the modeled player's choices or expected losses. Strictly rising daily height and exact bough depletion remain unverified.
 
 `python3 Tools/econ_sim.py --check-cpp` validates all four milestone sets, stage defaults, finite supply/trips, deferred moves, continuation, and harvest equivalence. One-tree-off simulation results remain unchanged.
+
+### Clean cuts (27 Nov)
+
+`python3 Tools/econ_sim.py --one-tree --milestones 25,190,335 --richness height --height-scale 40 --clean-rate 0.5` assumes half of scout and recruit cuts earn the 15% bonus. Expected piece value rises 7.5% before purchases. The model uses the game's current milestone sets.
+
+| One-tree mode | End-card day, 0% → 50% clean | Minutes, 0% → 50% clean | Lifetime haul, 0% → 50% clean |
+|---|---:|---:|---:|
+| Recruits, watched harvest | 6 → 6 | 19.38 → 19.38 | 339.81 → 374.69 |
+| Recruits, skipped harvest | 6 → 6 | 17.18 → 17.18 | 339.81 → 374.69 |
+| By hand, per-day richness as in the original by-hand model | 5 → 5 | 18.57 → 18.57 | 95.23 → 102.37 |
+
+The existing milestones stay in place. With the 40 m height curve applied to the by-hand model as well, it already takes 29.80 min at 0% and takes 29.76 min at 50%. The 50% assumption leaves its end-card day at 8.
