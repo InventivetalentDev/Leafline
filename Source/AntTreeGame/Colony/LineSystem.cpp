@@ -163,9 +163,10 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		Rules.Detour = Director->Tuning.ShortcutDetour;
 		FShortRouteStats S;
 		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), *Tree, Rules, L.Route, &S);
-		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; search %.1f ms, %d rounds: %d possible steps, %d tested, %d known before, %d laid, %d refused%s%s)"),
-			L.Number, S.Walked / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.SearchMs, S.Rounds, S.Queued, S.Tests, S.Reused, S.Laid,
-			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
+		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; built in %.1f ms; search %.1f ms, %d rounds: %d possible steps, %d tested, %d known before, %d laid, %d refused%s%s%s)"),
+			L.Number, S.Walked / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.Ms, S.SearchMs, S.Rounds, S.Queued, S.Tests, S.Reused, S.Laid,
+			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bOutOfTime ? TEXT(", out of time") : TEXT(""),
+			S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{

@@ -1727,9 +1727,9 @@ void AAntPawn::StartReturn()
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
 		FShortRouteStats S;
 		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
-		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (search %.1f ms, %d rounds: %d tested, %d known before, %d laid, %d refused%s%s)"), *GetName(),
-			S.Length / 100.0, S.SearchMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
-			S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
+		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (built in %.1f ms; search %.1f ms: steps found in %.1f, tested in %.1f; %d rounds: %d tested, %d known before, %d laid, %d refused%s%s%s)"), *GetName(),
+			S.Length / 100.0, S.Ms, S.SearchMs, S.GraphMs, S.TestMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
+			S.bOutOfTime ? TEXT(", out of time") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{

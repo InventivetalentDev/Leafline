@@ -655,7 +655,8 @@ namespace
 	constexpr double LoopStepReach = 35.0;   // BuildReturnRoute's loop steps (LoopReach)
 	constexpr double StartReach = 30.0;      // the route starts at the walk's point nearest P, at most this far from it
 	constexpr int32 MaxStepsPerPoint = 24;   // straight steps queued per settled point (the ones that save the most)
-	constexpr int32 MaxRounds = 64;          // lazy search rounds; the last uses accepted steps only
+	constexpr int32 MaxRounds = 64;          // lazy search rounds; the last uses accepted steps only (FShortRouteRules::MaxMs
+	                                         // also ends the testing)
 	constexpr int32 MaxScanPerPoint = 1500;  // points looked at per point when finding its steps (laps over one spot)
 
 	uint64 PairKey(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A, B))) << 32) | uint64(uint32(FMath::Max(A, B))); }
@@ -918,6 +919,7 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			for (const FCand& C : Cands) S.Steps.Add({ C.V, C.D });
 		}
 		S.First[N] = S.Steps.Num();
+		St.GraphMs = (FPlatformTime::Seconds() - T0) * 1000.0;
 	}
 	const TArray<int32>& First = S.First;
 	const TArray<FShortSearch::FStep>& Steps = S.Steps;
@@ -1009,13 +1011,18 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			const uint64 Key = PairKey(a, b);
 			if (S.Known.Contains(Key)) continue;
 			++Fresh;
-			if (St.Tests >= Rules.MaxTests)
+			// Out of tests or out of time: this step and every later one count as refused in this call (not remembered), and
+			// the next round is the last, over accepted steps only.
+			const bool bOutOfTime = Rules.MaxMs > 0.f && (FPlatformTime::Seconds() - T0) * 1000.0 > Rules.MaxMs;
+			if (St.Tests >= Rules.MaxTests || bOutOfTime)
 			{
 				St.bCapped = true;
+				St.bOutOfTime |= bOutOfTime;
 				Untestable.Add(Key);
 				continue;
 			}
 			++St.Tests;
+			const double TestT0 = FPlatformTime::Seconds();
 			const FTrailPoint& A = Pts[FMath::Min(a, b)];
 			const FTrailPoint& B = Pts[FMath::Max(a, b)];
 			double Laid = -1.0;
@@ -1032,6 +1039,7 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			}
 			if (Laid < 0.0) ++St.Rejected;
 			S.Known.Add(Key, Laid);
+			St.TestMs += (FPlatformTime::Seconds() - TestT0) * 1000.0;
 		}
 		if (Fresh == 0)
 		{
@@ -1173,8 +1181,8 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 	Finish();
 	if (Stats.Ms > 100.0)
 	{
-		UE_LOG(LogLeafline, Warning, TEXT("Short route: building it took %.1f ms (over 100 ms; %d points on the walk, %d rounds, %d tested)"),
-			Stats.Ms, Pts.Num(), Stats.Rounds, Stats.Tests);
+		UE_LOG(LogLeafline, Warning, TEXT("Short route: building it took %.1f ms (over 100 ms; %d points on the walk, %d rounds, %d tested; steps found in %.1f ms, tested in %.1f ms%s)"),
+			Stats.Ms, Pts.Num(), Stats.Rounds, Stats.Tests, Stats.GraphMs, Stats.TestMs, Stats.bOutOfTime ? TEXT(", out of time") : TEXT(""));
 	}
 }
 
