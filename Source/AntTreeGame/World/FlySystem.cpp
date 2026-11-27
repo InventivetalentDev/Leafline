@@ -126,7 +126,7 @@ void AFlySystem::StartDay()
 	Clock = 0.0;
 	LastShifts = 0; // the director resets its count after this (the first shift is 1)
 	bWasHidden = false;
-	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = 0;
+	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = QuickPasses = 0;
 	bSummaryLogged = false;
 	if (IsActiveToday() && SwarmsToday > 0 && GFlyHintSessionDay < 0) GFlyHintSessionDay = Day;
 	bHintDay = IsActiveToday() && GFlyHintSessionDay == Day;
@@ -202,12 +202,26 @@ double AFlySystem::DistToStretch(const FSwarm& S, const FVector& P) const
 	return FMath::Sqrt(Best);
 }
 
+bool AFlySystem::IsLineBusy(int32 LineIdx) const
+{
+	if (!Lines || !Lines->GetLines().IsValidIndex(LineIdx)) return false;
+	const FColonyLine& L = Lines->GetLines()[LineIdx];
+	return L.IsLive() || L.Assigned > 0 || L.Reserved > 0 || L.bScoutPieceInFlight;
+}
+
 bool AFlySystem::FindStretchOnLine(int32 LineIdx, int32 SkipSlot, FStretchPick& Out) const
 {
-	if (!Lines || !Wind || !Tree || !Lines->GetLines().IsValidIndex(LineIdx)) return false;
-	const FColonyLine& L = Lines->GetLines()[LineIdx];
-	const TArray<FTrailPoint>& R = L.Route;
-	if (R.Num() < 2) return false;
+	if (!Lines || !Lines->GetLines().IsValidIndex(LineIdx)) return false;
+	FStretchPick P = Out;
+	if (!FindStretchOnRoute(Lines->GetLines()[LineIdx].Route, SkipSlot, P)) return false;
+	Out = P;
+	Out.Line = LineIdx;
+	return true;
+}
+
+bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot, FStretchPick& Out) const
+{
+	if (!Wind || !Tree || R.Num() < 2) return false;
 	TArray<double> S;
 	S.SetNumUninitialized(R.Num());
 	S[0] = 0.0;
@@ -256,7 +270,6 @@ bool AFlySystem::FindStretchOnLine(int32 LineIdx, int32 SkipSlot, FStretchPick& 
 		if (!bFound || Mean < Out.Exposure - 1e-5f)
 		{
 			bFound = true;
-			Out.Line = LineIdx;
 			Out.From = Samples[i].Index;
 			Out.To = Samples[i + W].Index;
 			Out.Exposure = Mean;
@@ -274,7 +287,7 @@ bool AFlySystem::FindStretch(int32 LineIdx, int32 SkipSlot, bool bPreferFreeLine
 		bool bFound = false;
 		for (int32 i = 0; i < Lines->GetLines().Num(); ++i)
 		{
-			if (!Lines->GetLines()[i].IsLive()) continue;
+			if (!IsLineBusy(i)) continue;
 			if (Pass == 0)
 			{
 				bool bTaken = false;
@@ -300,7 +313,7 @@ int32 AFlySystem::BusiestLiveLine(int32 SkipSlot) const
 	TArray<int32> Order;
 	for (int32 i = 0; i < Lines->GetLines().Num(); ++i)
 	{
-		if (Lines->GetLines()[i].IsLive()) Order.Add(i);
+		if (IsLineBusy(i)) Order.Add(i);
 	}
 	const TArray<FColonyLine>& All = Lines->GetLines();
 	Order.StableSort([&All](int32 A, int32 B)
@@ -514,6 +527,39 @@ void AFlySystem::LogTrailExposure(int32 LineNumber) const
 	}
 }
 
+void AFlySystem::DebugRouteTest(float Deg) const
+{
+	if (!Tree || !Wind) return;
+	// A straight climb: points every 10 cm up the trunk's face at Deg from windward, each projected onto the walking field.
+	const FTreeField& Field = Tree->GetField();
+	const FVector Base = Tree->GetSkeleton().TrunkBase;
+	const FVector Side = FRotator(0.f, Deg, 0.f).RotateVector(-Wind->GetDirection().GetSafeNormal2D());
+	TArray<FTrailPoint> Route;
+	for (float Z = 200.f; Z <= 3200.f; Z += 10.f)
+	{
+		FTrailPoint T;
+		T.Pos = Base + FVector(0.0, 0.0, Z) + Side * 1100.0;
+		T.Normal = Side;
+		if (!Field.Project(T.Pos, T.Normal, 1.5f)) continue;
+		Route.Add(T);
+	}
+	int32 Bands[3] = { 0, 0, 0 };
+	float Min = 1.f, Max = 0.f;
+	for (int32 k = 0; k < Route.Num(); k += 5)
+	{
+		const float E = Wind->GetExposure(Route[k].Pos, Route[k].Normal);
+		Min = FMath::Min(Min, E);
+		Max = FMath::Max(Max, E);
+		++Bands[E < 0.25f ? 0 : (E < 0.6f ? 1 : 2)];
+	}
+	FStretchPick P;
+	const bool bFound = FindStretchOnRoute(Route, INDEX_NONE, P);
+	UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesRedTest %.0f deg from windward: a %d-point climb up the trunk (2 to 32 m), exposure every 50 cm min %.2f, max %.2f; sheltered %d, partly %d, exposed %d -> %s"),
+		Deg, Route.Num(), Min, Max, Bands[0], Bands[1], Bands[2],
+		bFound ? *FString::Printf(TEXT("a swarm would settle at %.1f m up (exposure %.2f)"), (Route[(P.From + P.To) / 2].Pos.Z - Base.Z) / 100.0, P.Exposure)
+		: TEXT("no swarm (no 3 m stretch under the exposure limit)"));
+}
+
 void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
 {
 	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
@@ -661,8 +707,8 @@ void AFlySystem::DoRequest()
 void AFlySystem::LogDaySummary()
 {
 	bSummaryLogged = true;
-	UE_LOG(LogLeafline, Log, TEXT("Flies: day %d summary: %d swarm placements, %d scattered, %d pieces dropped (%d recruits', %d scouts'), %d guarded pieces passed, %d laden ants passed while a gust hid the swarm"),
-		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses, HiddenPasses);
+	UE_LOG(LogLeafline, Log, TEXT("Flies: day %d summary: %d swarm placements, %d scattered, %d pieces dropped (%d recruits', %d scouts'), %d guarded pieces passed, %d laden ants passed while a gust hid the swarm, %d passed through in time"),
+		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses, HiddenPasses, QuickPasses);
 }
 
 void AFlySystem::LogInfo() const
@@ -727,7 +773,7 @@ void AFlySystem::Advance(float Dt)
 			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d re-forms at %s (test swarm)"), i, *S.Center.ToCompactString());
 		}
 		else if (S.State == ESwarmState::Scattered && Clock + 1e-6 >= S.Until) ReForm(i, TEXT("re-forms after scattering"));
-		else if (S.State == ESwarmState::Present && !S.bFixed && (!Lines || !Lines->GetLines().IsValidIndex(S.Line) || !Lines->GetLines()[S.Line].IsLive()))
+		else if (S.State == ESwarmState::Present && !S.bFixed && !IsLineBusy(S.Line))
 		{
 			ReForm(i, TEXT("its trail ran dry"));
 		}
@@ -816,6 +862,14 @@ void AFlySystem::Advance(float Dt)
 		UE_LOG(LogLeafline, Log, TEXT("Flies: %s drops its piece (%.1f) after %.1f s in the swarm on Trail %d, at %s (cause Flies)"),
 			*Describe(A), A->GetCarriedValue(), T, Number, *P.ToCompactString());
 		A->BlowOff(0.f, 0.f, Swarms[In].Exposure, EBlowOffCause::Flies);
+	}
+	// Laden ants that came out the other side with their piece: how long they were inside (balance tests).
+	for (const TPair<TWeakObjectPtr<AAntPawn>, float>& D : Dwell)
+	{
+		const AAntPawn* A = D.Key.Get();
+		if (!A || Next.Contains(D.Key) || !A->IsCarrying() || IsGuarded(A)) continue;
+		++QuickPasses;
+		UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes through a swarm with its piece in %.2f s"), *Describe(A), D.Value);
 	}
 	Dwell = MoveTemp(Next);
 }

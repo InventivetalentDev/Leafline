@@ -22,7 +22,7 @@ WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
 MODE=${1:?usage: n3_flies_test.sh <pester|firstday|shots|megajam> [label]}
 LABEL=${2:-t}
-SLOT=N3Test
+SLOT=N3Test-$MODE
 CMDS=""
 NAMES=()
 add() { CMDS="$CMDS${CMDS:+,}Leaf.Delay $1 $2"; }
@@ -30,42 +30,46 @@ shot() { add "$1" "HighResShot ${SHOTRES:-1920x1080}"; NAMES+=("$2"); }
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.Tune flies bFlies True"
 case "$MODE" in
 pester)
-	CMDS="$FRESH,Leaf.Tune flies bGuards False,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.StartDay 1"
+	CMDS="$FRESH,Leaf.Tune flies bGuards False,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Pool 6,Leaf.StartDay 1"
 	# Test 1a: a swarm on trail 1 in still air; the scout walking home and the recruits come back through it.
-	add 3 "Leaf.TestLines 1 0.6 sheltered 7"
+	add 3 "Leaf.TestLines 2 0.4 sheltered 7"
 	add 4 "Leaf.FliesNow 1"
 	add 5 "Leaf.FliesInfo trail"
-	# Test 2: the controlled ant (the next scout) put 4 m nest-side of the swarm on its trail rides up through it.
-	add 100 "Leaf.FliesGoto 4 0 aim"
-	add 101 "Leaf.Hold follow 6"
-	add 165 "Leaf.FliesInfo"
-	# Test 1b: a gust held 400 s (too weak to blow anyone off): the swarm is gone, laden recruits pass.
-	add 167 "Leaf.Tune wind HoldMin 400"
-	add 167 "Leaf.Tune wind HoldMax 400"
-	add 167 "Leaf.Tune wind PeakForceDay1 0.01"
-	add 168 "Leaf.Gust 1"
-	add 300 "Leaf.FliesInfo"
-	# Test 1c: a new colony with Guards 3 (every recruit trip guarded, and the scouts' pieces).
-	add 302 "Leaf.ResetSave"
-	add 304 "Leaf.Give 400"
-	add 305 "Leaf.Buy 5"
-	add 306 "Leaf.Buy 5"
-	add 307 "Leaf.Buy 5"
-	add 308 "Leaf.Upgrades"
-	add 309 "Leaf.Tune flies bGuards True"
-	add 309 "Leaf.Tune wind HoldMin 2.5"
-	add 309 "Leaf.Tune wind HoldMax 4"
-	add 309 "Leaf.Tune wind PeakForceDay1 0.22"
-	add 310 "Leaf.StartDay 1"
-	add 313 "Leaf.TestLines 1 0.6 sheltered 7"
-	add 314 "Leaf.FliesNow 1"
-	# Test 3: lines laid to leaves on the exposed side: their exposure along the route, and whether a swarm takes them.
-	add 395 "Leaf.TestLines 2 0.6 exposed 7"
-	add 397 "Leaf.FliesInfo trail"
-	add 398 "Leaf.FliesNow 2"
-	add 400 "Leaf.FliesNow 3"
-	add 402 "Leaf.FliesInfo"
-	T=410
+	add 95 "Leaf.FliesInfo"
+	# Test 2: a swarm on trail 2; the controlled ant, put 4 m nest-side of it on the trail, rides up through it.
+	add 100 "Leaf.FliesNow 2"
+	add 101 "Leaf.FliesGoto 4 0 aim"
+	add 102 "Leaf.Hold follow 6"
+	# A new line (the controlled scout lays it) for the re-form 60 s after the scatter, then test 1b: a gust held 400 s
+	# (too weak to blow anyone off) hides the swarm and the laden recruits pass.
+	add 158 "Leaf.TestLines 1 0.4 sheltered 3"
+	add 166 "Leaf.FliesInfo"
+	add 168 "Leaf.Tune wind HoldMin 400"
+	add 168 "Leaf.Tune wind HoldMax 400"
+	add 168 "Leaf.Tune wind PeakForceDay1 0.01"
+	add 170 "Leaf.Gust 1"
+	add 290 "Leaf.FliesInfo"
+	# Test 1c: a new colony buys Guards 3 at a recap (every recruit trip and the scouts' pieces guarded).
+	add 295 "Leaf.ResetSave"
+	add 296 "Leaf.Tune wind HoldMin 2.5"
+	add 296 "Leaf.Tune wind HoldMax 4"
+	add 296 "Leaf.Tune wind PeakForceDay1 0.22"
+	add 297 "Leaf.Give 400"
+	add 298 "Leaf.AutoPlay 1 3 skip"
+	add 325 "Leaf.Buy 5"
+	add 326 "Leaf.Buy 5"
+	add 327 "Leaf.Buy 5"
+	add 328 "Leaf.Upgrades"
+	add 329 "Leaf.Tune flies bGuards True"
+	add 330 "Leaf.StartDay 1"
+	add 333 "Leaf.TestLines 2 0.4 sheltered 7"
+	add 334 "Leaf.FliesNow 1"
+	# Test 3: the stretch rule on a straight climb up the red (windward) face, the flank and the lee; the real trails' profiles.
+	add 415 "Leaf.FliesRedTest 0"
+	add 416 "Leaf.FliesRedTest 90"
+	add 417 "Leaf.FliesRedTest 180"
+	add 418 "Leaf.FliesInfo trail"
+	T=425
 	;;
 firstday)
 	CMDS="$FRESH,Leaf.Tune flies bGuards True,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Cues 0,Leaf.StartDay 1"

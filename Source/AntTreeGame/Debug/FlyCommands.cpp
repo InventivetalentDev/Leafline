@@ -47,6 +47,14 @@ namespace
 			if (Args.Num() > 0 && Args[0].Equals(TEXT("trail"), ESearchCase::IgnoreCase)) F->LogTrailExposure(Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0);
 		}));
 
+	FAutoConsoleCommandWithWorldAndArgs CmdFliesRedTest(
+		TEXT("Leaf.FliesRedTest"),
+		TEXT("Leaf.FliesRedTest [deg]: run the swarm's stretch rule on a straight climb up the trunk that many degrees round from its windward side (0, default: the red face; 180 the lee), 2 to 32 m, and log its exposure profile and whether a swarm would settle there."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (AFlySystem* F = FliesOf(World)) F->DebugRouteTest(Args.Num() > 0 ? FCString::Atof(*Args[0]) : 0.f);
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdFliesGoto(
 		TEXT("Leaf.FliesGoto"),
 		TEXT("Leaf.FliesGoto [metres] [swarm] [aim]: put the controlled ant on the swarm's trail that many metres (default 4) on the nest side of its stretch, facing up the trail; 'aim' turns the camera to the swarm (scatter tests, screenshots)."),

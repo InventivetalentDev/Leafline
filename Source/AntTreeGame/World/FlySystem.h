@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Colony/ColonyTypes.h"
 #include "FlySystem.generated.h"
 
 class ATreeActor;
@@ -135,6 +136,9 @@ public:
 	void DebugGoto(int32 Slot, float Metres, bool bAim);
 	/** Log a trail's exposure along its route (min, max, share in each band; Leaf.FliesInfo trail). */
 	void LogTrailExposure(int32 LineNumber) const;
+	/** Leaf.FliesRedTest: the stretch rule on a straight climb up the trunk Deg round from its windward side (0 windward,
+	 *  the red face; 180 the lee), from 2 m to 32 m: logs the exposure profile and whether a swarm would settle. */
+	void DebugRouteTest(float Deg) const;
 	/** Leaf.FliesInfo. */
 	void LogInfo() const;
 
@@ -205,6 +209,12 @@ private:
 	/** Best stretch on one line (or every live line when Line is INDEX_NONE); skips stretches near other swarms. */
 	bool FindStretch(int32 Line, int32 SkipSlot, bool bPreferFreeLines, FStretchPick& Out) const;
 	bool FindStretchOnLine(int32 Line, int32 SkipSlot, FStretchPick& Out) const;
+	/** The stretch rule on any route (nest first): the lowest mean exposure window under MaxExposure, MinFromNest and
+	 *  MinFromPatch from its ends, above MinHeight, away from other swarms. Out.Line is left as it is. */
+	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	/** A line still in use: pieces left, a recruit out on it (walking out, cutting or coming home), or the scout's piece
+	 *  on its way home. A swarm leaves a line only when this ends ("its trail ran dry"). */
+	bool IsLineBusy(int32 Line) const;
 	/** The live line with the most recruits on it (more pieces left, then the lower number, on ties). */
 	int32 BusiestLiveLine(int32 SkipSlot) const;
 	void Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why);
@@ -256,6 +266,7 @@ private:
 	int32 RecruitPiecesDropped = 0;
 	int32 GuardedPasses = 0;
 	int32 HiddenPasses = 0;
+	int32 QuickPasses = 0;
 	bool bSummaryLogged = false;
 	bool bRequest = false;
 	int32 RequestLine = 0;
