@@ -147,7 +147,9 @@ public:
 	/** Size-based mass: what slows the ant and tires it. */
 	float GetCarriedMass() const { return CarriedMass; }
 	/** What the colony is credited on delivery: mass times richness and the cut bonus. */
-	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * CarriedRichness * CarriedCutMultiplier : 0.f; }
+	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * GetCarriedValueMultiplier() : 0.f; }
+	/** Richness times the clean-cut bonus (the bonus only while clean cuts are on): what the HUD shows beside the weight. */
+	float GetCarriedValueMultiplier() const;
 	float GetCarriedRichness() const { return CarriedRichness; }
 	/** The last piece this ant cut (invalid until it cuts one). */
 	const FAntCutRecord& GetLastCut() const { return LastCut; }

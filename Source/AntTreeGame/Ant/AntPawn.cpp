@@ -436,7 +436,20 @@ void AAntPawn::UpdateCutting(float Dt)
 	}
 	else if (bCutHeld && IsPlayerControlled())
 	{
+		const float OldSize = CutSize;
 		CutSize = FMath::Min(CutCap, CutSize + Cut.CutRate * CutRateMultiplier * Dt);
+		// A long frame (a hitch, or a fast cut at high Mandibles) must not jump over a whole vein window: stop this
+		// frame's growth inside the first window the step would skip, so it lights for at least one frame.
+		FCutVeinWindows Windows;
+		GetCutVeinWindows(Windows);
+		for (const FCutVeinWindow& Window : Windows)
+		{
+			if (Window.Start > OldSize && Window.End < CutSize)
+			{
+				CutSize = Window.Center;
+				break;
+			}
+		}
 	}
 	else
 	{
@@ -478,9 +491,18 @@ void AAntPawn::GetCutVeinWindows(FCutVeinWindows& Out) const
 	BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, CuttingLeaf, Cap, Out);
 }
 
+float AAntPawn::GetCarriedValueMultiplier() const
+{
+	// A clean piece cut before the switch went off is credited without the bonus, like every piece after it.
+	const ADayDirector* Director = ADayDirector::Get(this);
+	const bool bCleanOn = Director && Director->CleanCut.bCleanCut;
+	return CarriedRichness * (bCleanOn ? CarriedCutMultiplier : 1.f);
+}
+
 float AAntPawn::GetCutFlashAlpha() const
 {
-	if (CutFlash.Leaf == INDEX_NONE || !GetWorld()) return 0.f;
+	const ADayDirector* Director = ADayDirector::Get(this);
+	if (CutFlash.Leaf == INDEX_NONE || !GetWorld() || !Director || !Director->CleanCut.bCleanCut) return 0.f;
 	return float(FMath::Clamp((CutFlash.EndsAt - GetWorld()->GetTimeSeconds()) / CleanCutFlashSeconds, 0.0, 1.0));
 }
 

@@ -872,10 +872,10 @@ void ALeaflineHUD::DrawCarry(const AAntPawn* Ant, float Scale)
 	const float X = (Style.Edge + Style.Padding) * Scale, Y = (Style.Edge + Style.Padding + 84.f) * Scale;
 	const FString CarryText = Ant->IsCarrying() ? FString::Printf(TEXT("Carrying %.1f"), Ant->GetCarriedMass()) : FString(TEXT("Carrying nothing"));
 	DrawTextAt(CarryText, X, Y, TextColor, SecondaryText(Scale), GEngine->GetMediumFont());
-	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedRichness()))
+	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
 	{
 		const float MX = X + MeasureText(CarryText, GEngine->GetMediumFont(), SecondaryText(Scale)).X + 6.f * Scale;
-		DrawTextAt(MultiplierText(Ant->GetCarriedRichness()), MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
+		DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
 	}
 	const float W = 440.f * Scale, H = Style.Bar * Scale, BY = Y + Style.Row * Scale;
 	DrawRect(Style.Track, X, BY, W, H);
@@ -1283,7 +1283,7 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	const bool bBirdRow = Bird && Bird->IsBirdOn() && Bird->IsActiveToday();
 	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
-	if (D->CleanCut.bCleanCut) Rows.Add(FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
+	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
@@ -1992,9 +1992,9 @@ void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
 		DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * (0.6f + 0.4f * Size01), Style.Leaf, FMath::Sin(Now * 2.f * PI * 0.7f) * 8.f);
 		const FString Weight = FString::Printf(TEXT("%.1f"), Ant->GetCarriedMass());
 		DrawTextAt(Weight, TextX, Y, TextColor, SecondaryText(Scale), Font);
-		if (ShowsMultiplier(Ant->GetCarriedRichness()))
+		if (ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
 		{
-			DrawTextAt(MultiplierText(Ant->GetCarriedRichness()), TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale, Y + 2.f * Scale,
+			DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale, Y + 2.f * Scale,
 				Style.Rich, MultiplierTextScale(Scale), Font);
 		}
 	}

@@ -356,7 +356,18 @@ void FLeafSet::FindCutVeinSizes(int32 Index, float MinSize, float Cap, float Min
 				const float U = (FirstVein + Vein + 5.f * V) / 9.f;
 				if (U <= 0.f || U >= 1.f) continue;
 				const FVector2f Point(Leaf.Length * U, Across);
-				const float Edge = CutEdgeAcross(Leaf, Point.X, FMath::Sign(Across) * Leaf.HalfWidthAt(Point.X));
+				// The rendered blade joins edge points at LeafSegments steps along the leaf with straight lines (the
+				// ends sit on the midrib), so test against that outline, not the continuous one: a vein the mesh no
+				// longer shows must not get a tick.
+				const float SegPos = U * LeafSegments;
+				const int32 K0 = FMath::Clamp(FMath::FloorToInt(SegPos), 0, LeafSegments - 1);
+				auto MeshEdge = [&](int32 K)
+				{
+					if (K <= 0 || K >= LeafSegments) return 0.f;
+					const float Along = Leaf.Length * K / LeafSegments;
+					return CutEdgeAcross(Leaf, Along, FMath::Sign(Across) * Leaf.HalfWidthAt(Along));
+				};
+				const float Edge = FMath::Lerp(MeshEdge(K0), MeshEdge(K0 + 1), SegPos - K0);
 				if (FMath::Abs(Across) > FMath::Abs(Edge)) continue;
 
 				const float Size = ((Point - Center).Size() - Radius) / RadiusPerSize;
