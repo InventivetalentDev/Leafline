@@ -1174,6 +1174,7 @@ namespace
 		if ((K % 2) == 1 && L)
 		{
 			LeafDebug::HoldGrip = 600.f; // released by the scheduled command, half a sim second after the pass
+			Ant->DebugGripNow(true);     // in this fixed step (review item 6), not on the next player tick
 			L->ScheduleAtSim(L->GetSimTime() + SecondsToPass + 0.5, TEXT("Leaf.Hold grip 0"));
 			UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d grips at the bird's call (dive %d at it), until 0.5 s after the pass"), Ant->GetWorkerIndex(), K);
 		}

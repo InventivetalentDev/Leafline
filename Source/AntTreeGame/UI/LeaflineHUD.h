@@ -8,6 +8,7 @@
 class AAntPawn;
 class ADayDirector;
 class ALineSystem;
+class ABirdSystem;
 
 /** Canvas HUD: stamina, carried load, worker pips, cut arc, context prompts and the end-of-day recap. */
 UCLASS()
@@ -160,6 +161,11 @@ private:
 	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
 	 *  nothing drawn. */
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
+	/** The bird's three hints (overseer, 28 Nov), each once a game session at its moment: a, the first bird day when it
+	 *  first circles; b, the first dive at the player's ant or the first shift prompt for a hunted scout; c, the first day
+	 *  after hint a's that it watches yesterday's lines, when it circles. bBlocked (a goal shows) neither starts a nor c
+	 *  nor draws. True: a hint was drawn. */
+	bool DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
 
 	int32 BannerShift = -1;
 	int32 BannerDay = -1;

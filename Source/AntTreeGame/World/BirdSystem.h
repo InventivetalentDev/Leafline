@@ -101,6 +101,16 @@ struct FBirdTuning
 	 *  Leaf.BirdCover sweep with no bark facing down reachable. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bDiveFromAbove = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float MinDiveAngle = 40.f;
+	/** Review fix (28 Nov, Leaf.Tune bird bCoverAtPass): one cover rule wherever the bird decides. An ant or a dropped piece
+	 *  can be hit only if the bird's way in reaches the bark where it is now, by the test that picks targets
+	 *  (IsWayInClear): at the pick, at every re-check during the dive, at the pass for the target and for each neighbour
+	 *  within HitRadius, and before the bird turns to a piece dropped mid-dive. Off: the re-check tests only the old
+	 *  corridor, the pass only exposure and grip, and a dropped piece turns the bird however it lies (before 28 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bCoverAtPass = true;
+	/** Review fix (28 Nov, Leaf.Tune bird bWideApproach): when none of the usual ways in is clear, try a few more headings
+	 *  inside the allowed cone (30 and 60 degrees either side, three elevations), so a limb overhead that blocks the one
+	 *  heading left on bark facing straight upwind does not hide an ant all shift. Off: the usual six only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bWideApproach = true;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -146,8 +156,8 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float PassVolume = 0.8f;
 };
 
-/** What a pass did to one ant. */
-enum class EBirdOutcome : uint8 { Knocked, Held, Missed, Gone };
+/** What a pass did to one ant. Covered: the bird's way in does not reach its bark (bCoverAtPass). */
+enum class EBirdOutcome : uint8 { Knocked, Held, Missed, Gone, Covered };
 
 /** A piece dropped on the bark (tier 2). */
 struct FBirdBait
@@ -219,6 +229,11 @@ public:
 	/** The hint: on the first bird day, and also on the first bird day of this game session (display only: a save that is
 	 *  past its first bird day still sees the hint once; the swoop budget does not change). */
 	bool ShouldShowHint() const { return IsPresent() && (bFirstBirdDay || bHintDay); }
+	/** Today is the first bird day, or the first bird day of this game session (the hints' day; display only). */
+	bool IsHintDay() const { return bActiveToday && (bFirstBirdDay || bHintDay); }
+	/** The watched group's height band within today's leafy range, in thirds: 0 the low boughs, 1 the middle boughs, 2 the
+	 *  top; -1 without an area (the HUD's bird line while it circles). */
+	int32 GetHuntBand() const;
 	/** Pieces the bird knocked off today (all ants), and how many of those were recruits' (they also count as recruit losses). */
 	int32 GetPiecesTaken() const { return PiecesTaken; }
 	int32 GetRecruitPiecesTaken() const { return RecruitPiecesTaken; }
@@ -261,6 +276,11 @@ public:
 	/** Leaf.BirdCover try: the Index-th sampled bark point of a kind ("under", "flank", "lee", "windward", "top") on a
 	 *  bough or twig ("lee" and "windward": the trunk), with its normal and the branch direction. False if none was found. */
 	bool FindCoverSpot(const FString& Kind, int32 Index, int32 InSeed, FVector& OutPos, FVector& OutNormal, FVector& OutAlong) const;
+	/** The cover rule's tests (Leaf.BirdCover round|neighbour|baitunder): the Index-th bough or twig spot where the windward
+	 *  side (exposed, with a way in) and the windward underside 100 cm or less away (exposed, so exposure alone would let
+	 *  the bird hit it) differ: the side's way in still has a clear corridor from the underside's pass point (the old
+	 *  re-check passes) but does not reach the underside's bark (the cover rule fails). Logs both. */
+	bool FindRoundSpots(int32 Index, int32 InSeed, FVector& OutSide, FVector& OutSideN, FVector& OutUnder, FVector& OutUnderN, FVector& OutAlong) const;
 
 	static ABirdSystem* Get(const UObject* WorldContext);
 
@@ -277,6 +297,12 @@ private:
 	/** The pass point and the approach corridor toward it (sim): chosen at the dive's start, checked as the target moves. */
 	void ChooseApproach();
 	bool IsCorridorClear(const FVector& PassPoint, const FVector& Dir) const;
+	/** The cover rule's one test for a way in Dir to bark at T (normal N), pulling up Gap out: the bark faces it (it leaves
+	 *  the bark at 81 degrees or less from the normal), it comes from at least MinDiveAngle above the horizon with
+	 *  bDiveFromAbove, and its corridor from the pass point is clear of wood. */
+	bool IsWayInClear(const FVector& T, const FVector& N, float Gap, const FVector& Dir) const;
+	/** sin(MinDiveAngle). */
+	float MinDiveZ() const;
 	FVector PassPoint() const;
 	EBirdOutcome TestAnt(AAntPawn* Ant, float& OutExposure);
 	/** Laden ants a gust could blow off, scouts by roster index then recruits by pool index (a fixed order). */
@@ -403,6 +429,9 @@ private:
 	TArray<int32> AreaBranches;
 	FBox AreaBox = FBox(ForceInit);
 	FVector AreaMid = FVector::ZeroVector;
+	/** Lowest and highest leaf base on today's tree (cm), for GetHuntBand; set at StartDay. */
+	float LeafLowZ = 0.f;
+	float LeafTopZ = 0.f;
 	/** Today's dives at ants inside the watched area and elsewhere (the day summary). */
 	int32 DivesInArea = 0;
 	int32 DivesOutside = 0;

@@ -275,6 +275,9 @@ public:
 	/** Shift to any ant (FDayTuning::bShiftWalksOn): a scout walking home that the player watches grips where it stands
 	 *  while the grip is held, keeping its route; let go, it walks on home along it. */
 	void PauseReturnForGrip();
+	/** Debug (AutoPlay holdgrip50): hold or let go of grip now, from a fixed step, instead of on the next player tick. The
+	 *  controller's held input takes over on its next tick. Only for the controlled ant. */
+	void DebugGripNow(bool bOn);
 	bool IsGripPausedReturn() const { return bGripPausedReturn; }
 	/** Taken over while so held: the grip is the player's from now on (letting go leaves it standing). */
 	void EndReturnPause() { bGripPausedReturn = false; }
