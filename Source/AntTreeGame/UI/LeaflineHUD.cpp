@@ -1200,7 +1200,10 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
 		const bool bCanDrop = Bird && Bird->CanDrop(Ant);
+		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it.
+		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		if (S == EAntState::Falling) Prompt = TEXT("Blown off! The piece is lost");
+		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		else if (Bird && Bird->IsDivingAt(Ant) && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
@@ -1223,6 +1226,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (D && S == EAntState::Walking && M && D->IsNearNest(M->GetSurfacePosition()) && D->GetWorkerState(Ant->GetWorkerIndex()) == EWorkerState::Out && Ant->GetPathIndex() != INDEX_NONE && D->GetTrails() && D->GetTrails()->GetPoints(Ant->GetPathIndex()).Num() > 30)
 			Prompt = TEXT("{Send}: end this worker's trip");
 		else if (S == EAntState::Riding) Prompt = TEXT("Riding the trail.   Move to step off");
+		else if (D && S == EAntState::Walking && D->CanSendOnEmpty(Ant)) Prompt = TEXT("{Send}: send it on home");
 		else if (Ant->IsTrailInReach()) Prompt = TEXT("Hold {Follow}: ride the trail");
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)

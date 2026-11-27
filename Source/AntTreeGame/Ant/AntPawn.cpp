@@ -899,6 +899,10 @@ void AAntPawn::DropCarried()
 	ReattachFragment();
 	ClearFragment();
 	LastCut = FAntCutRecord(); // dropping makes no line; the next cut is the one a send-home builds from
+	if (!bRecruit)
+	{
+		if (ADayDirector* D = GetDirector()) D->OnScoutDroppedPiece(this);
+	}
 }
 
 void AAntPawn::UpdateSounds()
