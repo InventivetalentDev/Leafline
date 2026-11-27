@@ -26,18 +26,19 @@ STEPS=(
 VIEWS=()
 if [ "$MODE" = close ]; then
 	# The ant stands from about 2 s (after the day card), the idle fades in at about 4 s; the first event 3 s later (a
-	# groom, about 7 to 10.2 s), the next 3 s after it (a head turn, about 13.3 to 15.9 s), then no more events (times
-	# measured on 27 Nov; they shift with the day start by up to a second). Then a grip (no idle) and the laden ant on
+	# groom, about 7 to 10.2 s), the next as soon as it ends (events are 3 s apart start to start here; a head turn,
+	# about 10.2 to 12.8 s), then no more events (times measured on 27 Nov; they shift with the day start by up to a
+	# second). Then a grip (no idle) and the laden ant on
 	# the trunk during an orbit (head level, antennae moving). The cut (no idle) shows in the trace.
 	STEPS+=("0.7|Leaf.Tune cam BoomLength 30" "0.8|Leaf.Tune idle EventMinSeconds 3" "0.9|Leaf.Tune idle EventMaxSeconds 3.01"
 	 "1|Leaf.Tune idle GroomShare 1" "1.1|Leaf.AntIdle spawn 2" "1.2|Leaf.AntIdle log 45" "1.5|Leaf.AntIdle"
 	 "3|Leaf.Aim trunk -35" "5.5|HighResShot 1" "7.6|HighResShot 1" "8.2|HighResShot 1" "8.8|HighResShot 1" "9.4|HighResShot 1"
-	 "11|Leaf.Tune idle GroomShare 0" "14|HighResShot 1" "14.3|Leaf.Tune idle EventMinSeconds 100"
-	 "14.4|Leaf.Tune idle EventMaxSeconds 101" "14.6|HighResShot 1" "15.2|HighResShot 1"
+	 "8.5|Leaf.Tune idle GroomShare 0" "8.6|Leaf.Tune idle EventMinSeconds 100" "8.7|Leaf.Tune idle EventMaxSeconds 101"
+	 "11|HighResShot 1" "11.6|HighResShot 1" "12.2|HighResShot 1"
 	 "17|Leaf.Hold grip 5" "19|HighResShot 1" "21|HighResShot 1" "24.5|HighResShot 1"
 	 "26|Leaf.Teleport 0 0.05" "26.5|Leaf.Carry 0.5" "27|Leaf.Shot orbit 12" "31|HighResShot 1" "33.5|HighResShot 1" "36|HighResShot 1"
 	 "40|Leaf.AntIdle" "41|Leaf.QuitAfter 1")
-	VIEWS=(idle-5.5s groom-7.6s groom-8.2s groom-8.8s groom-9.4s turn-14s turn-14.6s turn-15.2s grip-19s grip-21s after-grip-24.5s
+	VIEWS=(idle-5.5s groom-7.6s groom-8.2s groom-8.8s groom-9.4s turn-11s turn-11.6s turn-12.2s grip-19s grip-21s after-grip-24.5s
 	 laden-orbit-31s laden-orbit-33.5s laden-orbit-36s)
 else
 	STEPS+=("0.7|Leaf.Tune cam BoomLength 60" "1|Leaf.AntIdle spawn 2" "1.2|Leaf.AntIdle log 60" "1.5|Leaf.AntIdle")

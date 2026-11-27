@@ -21,6 +21,13 @@ namespace
 
 	constexpr int32 ExposureSpotSides = 8;
 	constexpr int32 ExposureMaxRingPoints = 1024;
+	/** A shelter knot's ring on the map: segments, inner and outer edge as fractions of the hollow's oval, lift (cm) above
+	 *  the spots, and how much brighter than the sheltered dots (the material is unlit). */
+	constexpr int32 KnotRingSegments = 28;
+	constexpr double KnotRingInner = 0.9;
+	constexpr double KnotRingOuter = 1.14;
+	constexpr double KnotRingLift = 0.6;
+	constexpr float KnotRingGain = 1.7f;
 
 	/** A unit vector perpendicular to T. */
 	FVector ExposurePerpendicular(const FVector& T)
@@ -180,6 +187,7 @@ void AExposureOverlay::Tick(float DeltaTime)
 		Key.Seed = Tree->GetSeed();
 		Key.Branches = Tree->GetSkeleton().Branches.Num();
 		Key.Leaves = Tree->GetLeaves().Num();
+		Key.Knots = Tree->GetKnots().Num();
 
 		if (Key != TreeKey && bSampled)
 		{
@@ -539,7 +547,17 @@ void AExposureOverlay::RebuildMesh()
 	for (const FSpot& S : Spots) NumValued += S.Band >= 0 ? 1 : 0;
 	MeshVerts.Reset(NumValued * (ExposureSpotSides + 1));
 	MeshColors.Reset(NumValued * (ExposureSpotSides + 1));
-	if (NumValued == 0)
+	// Shelter knots within the map's reach (none when knots are off).
+	TArray<const FTreeKnot*, TInlineAllocator<8>> RingKnots;
+	if (const ATreeActor* KnotTree = TreeRef.Get())
+	{
+		const double R2 = FMath::Square((double)Tuning.Radius);
+		for (const FTreeKnot& K : KnotTree->GetKnots())
+		{
+			if (FVector::DistSquared(K.Center, SampleCentre) <= R2) RingKnots.Add(&K);
+		}
+	}
+	if (NumValued == 0 && RingKnots.Num() == 0)
 	{
 		Mesh->ClearAllMeshSections();
 		return;
@@ -595,6 +613,41 @@ void AExposureOverlay::RebuildMesh()
 			const int32 I2 = Base + 1 + (j + 1) % ExposureSpotSides;
 			if (bFlip) Tris.Append({ Base, I2, I1 });
 			else Tris.Append({ Base, I1, I2 });
+		}
+	}
+
+	// Knot rings: round the edge of the hollow (the safe zone), brighter than the sheltered dots.
+	FLinearColor RingColor = BandColor(0) * KnotRingGain;
+	RingColor.A = FMath::Min(1.f, Alpha * 1.15f);
+	for (const FTreeKnot* K : RingKnots)
+	{
+		const FVector Centre = K->Center + K->Normal * (Tuning.Lift + KnotRingLift);
+		const double AlongR = K->Radius * K->Aspect, SideR = K->Radius;
+		const FProcMeshTangent Tangent(K->Along, false);
+		const int32 Base = MeshVerts.Num();
+		for (int32 j = 0; j < KnotRingSegments; ++j)
+		{
+			const double Angle = 2.0 * PI * j / KnotRingSegments;
+			const FVector Offset = K->Along * (FMath::Cos(Angle) * AlongR) + K->Side * (FMath::Sin(Angle) * SideR);
+			MeshVerts.Add(Centre + Offset * KnotRingInner);
+			MeshVerts.Add(Centre + Offset * KnotRingOuter);
+			UV.Add(FVector2D(-1.0, 0.0));
+			UV.Add(FVector2D(1.0, 0.0));
+			for (int32 e = 0; e < 2; ++e)
+			{
+				Normals.Add(K->Normal);
+				Tangents.Add(Tangent);
+				MeshColors.Add(RingColor);
+			}
+		}
+		const FVector Cross = FVector::CrossProduct(MeshVerts[Base + 1] - MeshVerts[Base], MeshVerts[Base + 2] - MeshVerts[Base]);
+		const bool bFlip = FVector::DotProduct(Cross, K->Normal) > 0.0;
+		for (int32 j = 0; j < KnotRingSegments; ++j)
+		{
+			const int32 I0 = Base + 2 * j, O0 = I0 + 1;
+			const int32 I1 = Base + 2 * ((j + 1) % KnotRingSegments), O1 = I1 + 1;
+			if (bFlip) Tris.Append({ I0, I1, O0, O0, I1, O1 });
+			else Tris.Append({ I0, O0, I1, O0, O1, I1 });
 		}
 	}
 

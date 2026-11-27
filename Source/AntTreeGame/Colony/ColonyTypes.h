@@ -42,6 +42,8 @@ struct FSavedTrail
 
 	UPROPERTY(SaveGame) TArray<FVector> Points;
 	UPROPERTY(SaveGame) TArray<FVector> Normals;
+	/** A line's short-route trail (ATrailNetwork::AddRoutePath), not a walk: left out the next day when short routes are off. */
+	UPROPERTY(SaveGame) bool bRoute = false;
 };
 
 /** One colony stage's tree (one tree per stage). Index 0 is the first tree. */
@@ -147,11 +149,14 @@ struct FDayTuning
 	 *  of the scout's walk (ATrailNetwork::BuildShortRoute), keeping the side of the trunk or bough it took; the line's
 	 *  trail shows the short route and the wandering stays faint. Off: only loops closer than 35 cm are skipped, as before.
 	 *  Leaf.Tune day bShortLines 0|1 (takes effect for the next line). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = false;
 	/** Short routes: the longest straight step over bark the scout did not walk (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutReach = 150.f;
 	/** Short routes: a straight step is only taken where the walk between its two ends is at least this many times longer. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutDetour = 2.f;
+	/** The first time a later scout (not the day's first) stands at the nest with a trail in reach, the ride prompt
+	 *  shows large, once per save (P6, 28 Nov). False: the ride prompt always shows at its usual size. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bBigRidePrompt = true;
 	/** Ground distance from the nest that counts as home (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestRadius = 220.f;
 	/** Sun pitch (degrees below horizon) for the first and last shift of a day. */
@@ -174,13 +179,19 @@ struct FDayTuning
 	/** When the last scout heads home and no recruits have trips, its walk home plays at the harvest's speed and can be
 	 *  skipped (playtest: "fast-forward for 'worker x heads home'"). Off: it walks home at normal speed, as before. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bFastForwardHome = true;
-	/** Shift to any scout that is out (Game Off P1): the cycle key (Tab / LB) also takes over a scout walking home on its
-	 *  own; its walk stops and the player has the controls, and Q sends it on from where it stands (also without a piece,
-	 *  as it was already on its way home). When the bird dives at a scout nobody controls, a prompt offers the shift and
-	 *  the cycle key goes straight to that scout. Recruits are never controlled. An ant left behind stands still, as
-	 *  before. Off: the cycle key only follows a returning scout with the camera while it walks on, as before. On since its
-	 *  acceptance test passed (Leaf.ShiftTest, 27 Nov; auto20 unchanged). */
+	/** Shift to any scout that is out (Game Off P1): a scout walking home on its own can be taken over (see bShiftWalksOn
+	 *  for when), and Q sends it on from where it stands (also without a piece, as it was already on its way home). When the
+	 *  bird dives at a scout nobody controls, a prompt offers the shift and the cycle key goes straight to that scout, with
+	 *  a quick camera glide. Recruits are never controlled. An ant left behind stands still, as before. Off: the cycle key
+	 *  only follows a returning scout with the camera while it walks on, as before. On since its acceptance test passed
+	 *  (Leaf.ShiftTest, 27 Nov; auto20 unchanged). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftToReturning = true;
+	/** With bShiftToReturning: shifting to a scout walking home only looks at it, and it walks on by itself (the cycle key
+	 *  is also used just to look). The first movement input, a drop or a cut (an empty ant) makes it the player's until Q;
+	 *  a grip holds it where it stands while held and, if it was never moved, it walks on when let go. While it walks by
+	 *  itself the prompt reads "Worker N is walking home. Move to take over." Off: the shift takes it over at once, as in the
+	 *  first version (27 Nov). Overseer's change to the brief, 27 Nov. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftWalksOn = true;
 	/** Leaf richness against height (FTreeParams::RichnessHeightScale, from the next tree growth; Leaf.Tune day
 	 *  RichnessHeightScale): 0 the linear curve over the crown, as before 15 Nov. 40 (m), the default since the owner's
 	 *  decision of 15 Nov: the lowest leaves

@@ -4,6 +4,7 @@
 #include "Ant/AntPawn.h"
 #include "Ant/AntCamera.h"
 #include "Game/LeaflinePlayerController.h"
+#include "World/DayDirector.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -65,6 +66,8 @@ namespace
 			ABirdSystem* B = BirdOf(World);
 			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 			AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+			// As the drop button: a scout walking home that the player only watches is taken over by it first.
+			if (ADayDirector* D = ADayDirector::Get(World)) D->UpdateWatchedInput(Ant, FVector2D::ZeroVector, false, true, false);
 			if (B && !B->DropPiece(Ant))
 			{
 				UE_LOG(LogLeafline, Log, TEXT("Leaf.Drop: not now (needs bait on, the bird circling or diving, and the controlled ant carrying a piece)"));
