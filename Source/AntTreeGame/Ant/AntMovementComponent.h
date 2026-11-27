@@ -256,6 +256,8 @@ public:
 	void SetState(EAntState NewState);
 
 	const FVector& GetSurfacePosition() const { return Pos; }
+	/** The tree this ant walks on (cached; null before the first placement). */
+	const ATreeActor* GetTree() const { return Tree.Get(); }
 	const FVector& GetSurfaceNormal() const { return SurfaceNormal; }
 	const FVector& GetBodyUp() const { return Up; }
 	/** Where the ant is drawn: its position and up lifted onto a junction's skirt when one covers it (fillets are looks

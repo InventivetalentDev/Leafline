@@ -7,6 +7,7 @@
 #include "World/DayDirector.h"
 #include "World/WindSystem.h"
 #include "World/WindCues.h"
+#include "World/BirdSystem.h"
 #include "World/ExposureOverlay.h"
 #include "Colony/NestActor.h"
 #include "Game/LeaflineGameInstance.h"
@@ -1097,8 +1098,7 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	{
 		FeltTimer = 0.2f;
 		FeltExposure = Wind->GetExposure(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal());
-		const ATreeActor* KnotTree = ATreeActor::Get(this);
-		bInKnot = KnotTree && KnotTree->FindKnotAt(Movement->GetSurfacePosition()) != INDEX_NONE;
+		bInKnot = IsInKnotNow();
 	}
 	const float Feel = Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.f) * FeltExposure : 0.f;
 	WindFeel = FMath::FInterpTo(WindFeel, Feel, Dt, 3.f);
@@ -1106,10 +1106,33 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	// The origin rides RideHeight above the surface; the mesh is drawn MeshSinkCm lower so its feet touch the bark.
 	const float Sink = (Movement && AntMesh) ? Movement->Tuning.MeshSinkCm : 0.f;
 	GripVisTime = VisState == EAntState::Gripping ? GripVisTime + Dt : 0.f;
-	// Shelter knot: a laden ant standing in one lies pressed flat as in the grip, without the tremble (eased in and out).
-	const bool bKnotRest = bInKnot && IsCarrying() && !IsCutting() && VisState == EAntState::Walking && GaitAmount < 0.2f;
-	KnotRest = FMath::FInterpTo(KnotRest, bKnotRest ? 1.f : 0.f, Dt, 8.f);
-	if (!bKnotRest && KnotRest < 0.002f) KnotRest = 0.f;
+	// Shelter knot: a laden ant standing in one lies pressed flat as in the grip, without the tremble (eased in and out),
+	// from a gust warning to the end of the gust and while the bird dives (overseer, 27 Nov); in calm air it stands normally.
+	bool bKnotThreat = false;
+	if (bInKnot && IsCarrying())
+	{
+		bKnotThreat = Wind && Wind->GetPhase() != EWindPhase::Calm;
+		if (!bKnotThreat)
+		{
+			const ABirdSystem* Bird = ABirdSystem::Get(this);
+			bKnotThreat = Bird && Bird->IsDiving();
+		}
+	}
+	const bool bKnotRest = bKnotThreat && !IsCutting() && VisState == EAntState::Walking && GaitAmount < 0.2f;
+	if (bKnotRest || KnotRest > 0.f)
+	{
+		if (bKnotRest && KnotRest <= 0.f && !bRecruit)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("%s: pressed flat in a shelter knot (%s)"), *GetName(),
+				Wind && Wind->GetPhase() != EWindPhase::Calm ? *UEnum::GetValueAsString(Wind->GetPhase()) : TEXT("the bird dives"));
+		}
+		KnotRest = FMath::FInterpTo(KnotRest, bKnotRest ? 1.f : 0.f, Dt, 8.f);
+		if (!bKnotRest && KnotRest < 0.002f)
+		{
+			KnotRest = 0.f;
+			if (!bRecruit) UE_LOG(LogLeafline, Log, TEXT("%s: stands up in the knot again (calm, or it moved, put its piece down or left)"), *GetName());
+		}
+	}
 
 	if (Body)
 	{
@@ -1394,6 +1417,7 @@ void AAntPawn::UpdateWindPush()
 		: IsCutting() ? TEXT("cutting")
 		: Movement->GetState() != EAntState::Walking ? TEXT("not walking")
 		: Movement->GetCurrentBranch() == INDEX_NONE ? TEXT("off the tree")
+		: IsInKnotNow() ? TEXT("in a shelter knot") // checked every step: a sampled exposure let the drift carry an ant through
 		: nullptr;
 	if (NoPush)
 	{
@@ -1422,6 +1446,13 @@ void AAntPawn::UpdateWindPush()
 				Movement->GetState() == EAntState::Gripping ? TEXT("gripping") : *UEnum::GetValueAsString(Movement->GetState()));
 		}
 	}
+}
+
+bool AAntPawn::IsInKnotNow() const
+{
+	// Through the movement component's tree (no actor lookup); no knots (Leaf.Knots 0): no search at all.
+	const ATreeActor* T = Movement ? Movement->GetTree() : nullptr;
+	return T && T->GetKnots().Num() > 0 && T->FindKnotAt(Movement->GetSurfacePosition()) != INDEX_NONE;
 }
 
 void AAntPawn::StopWindPushNow(const TCHAR* Why)

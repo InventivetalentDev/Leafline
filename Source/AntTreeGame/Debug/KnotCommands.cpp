@@ -74,6 +74,17 @@ namespace
 		const double Below = Args.Num() > 2 ? FCString::Atod(*Args[2]) : 0.0;
 		int32 Index = INDEX_NONE;
 		const double MinZ = Args.Num() > 3 ? FCString::Atod(*Args[3]) * 100.0 : -1.0e9;
+		if (Args.Num() > 0 && Args[0].Equals(TEXT("where"), ESearchCase::IgnoreCase))
+		{
+			// Where the ant is now, without moving it: the nearest knot, inside or not, and the exposure here.
+			const FVector P = Ant->GetAntMovement()->GetSurfacePosition();
+			double Dist = -1.0;
+			const int32 Near = Tree->FindNearestKnot(P, 1.0e9, &Dist);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.GoKnot where: nearest knot %d, %.0f cm from its centre, %s the hollow, exposure %.2f, drift %.0f cm/s"),
+				Near, Dist, Tree->FindKnotAt(P) != INDEX_NONE ? TEXT("inside") : TEXT("outside"),
+				Wind ? Wind->GetExposure(P, Ant->GetAntMovement()->GetSurfaceNormal()) : -1.f, Ant->GetAntMovement()->GetWindPush().Size());
+			return;
+		}
 		if (Args.Num() > 0 && Args[0].Equals(TEXT("list"), ESearchCase::IgnoreCase))
 		{
 			for (int32 i = 0; i < Knots.Num(); ++i)
@@ -180,7 +191,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGoKnot(
 		TEXT("Leaf.GoKnot"),
-		TEXT("Leaf.GoKnot [n|windward|last|list] [beside cm] [below cm] [min m]: put the ant in knot n (0 the lowest; none: the nearest; windward: the lowest of the knots most exposed 1 m beside them, at least min m up; last: the knot of the previous Leaf.GoKnot), or that far beside it across the branch and below it along the branch; logs the exposure there and 1 m beside; list logs every knot."),
+		TEXT("Leaf.GoKnot [n|windward|last|list|where] [beside cm] [below cm] [min m]: put the ant in knot n (0 the lowest; none: the nearest; windward: the lowest of the knots most exposed 1 m beside them, at least min m up; last: the knot of the previous Leaf.GoKnot; where: log the nearest knot and the exposure without moving), or that far beside it across the branch and below it along the branch; logs the exposure there and 1 m beside; list logs every knot."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { GoKnotCmd(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdKnotView(
