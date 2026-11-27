@@ -6,15 +6,13 @@
 #include "Ant/AntCamera.h"
 #include "Game/LeaflinePlayerController.h"
 #include "World/WindSystem.h"
-#include "Camera/CameraActor.h"
-#include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
 namespace
 {
-	/** Leaf.KnotView's camera while it is up. */
-	TWeakObjectPtr<ACameraActor> GKnotCam;
+	/** Leaf.KnotView holds the game camera (external drive, as Leaf.Shot does: the game's own exposure and lens). */
+	bool GKnotViewOn = false;
 	/** The knot the last Leaf.GoKnot went to (Leaf.GoKnot last: beside the same knot, whatever the wind did since). */
 	int32 GLastKnot = INDEX_NONE;
 
@@ -144,14 +142,15 @@ namespace
 	void KnotViewCmd(UWorld* World, const TArray<FString>& Args)
 	{
 		ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
-		if (GKnotCam.IsValid())
-		{
-			if (PC && PC->GetAntCamera()) PC->SetViewTarget(PC->GetAntCamera());
-			GKnotCam->Destroy();
-			GKnotCam.Reset();
-		}
+		AAntCamera* AntCam = PC ? PC->GetAntCamera() : nullptr;
 		ATreeActor* Tree = ATreeActor::Get(World);
-		if (!PC || !Tree || Args.Num() == 0 || Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase)) return; // back to the ant
+		if (!AntCam || !Tree || Args.Num() == 0 || Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			// Back to the ant.
+			if (AntCam && GKnotViewOn) AntCam->EndExternalDrive();
+			GKnotViewOn = false;
+			return;
+		}
 		const TArray<FTreeKnot>& Knots = Tree->GetKnots();
 		// A number, or "near": the knot nearest the controlled ant (after Leaf.GoKnot).
 		const int32 Index = Args[0].IsNumeric() ? FCString::Atoi(*Args[0])
@@ -167,14 +166,9 @@ namespace
 		const float Fov = Args.Num() > 3 ? FCString::Atof(*Args[3]) : 60.f;
 		// Down the branch by Back and out from the bark by Out, looking at the knot's centre.
 		const FVector CamPos = K.Center - K.Along * Back + K.Normal * Out;
-		FActorSpawnParameters P;
-		P.ObjectFlags |= RF_Transient;
-		ACameraActor* Cam = World->SpawnActor<ACameraActor>(CamPos, (K.Center - CamPos).Rotation(), P);
-		if (!Cam) return;
-		Cam->GetCameraComponent()->SetFieldOfView(Fov);
-		Cam->GetCameraComponent()->bConstrainAspectRatio = false;
-		GKnotCam = Cam;
-		PC->SetViewTarget(Cam);
+		AntCam->BeginExternalDrive();
+		AntCam->DriveExternal(FTransform((K.Center - CamPos).Rotation(), CamPos), Fov, K.Center);
+		GKnotViewOn = true;
 		UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotView: knot %d from %.0f cm (%.0f down the branch, %.0f off the bark), fov %.0f"),
 			Index, FVector::Dist(CamPos, K.Center), Back, Out, Fov);
 	}
