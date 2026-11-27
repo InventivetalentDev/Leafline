@@ -7,6 +7,7 @@
 #include "Ant/AntMovementComponent.h"
 #include "Colony/TrailNetwork.h"
 #include "Containers/Ticker.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Game/LeaflinePlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -49,6 +50,8 @@ namespace RideTest
 		FVector StartPos = FVector::ZeroVector;
 		bool bRode = false;
 		int32 OverrideBefore = -1;
+		bool bShots = false;     // a screenshot 6 s into each ride ("shots")
+		bool bShotTaken = false;
 	};
 	FRun GRun;
 
@@ -103,9 +106,11 @@ namespace RideTest
 		const TArray<FTrailPoint>& P = Trails->GetPoints(GRun.Path);
 		GRun.Mode = Mode;
 		GRun.bRode = false;
+		GRun.bShotTaken = false;
 		GRun.SettleUntil = -1.0;
 		if (GRun.bHome)
 		{
+			if (Ant->GetAntMovement()->GetState() == EAntState::Riding) Ant->GetAntMovement()->StopFollow();
 			Ant->GetAntMovement()->TeleportTo(P[0].Pos, P[FMath::Min(6, P.Num() - 1)].Pos - P[0].Pos);
 			GRun.SettleUntil = World->GetTimeSeconds() + 1.0;
 		}
@@ -198,6 +203,12 @@ namespace RideTest
 		{
 			LeafDebug::HoldFollow = 0.5f;
 			if (M->GetState() == EAntState::Riding) GRun.bRode = true;
+			if (GRun.bShots && !GRun.bShotTaken && GRun.bRode && Elapsed >= 6.0 && GEngine)
+			{
+				GRun.bShotTaken = true;
+				UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: screenshot at %.1f s, %.0f cm/s"), ModeName(GRun.Mode), Elapsed, M->GetRideSpeedNow());
+				GEngine->Exec(World, TEXT("shot showui"));
+			}
 			else if (GRun.bRode)
 			{
 				const bool bAtEnd = GRun.Index >= P.Num() - 3 || ToEnd < 100.0;
@@ -251,7 +262,7 @@ namespace RideTest
 		else if (What == TEXT("all")) Modes = { EMode::Walk, EMode::Sprint, EMode::RideFlat, EMode::Ride };
 		else
 		{
-			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [timeout s]"));
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [timeout s]"));
 			return;
 		}
 		if (GRun.bActive) Finish(TEXT("replaced by a new run"));
@@ -291,6 +302,7 @@ namespace RideTest
 		for (int32 i = 1; i < Args.Num(); ++i)
 		{
 			if (Args[i].IsNumeric()) GRun.Timeout = FMath::Max(10.0, FCString::Atod(*Args[i]));
+			if (Args[i].Equals(TEXT("shots"), ESearchCase::IgnoreCase)) GRun.bShots = true;
 		}
 		const TArray<FTrailPoint>& P = Trails->GetPoints(Path);
 		UE_LOG(LogLeafline, Log, TEXT("TrailRun: %s on trail %d (%d points, %.1f m from its start, %.1f m from point %d), timeout %.0f s"),
@@ -336,6 +348,6 @@ namespace RideTest
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTrailRun(
 		TEXT("Leaf.TrailRun"),
-		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too."),
+		TEXT("Leaf.TrailRun <walk|sprint|ride|rideflat|rides|all|stop> [home] [shots] [timeout s]: time the controlled ant along the trail in reach to its end (walk and sprint steer along it, ride holds the ride button with the speed-up on, rideflat with it off). Several runs (rides, all) each start from the trail's start; home does that for one run too; shots takes a screenshot 6 s into each ride."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartRuns));
 }
