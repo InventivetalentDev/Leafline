@@ -6,6 +6,8 @@
 #include "World/WindSystem.h"
 #include "World/DayDirector.h"
 #include "Game/LeaflinePlayerController.h"
+#include "Ant/AntCamera.h"
+#include "Containers/Ticker.h"
 #include "Colony/LineSystem.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Game/Upgrades.h"
@@ -446,14 +448,27 @@ bool AFlySystem::IsGuarded(const AAntPawn* Ant) const
 	return Ant && AreGuardsOn() && Ant->IsPieceGuarded();
 }
 
+namespace
+{
+	int32 GuardLevel(const UObject* Context)
+	{
+		const UWorld* World = Context ? Context->GetWorld() : nullptr;
+		const ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
+		return GI ? GI->GetUpgradeLevel(static_cast<int32>(ELeaflineUpgrade::Guards)) : 0;
+	}
+}
+
 bool AFlySystem::IsRecruitTripGuarded(int32 TripCount) const
 {
-	return false; // tier 2 (Guards)
+	if (!AreGuardsOn() || TripCount < 0) return false;
+	const int32 Every = FMath::RoundToInt(LeaflineUpgrades::GetEffect(static_cast<int32>(ELeaflineUpgrade::Guards), GuardLevel(this)));
+	// By count, never by chance: level 1 the 3rd, 6th, 9th ... trip of the day, level 2 every second, level 3 all.
+	return Every > 0 && (TripCount + 1) % Every == 0;
 }
 
 bool AFlySystem::AreScoutPiecesGuarded() const
 {
-	return false; // tier 2 (Guards)
+	return AreGuardsOn() && GuardLevel(this) >= 1;
 }
 
 void AFlySystem::RequestSwarmNow(int32 LineNumber, bool bHere)
@@ -527,10 +542,17 @@ void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
 	UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesGoto: worker %d put %.1f m before swarm %d at %s"), Ant->GetWorkerIndex(), Metres, Slot, *P.ToCompactString());
 	if (bAim)
 	{
-		const FVector D = (S.Center + S.CenterN * Tuning.HoverHeight) - P;
-		const FString Aim = FString::Printf(TEXT("Leaf.Delay 0.4 Leaf.Aim %.0f %.0f"), FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)),
-			FMath::RadiansToDegrees(FMath::Atan2(D.Z, D.Size2D())));
-		PC->ConsoleCommand(Aim);
+		// The camera turns along the bark toward the swarm (after its next tick has caught up with the teleport).
+		const FVector D = ((S.Center + S.CenterN * Tuning.HoverHeight) - P).GetSafeNormal();
+		TWeakObjectPtr<ALeaflinePlayerController> WeakPC(Cast<ALeaflinePlayerController>(PC));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, D](float)
+		{
+			if (ALeaflinePlayerController* C = WeakPC.Get())
+			{
+				if (AAntCamera* Cam = C->GetAntCamera()) Cam->DebugAimDirection(D, 12.f);
+			}
+			return false;
+		}), 0.4f);
 	}
 }
 
