@@ -28,7 +28,7 @@ namespace
 		return TEXT("?");
 	}
 
-	const TCHAR* LevelName(int32 Level)
+	const TCHAR* WipeoutLevelName(int32 Level)
 	{
 		switch (Level)
 		{
@@ -71,7 +71,7 @@ namespace
 		const TArray<FTreeBranch>& Bs = Tree->GetSkeleton().Branches;
 		const int32 Level = Bs.IsValidIndex(Branch) ? Bs[Branch].Level : -2;
 		const float Facing = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(N, -Dir), -1.0, 1.0)));
-		return FString::Printf(TEXT("height %.1f m, %s %d, facing %.0f deg from upwind"), P.Z / 100.0, LevelName(Level), Branch, Facing);
+		return FString::Printf(TEXT("height %.1f m, %s %d, facing %.0f deg from upwind"), P.Z / 100.0, WipeoutLevelName(Level), Branch, Facing);
 	}
 
 	struct FProfile

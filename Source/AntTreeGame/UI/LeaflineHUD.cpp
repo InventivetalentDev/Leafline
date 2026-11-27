@@ -308,6 +308,7 @@ void ALeaflineHUD::DrawHUD()
 	}
 	// The first bird day (of the session): what the bird does and what helps, while it is about.
 	bool bBirdHint = false;
+	bool bFliesHint = false;
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift)
 	{
 		const ABirdSystem* Bird = ABirdSystem::Get(this);
@@ -326,13 +327,13 @@ void ALeaflineHUD::DrawHUD()
 		const AFlySystem* Flies = AFlySystem::Get(this);
 		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
-			const bool bBirdHint = Bird && Bird->ShouldShowHint();
+			bFliesHint = true;
 			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
 				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
-	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint);
+	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
