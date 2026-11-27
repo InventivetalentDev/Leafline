@@ -75,7 +75,7 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float HitRadius = 120.f;
 	/** 0..1: how much the bird prefers the player's own laden ant (if it is on exposed bark with a clear way in). It ranks by
 	 *  exposure plus this, so 1 = always the player when eligible, 0 = the most exposed ant whoever it is. Dropped pieces
-	 *  still come first. */
+	 *  still come first. A scout the player only watches on its way home is not the player's own (IsPlayersOwn). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float PlayerPreference = 1.f;
 	/** Most ants knocked off in one pass. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 MaxHitsPerSwoop = 2;
@@ -251,6 +251,9 @@ public:
 	static void LineBoughs(const ATreeActor* Tree, const TArray<FColonyLine>& InLines, TArray<int32>& Out);
 	/** Leaf.BirdArea: the watched boughs, the focus group, and every laden ant in or out of the area. */
 	void LogHunt() const;
+	/** Leaf.BirdPick: every laden ant the bird could pick now (exposure, the player's own or not, rank, way in) and the
+	 *  target it would choose (ChooseTarget, no dive). */
+	void LogTargetChoice() const;
 	/** Leaf.BirdCover survey: sample bark points on the trunk, limbs and boughs and log, by which way the bark faces, how
 	 *  many the bird could pick (exposed, with a clear way in) and from which side it would come. Same checks as the
 	 *  schedule (GetExposure, FindApproach); changes nothing. */
@@ -291,7 +294,10 @@ private:
 	/** One watched bough's entry (adds it, or counts one more line on it). */
 	void AddHuntBough(int32 Bough, bool bToday);
 	bool InShift() const;
-	/** "worker 1 (yours)", "recruit 4". */
+	/** The ant is the player's own for the bird: controlled, and not a scout the player only watches on its way home
+	 *  (ADayDirector::IsWatchingReturning). PlayerPreference and the unattended scout's warning read this. */
+	bool IsPlayersOwn(const AAntPawn* A) const;
+	/** "worker 1 (yours)", "worker 2 (watched on its way home)", "recruit 4". */
 	FString Describe(const AAntPawn* Ant) const;
 	void PlaySound(const TCHAR* Name, const TCHAR* Fallback, float Volume, const FVector& At) const;
 

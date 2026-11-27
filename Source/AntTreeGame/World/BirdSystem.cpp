@@ -146,6 +146,13 @@ bool ABirdSystem::InShift() const
 	return Director && Director->GetPhase() == EDayPhase::Shift;
 }
 
+bool ABirdSystem::IsPlayersOwn(const AAntPawn* A) const
+{
+	// A scout the player only watches on its way home (P1, bShiftWalksOn) walks on as if nobody looked: it is not the
+	// player's for the bird (no PlayerPreference, and the unattended scout's longer warning).
+	return A && A->IsPlayerControlled() && !(Director && Director->IsWatchingReturning(A));
+}
+
 FString ABirdSystem::Describe(const AAntPawn* A) const
 {
 	if (!A) return TEXT("(gone)");
@@ -157,7 +164,8 @@ FString ABirdSystem::Describe(const AAntPawn* A) const
 		}
 		return TEXT("a recruit");
 	}
-	return FString::Printf(TEXT("worker %d%s"), A->GetWorkerIndex(), A->IsPlayerControlled() ? TEXT(" (yours)") : TEXT(""));
+	return FString::Printf(TEXT("worker %d%s"), A->GetWorkerIndex(), IsPlayersOwn(A) ? TEXT(" (yours)")
+		: A->IsPlayerControlled() ? TEXT(" (watched on its way home)") : TEXT(""));
 }
 
 void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 InPool)
@@ -413,7 +421,7 @@ bool ABirdSystem::ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExpo
 	{
 		const UAntMovementComponent* M = Laden[i]->GetAntMovement();
 		const float E = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-		const float Rank = E + (Laden[i]->IsPlayerControlled() ? FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f) : 0.f);
+		const float Rank = E + (IsPlayersOwn(Laden[i]) ? FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f) : 0.f);
 		if (LeafExposure::IsExposed(E)) AntCands.Add({ Laden[i], INDEX_NONE, E, i, M->GetSurfacePosition(), M->GetSurfaceNormal(), Rank });
 	}
 	return Pick(AntCands);
@@ -426,7 +434,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 	Target = Ant;
 	TargetBait = BaitIndex;
 	// An unattended scout gets the longer warning (P1: time to shift to it); recruits, the player's ant and pieces the usual.
-	const bool bUnattendedScout = Ant && BaitIndex == INDEX_NONE && !Ant->IsRecruit() && !Ant->IsPlayerControlled();
+	const bool bUnattendedScout = Ant && BaitIndex == INDEX_NONE && !Ant->IsRecruit() && !IsPlayersOwn(Ant);
 	DiveWarn = FMath::Max(bUnattendedScout ? Tuning.WarnSecondsUnattended : Tuning.WarnSeconds, 0.1f);
 	float Exposure = 0.f;
 	if (Baits.IsValidIndex(BaitIndex))
@@ -934,6 +942,37 @@ void ABirdSystem::LogHunt() const
 		const float E = Wind ? Wind->GetExposure(P, A->GetAntMovement()->GetSurfaceNormal()) : 0.f;
 		UE_LOG(LogLeafline, Log, TEXT("  laden %s at %.0f m up: exposure %.2f, %s"), *Describe(A), (P.Z - Base.Z) / 100.0, E,
 			HasHuntArea() ? (IsInHuntArea(P) ? TEXT("in the area") : TEXT("outside the area")) : TEXT("(no area)"));
+	}
+}
+
+void ABirdSystem::LogTargetChoice() const
+{
+	TArray<AAntPawn*> Laden;
+	GatherLaden(Laden);
+	const float Pref = FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f);
+	for (AAntPawn* A : Laden)
+	{
+		const UAntMovementComponent* M = A->GetAntMovement();
+		const FVector P = M->GetSurfacePosition();
+		const float E = Wind ? Wind->GetExposure(P, M->GetSurfaceNormal()) : 0.f;
+		const bool bOwn = IsPlayersOwn(A);
+		FVector Dir;
+		const bool bWay = FindApproach(P, M->GetSurfaceNormal(), PassGapAt(P, false), Dir);
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: candidate %s: exposure %.2f (%s), %s, rank %.2f, way in %s%s"), *Describe(A), E,
+			LeafExposure::IsExposed(E) ? TEXT("exposed") : TEXT("not exposed"), bOwn ? TEXT("the player's own") : TEXT("not the player's"),
+			E + (bOwn ? Pref : 0.f), bWay ? TEXT("clear") : TEXT("blocked"),
+			!HasHuntArea() ? TEXT("") : IsInHuntArea(P) ? TEXT(", in the area") : TEXT(", outside the area"));
+	}
+	AAntPawn* Ant = nullptr;
+	int32 Bait = INDEX_NONE, NumLaden = 0, InArea = 0;
+	float E = 0.f;
+	if (ChooseTarget(Ant, Bait, E, NumLaden, InArea))
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: would dive at %s (exposure %.2f)"), Bait != INDEX_NONE ? TEXT("the dropped piece") : *Describe(Ant), E);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: no target (%d laden ants)"), NumLaden);
 	}
 }
 

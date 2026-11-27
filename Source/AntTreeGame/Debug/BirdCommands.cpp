@@ -68,6 +68,14 @@ namespace
 			if (ABirdSystem* B = BirdOf(World)) B->LogHunt();
 		}));
 
+	FAutoConsoleCommandWithWorldAndArgs CmdBirdPick(
+		TEXT("Leaf.BirdPick"),
+		TEXT("Leaf.BirdPick: log every laden ant the bird could pick now (exposure, the player's own or not, rank, way in) and the target it would choose; no dive."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		{
+			if (ABirdSystem* B = BirdOf(World)) B->LogTargetChoice();
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdBirdCover(
 		TEXT("Leaf.BirdCover"),
 		TEXT("Leaf.BirdCover survey [n] [seed]: sample bark on the trunk, limbs and boughs and log which the bird can pick, by facing and wind side. ")
