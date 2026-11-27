@@ -634,6 +634,9 @@ void AAntPawn::UnPossessed()
 		Movement->SetMoveInput(FVector2D::ZeroVector, FVector::ForwardVector, FVector::UpVector);
 		Movement->SetSprintInput(false);
 		if (Movement->GetState() == EAntState::Riding) Movement->StopFollow();
+		// Holding still on its way home (the player watched it): with nobody on it, it walks on.
+		if (bGripPausedReturn && Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Returning);
+		bGripPausedReturn = false;
 		if (Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Walking);
 	}
 }
@@ -1222,10 +1225,30 @@ bool AAntPawn::IsGripping() const
 	return Movement && Movement->GetState() == EAntState::Gripping;
 }
 
+void AAntPawn::PauseReturnForGrip()
+{
+	if (!Movement || Movement->GetState() != EAntState::Returning) return;
+	bGripPausedReturn = true;
+	Movement->SetState(EAntState::Gripping);
+	UE_LOG(LogLeafline, Log, TEXT("%s: grips where it stands on its way home (it walks on when let go)"), *GetName());
+}
+
 void AAntPawn::UpdateGrip()
 {
 	if (!IsPlayerControlled()) return;
 	const EAntState State = Movement->GetState();
+	if (bGripPausedReturn)
+	{
+		// Knocked off or taken over meanwhile: the pause is over. Let go: on home along the same route.
+		if (State != EAntState::Gripping) bGripPausedReturn = false;
+		else if (!bGripHeld)
+		{
+			bGripPausedReturn = false;
+			Movement->SetState(EAntState::Returning);
+			UE_LOG(LogLeafline, Log, TEXT("%s: lets go and walks on home"), *GetName());
+		}
+		return;
+	}
 	if (bGripHeld && (State == EAntState::Walking || State == EAntState::Riding))
 	{
 		if (State == EAntState::Riding) Movement->StopFollow();

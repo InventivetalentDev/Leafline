@@ -267,6 +267,12 @@ public:
 	/** Bait (the bird, tier 2): the piece is put down where the ant stands and the ant is as before its cut (no line). */
 	void DropCarried();
 	bool IsGripping() const;
+	/** Shift to any ant (FDayTuning::bShiftWalksOn): a scout walking home that the player watches grips where it stands
+	 *  while the grip is held, keeping its route; let go, it walks on home along it. */
+	void PauseReturnForGrip();
+	bool IsGripPausedReturn() const { return bGripPausedReturn; }
+	/** Taken over while so held: the grip is the player's from now on (letting go leaves it standing). */
+	void EndReturnPause() { bGripPausedReturn = false; }
 
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Ant")
@@ -358,6 +364,8 @@ private:
 	float GustMaxExposure = 0.f;
 	bool bGustSeen = false;
 	bool bGustGripped = false;
+	/** Gripping on its way home (PauseReturnForGrip): letting go resumes the walk home. */
+	bool bGripPausedReturn = false;
 	float StepDistance = 0.f;
 	FVector LastStepPos = FVector::ZeroVector;
 	bool bWasSprintLocked = false;

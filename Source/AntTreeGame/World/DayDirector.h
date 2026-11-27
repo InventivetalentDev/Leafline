@@ -123,8 +123,8 @@ public:
 	/** A leaf was bitten (scout or recruit): today's cut heights and clean cuts. */
 	void NoteCut(int32 Leaf, bool bClean, bool bByRecruit);
 	bool ShouldTeachCleanCut() const { return CleanCut.bCleanCut && ScoutCutsForHint < 2; }
-	/** Switch the camera between ants that are out or returning (FDayTuning::bShiftToReturning: a returning one is taken
-	 *  over; while the bird hunts an unattended scout, straight to that one). */
+	/** Switch the camera between ants that are out or returning (FDayTuning::bShiftToReturning: while the bird hunts an
+	 *  unattended scout, straight to that one; bShiftWalksOn off: a returning one is taken over at once). */
 	void CycleWorker();
 	/** The scout the bird is diving at while nobody controls it, or while the camera only follows it walking home (the shift
 	 *  prompt), or INDEX_NONE. Needs bShiftToReturning. */
@@ -133,6 +133,14 @@ public:
 	bool CanSendOnEmpty(const AAntPawn* Ant) const;
 	/** A scout put its piece down (the bird's bait): a line its piece was on the way home for counts that piece as lost. */
 	void OnScoutDroppedPiece(AAntPawn* Ant);
+	/** bShiftWalksOn: the ant under control is a scout walking home by itself (shifted to, followed, or just sent home),
+	 *  or holding still on its way home while the grip is held. */
+	bool IsWatchingReturning(const AAntPawn* Ant) const;
+	/** The controller's input each frame of play: on a watched scout walking home, a fresh movement input, a drop or a cut
+	 *  takes it over; a grip press holds it where it stands (AAntPawn::PauseReturnForGrip). */
+	void UpdateWatchedInput(AAntPawn* Ant, const FVector2D& Move, bool bGripPressed, bool bDropPressed, bool bCutPressed);
+	/** Sim time (ALineSystem) the worker reached the nest today, or -1 (tests). */
+	double GetWorkerHomeSim(int32 Index) const { return Roster.IsValidIndex(Index) ? Roster[Index].HomeAtSim : -1.0; }
 	/** Leave the recap screen for the next day. */
 	void ConfirmRecap() { MenuConfirm(); }
 
@@ -224,9 +232,17 @@ private:
 		double ProgressTime = -1.0;
 		/** Taken over on its way home this trip (bShiftToReturning): Q may send it on without a piece. */
 		bool bTakenOver = false;
+		/** Sim time it reached the nest (or was counted home), -1 until then. */
+		double HomeAtSim = -1.0;
 	};
-	/** Control worker Index (the cycle key); bShiftToReturning takes a returning one over. */
+	/** Control worker Index (the cycle key); with bShiftWalksOn off, bShiftToReturning takes a returning one over at once.
+	 *  bFromPrompt: the bird's prompt, with a quick camera glide. */
 	void ShiftTo(int32 Index, bool bFromPrompt);
+	/** The player acted on a watched scout walking home (UpdateWatchedInput): it is theirs until Q. */
+	void TakeOverWatched(int32 Index, const TCHAR* Why);
+	/** The watched scout and whether the movement input has been let go since watching began (a fresh press takes over). */
+	TWeakObjectPtr<AAntPawn> WatchedAnt;
+	bool bWatchMoveIdle = false;
 	/** Stop a returning scout's walk home where it stands and make it Out again (bShiftToReturning). */
 	void TakeOver(int32 Index);
 	/** The worker the shift prompt was last logged for (INDEX_NONE: none showing). */
