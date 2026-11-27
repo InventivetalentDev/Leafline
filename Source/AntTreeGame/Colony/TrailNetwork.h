@@ -39,7 +39,9 @@ struct FShortRouteStats
 	bool bCapped = false;         // a cap was reached (MaxTests or the queue): some wandering may stay
 	bool bCached = false;         // steps tested by an earlier search on this walk were reused (Reused of them)
 	int32 Reused = 0;
-	bool bFallback = false;       // no point of this scout's walk near P: the loops-only route was used
+	bool bShared = false;         // the start lies on the last route found on this walk: its rest was taken
+	bool bConnectorLaid = false;  // the last stretch to P was laid and checked (P not on the walk itself)
+	bool bRawWalk = false;        // nothing of this scout's own qualified: its raw walk was used
 	double Ms = 0.0;              // this call
 	double SearchMs = 0.0;        // the search itself (when it ran or was cached)
 };
@@ -171,10 +173,20 @@ public:
 	static bool CheckShortcut(const FTreeField& Field, const FTreeSkeleton& Skeleton, const FTrailPoint& A, const FTrailPoint& B,
 		TArray<FTrailPoint>* OutLaid = nullptr, double* OutLength = nullptr, const TCHAR** OutWhy = nullptr);
 
+	/** Short routes' start: of Walk's points within 30 cm of P facing the way Normal faces, nearest first, the first that
+	 *  is P itself or whose stretch to P passes CheckShortcut (OutConnector: the laid points between). INDEX_NONE if none.
+	 *  Only Walk is looked at: no other trail can supply the start. */
+	static int32 PlanShortStart(const FTreeField& Field, const FTreeSkeleton& Skeleton, const TArray<FTrailPoint>& Walk,
+		const FVector& P, const FVector& Normal, TArray<FTrailPoint>& OutConnector);
+	/** Short routes' fallback: Walk as walked, from the nest to its point nearest P, then P only if the stretch to it is P
+	 *  or passes CheckShortcut. Never another trail. */
+	static void RawWalkRoute(const FTreeField& Field, const FTreeSkeleton& Skeleton, const TArray<FTrailPoint>& Walk,
+		const FVector& P, const FVector& Normal, TArray<FTrailPoint>& OutRoute);
+
 	/** A walk may pass from branch A to branch B at point At (INDEX_NONE: the ground): the same branch; a branch and its
-	 *  parent, only near their junction (within the parent's radius plus twice the child's plus 20 cm of where the child's
-	 *  axis starts, or inside its fillet zone); the ground and a trunk or root, only within 1.5 m of the ground. Two
-	 *  branches that are merely close are not joined. */
+	 *  parent, only at their junction ring (within the child's radius plus its blend or fillet radius plus 4 cm of where the
+	 *  child's axis comes out of the parent's surface, or inside the inner fillet zone); the ground and a trunk or root,
+	 *  only within 1.5 m of the ground. Two branches that are merely close are not joined, however near the junction. */
 	static bool BranchesJoined(const FTreeSkeleton& Skeleton, double GroundZ, int32 A, int32 B, const FVector& At);
 
 	/**
@@ -183,6 +195,9 @@ public:
 	 * left out of DrawnLength. Returns its index.
 	 */
 	int32 AddRoutePath(const TArray<FTrailPoint>& Route);
+	/** Short routes on (FDayTuning::bShortLines, set by the director every frame): off, the lines' short-route trails are
+	 *  left out of ride starts and of the loops-only route's start, as if they were not there. */
+	void SetRouteTrails(bool bOn) { bRouteTrails = bOn; }
 	bool IsRoutePath(int32 Path) const { return Paths.IsValidIndex(Path) && Paths[Path].bRoute; }
 
 	/** Total drawn trail length (cm). */
@@ -211,6 +226,7 @@ private:
 		int32 DirtyFromChunk = INDEX_NONE; // only the growing tail is rebuilt
 		bool bYesterday = false;         // loaded from the save: faint, drawn lower, ignored by today's merge test
 		bool bRoute = false;             // a line's short route (AddRoutePath), not a worker's walk
+		TArray<uint8> Bridge;            // route paths: undrawn points drawn anyway to join a shortcut to the old ribbon
 		TArray<FTrailPoint> Shown;       // display only: the points lifted onto junction skirts (filled as chunks are built)
 	};
 
@@ -233,6 +249,11 @@ private:
 		float Detour = 0.f;
 		TMap<uint64, double> Known;                // tested steps: laid length, or < 0 if refused
 		TMap<uint64, TArray<FTrailPoint>> Laid;    // accepted steps' laid points, from the lower to the higher point index
+		struct FStep { int32 V; double D; };
+		TArray<int32> First;                       // the candidate graph: Steps[First[u] .. First[u + 1]) are point u's
+		TArray<FStep> Steps;
+		bool bScanCapped = false;                  // a point's scan stopped at MaxScanPerPoint
+		TArray<int32> LastChain;                   // the last route found on this walk, nest first (shared by the line)
 	};
 	mutable FShortSearch ShortSearch;
 	/** The shortest way from point Start of the walk to the nest (point 0) over accepted steps, by lazy search: A* with
@@ -252,6 +273,10 @@ private:
 	FLinearColor NoLineColor = FLinearColor(0.30f, 0.95f, 1.10f);
 	int32 ShownShape = INDEX_NONE;   // the tree shape the Shown points were lifted on (ATreeActor::GetShapeVersion)
 	float RebuildTimer = 0.f;
+	bool bRouteTrails = true;
+	/** Route paths: mark the undrawn points next to each drawn run (up to the merge distance) to draw, so a shortcut's
+	 *  ribbon reaches the old ribbon at a fork. */
+	void UpdateBridges(int32 PathIndex);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProceduralMeshComponent> Mesh;

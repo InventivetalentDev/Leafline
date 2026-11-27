@@ -156,12 +156,19 @@ void ATrailNetwork::AddPoint(int32 PathIndex, const FVector& Pos, const FVector&
 					}
 				}
 			}
-	for (const FIntPoint& Ref : TakenOver)
+	// Only a point that is drawn itself takes a shortcut's ribbon over (else both would vanish there).
+	if (!bNearOther)
 	{
-		FPath& Route = Paths[Ref.X];
-		Route.Drawn[Ref.Y] = 0;
-		Route.GlowDirtyChunks.Add(FMath::Max(Ref.Y - 1, 0) / ChunkSize);
-		Route.GlowDirtyChunks.Add(Ref.Y / ChunkSize);
+		TSet<int32> Touched;
+		for (const FIntPoint& Ref : TakenOver)
+		{
+			FPath& Route = Paths[Ref.X];
+			Route.Drawn[Ref.Y] = 0;
+			Route.GlowDirtyChunks.Add(FMath::Max(Ref.Y - 1, 0) / ChunkSize);
+			Route.GlowDirtyChunks.Add(Ref.Y / ChunkSize);
+			Touched.Add(Ref.X);
+		}
+		for (const int32 R : Touched) UpdateBridges(R);
 	}
 
 	const float PrevDist = Path.Dist.Num() ? Path.Dist.Last() : 0.f;
@@ -325,7 +332,8 @@ void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 		const float SegLen = (float)FVector::Dist(A.Pos, B.Pos);
 		// A line's short-route ribbon also draws a segment with one end hidden under a walk's ribbon, so its shortcut joins
 		// the old ribbon at a fork instead of starting a segment short of it.
-		const bool bEnds = Path.bRoute ? (Path.Drawn[i] || Path.Drawn[i + 1]) : (Path.Drawn[i] && Path.Drawn[i + 1]);
+		auto Shows = [&Path](int32 k) { return Path.Drawn[k] || (Path.Bridge.IsValidIndex(k) && Path.Bridge[k]); };
+		const bool bEnds = Path.bRoute ? (Shows(i) && Shows(i + 1)) : (Path.Drawn[i] && Path.Drawn[i + 1]);
 		if (!bEnds || SegLen > 60.f)
 		{
 			Along += SegLen;
@@ -412,7 +420,7 @@ bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& 
 					for (const FIntPoint& Ref : *List)
 					{
 						const double D2 = FVector::DistSquared(Paths[Ref.X].Points[Ref.Y].Pos, P);
-						if (Ref.X == ExcludePath || D2 > Reach2) continue;
+						if (Ref.X == ExcludePath || D2 > Reach2 || (!bRouteTrails && Paths[Ref.X].bRoute)) continue;
 						TPair<double, int32>& N = Nearest.FindOrAdd(Ref.X, TPair<double, int32>(TNumericLimits<double>::Max(), INDEX_NONE));
 						if (D2 < N.Key) N = TPair<double, int32>(D2, Ref.Y);
 					}
@@ -436,10 +444,12 @@ bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& 
 					const TArray<FTrailPoint>& Pts = Paths[Ref.X].Points;
 					const double D2 = FVector::DistSquared(Pts[Ref.Y].Pos, P);
 					if (Ref.X == ExcludePath || D2 > Reach2 || Ref.Y + 1 >= Pts.Num() || !Eligible(Ref.X)) continue;
+					if (!bRouteTrails && Paths[Ref.X].bRoute) continue; // short routes off: the lines' route trails are not there
 					const FVector Out = (Pts[FMath::Min(Ref.Y + 2, Pts.Num() - 1)].Pos - Pts[FMath::Max(Ref.Y - 1, 0)].Pos).GetSafeNormal();
-					// A line's short route in reach always wins (+2 beats any heading and distance), so a ride takes the short way.
+					// A line's short route in reach always wins: +4 beats any heading (-1..1), distance (-0.5..0) and age, so a
+					// ride takes the short way even facing back down an old detour.
 					const double Score = FVector::DotProduct(Out, PreferredDir) - FMath::Sqrt(D2) / Reach * 0.5 + Ref.X * 0.01
-						+ (Paths[Ref.X].bRoute ? 2.0 : 0.0);
+						+ (Paths[Ref.X].bRoute ? 4.0 : 0.0);
 					if (Score > BestScore)
 					{
 						BestScore = Score;
@@ -477,6 +487,7 @@ bool ATrailNetwork::FindRouteStart(const FVector& P, const FVector& Normal, int3
 					for (const FIntPoint& Ref : *List)
 					{
 						const FPath& Src = Paths[Ref.X];
+						if (Src.bRoute && !bRouteTrails) continue; // short routes off: the lines' route trails are not there
 						const FTrailPoint& Pt = Src.Points[Ref.Y];
 						if (FVector::DistSquared(Pt.Pos, P) > Reach2 || FVector::DotProduct(Pt.Normal, Normal) < 0.3) continue;
 						const double D = Src.Dist.IsValidIndex(Ref.Y) ? Src.Dist[Ref.Y] : TNumericLimits<double>::Max();
@@ -517,7 +528,7 @@ void ATrailNetwork::FindForks(int32 Path, int32 ExcludePath, float Radius, TArra
 					if (!List) continue;
 					for (const FIntPoint& Ref : *List)
 					{
-						if (Ref.X == Path || Ref.X == ExcludePath) continue;
+						if (Ref.X == Path || Ref.X == ExcludePath || (!bRouteTrails && Paths[Ref.X].bRoute)) continue;
 						const float D = (float)FVector::Dist(Paths[Ref.X].Points[Ref.Y].Pos, Pts[i].Pos);
 						if (D > Far) continue;
 						TPair<int32, float>* Have = Near[i].FindByPredicate([&Ref](const TPair<int32, float>& E) { return E.Key == Ref.X; });
@@ -625,6 +636,7 @@ namespace
 	constexpr double StartReach = 30.0;      // the route starts at the walk's point nearest P, at most this far from it
 	constexpr int32 MaxStepsPerPoint = 24;   // straight steps queued per settled point (the ones that save the most)
 	constexpr int32 MaxRounds = 64;          // lazy search rounds; the last uses accepted steps only
+	constexpr int32 MaxScanPerPoint = 1500;  // points looked at per point when finding its steps (laps over one spot)
 
 	uint64 PairKey(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A, B))) << 32) | uint64(uint32(FMath::Max(A, B))); }
 
@@ -670,16 +682,38 @@ bool ATrailNetwork::BranchesJoined(const FTreeSkeleton& Sk, double GroundZ, int3
 	if (Sk.Branches[A].Parent == B) Child = A;
 	else if (Sk.Branches[B].Parent == A) Child = B;
 	if (Child == INDEX_NONE) return false;
-	// A branch and its parent, only at their junction (where the child's axis leaves the parent), not where they merely
-	// run close further out.
+	// A branch and its parent, only at their junction ring: where the child's axis comes out of the parent's surface
+	// (its first sample farther from the parent's axis, taken as straight there, than the parent's radius; for a child
+	// that carries straight on, its start), within the child's radius there plus its blend (or fillet) radius plus 4 cm.
+	// Not where the two merely run close, however near the child's start.
 	const FTreeBranch& C = Sk.Branches[Child];
 	if (C.Samples.Num() == 0 || !Sk.Branches.IsValidIndex(C.Parent)) return false;
 	float ParentR = 0.f;
-	TreeSkeleton::SampleAt(Sk.Branches[C.Parent], C.ParentT, &ParentR);
-	const double ChildR = C.SampleRadius.Num() > 0 ? C.SampleRadius[0] : 0.0;
-	const double Reach = ParentR + 2.0 * ChildR + 20.0;
-	if (FVector::DistSquared(At, C.Samples[0]) <= Reach * Reach) return true;
-	return C.FilletOuter > 0.f && FVector::DistSquared(At, C.FilletCenter) <= FMath::Square(C.FilletOuter + ChildR + 20.0);
+	FVector ParentTan = FVector::UpVector;
+	const FVector ParentAt = TreeSkeleton::SampleAt(Sk.Branches[C.Parent], C.ParentT, &ParentR, &ParentTan);
+	ParentTan = ParentTan.GetSafeNormal();
+	// Where the axis crosses the parent's radius, between the two samples either side of it.
+	auto Out = [&](int32 k)
+	{
+		const FVector Off = C.Samples[k] - ParentAt;
+		return (Off - ParentTan * FVector::DotProduct(Off, ParentTan)).Size();
+	};
+	FVector Ring = C.Samples[0];
+	double ChildR = C.SampleRadius.Num() > 0 ? C.SampleRadius[0] : 0.0;
+	for (int32 k = 1; k < C.Samples.Num(); ++k)
+	{
+		const double O1 = Out(k);
+		if (O1 < ParentR) continue;
+		const double O0 = Out(k - 1);
+		const double T = O1 > O0 + 1e-6 ? FMath::Clamp((ParentR - O0) / (O1 - O0), 0.0, 1.0) : 1.0;
+		Ring = FMath::Lerp(C.Samples[k - 1], C.Samples[k], T);
+		ChildR = C.SampleRadius.IsValidIndex(k) ? FMath::Lerp((double)C.SampleRadius[k - 1], (double)C.SampleRadius[k], T) : ChildR;
+		break;
+	}
+	const double Within = ChildR + FMath::Max((double)C.BlendK, (double)C.FilletK) + 4.0;
+	if (FVector::DistSquared(At, Ring) <= Within * Within) return true;
+	// With a fillet the seam is spread over its zone round the point where the axis leaves the parent.
+	return C.FilletK > 0.f && C.FilletOuter > 0.f && FVector::DistSquared(At, C.FilletCenter) <= FMath::Square(C.FilletInner + ChildR);
 }
 
 bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, const FTrailPoint& A, const FTrailPoint& B,
@@ -690,6 +724,8 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 		if (OutWhy) *OutWhy = Why;
 		return false;
 	};
+	// The step's two ends face the same way (as the search asks of every step), also for a step too short to lay points.
+	if (FVector::DotProduct(A.Normal.GetSafeNormal(), B.Normal.GetSafeNormal()) < ShortcutFacing) return Fail(TEXT("its ends face different ways"));
 	const double Len = FVector::Dist(A.Pos, B.Pos);
 	const int32 Steps = FMath::Max(1, FMath::CeilToInt(Len / LaySpacing));
 	TArray<FTrailPoint, TInlineAllocator<64>> Pts;
@@ -730,8 +766,6 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 	}
 	Pts.Add(B);
 	// Every segment the follower will walk, densely: on the bark (not in the wood, not in the air), on joined branches.
-	// The step's own ends are where the scout stood: the segments touching them may sit as high as they do (a scripted
-	// walk lies on the bark itself, a scout's at the trail's height).
 	int32 Branch = INDEX_NONE;
 	const double DA = F.Distance(A.Pos, &Branch);
 	const double DB = F.Distance(B.Pos);
@@ -741,8 +775,10 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 		const FVector P0 = Pts[s - 1].Pos, P1 = Pts[s].Pos;
 		const double SegLen = FVector::Dist(P0, P1);
 		L += SegLen;
+		// A scripted walk lies on the bark itself (D 0), a scout's at the trail's height: the segments touching the step's
+		// own ends may sit as low as those ends, but never inside the wood (0.5 mm for rounding).
 		const double EndD = s == 1 ? DA : (s == Pts.Num() - 1 ? DB : TrailHeight);
-		const double Low = FMath::Min(TrailHeight - BandBelow, EndD - 0.25);
+		const double Low = FMath::Max(FMath::Min(TrailHeight - BandBelow, EndD - 0.25), -0.05);
 		const double High = FMath::Max(TrailHeight + BandAbove, EndD + BandAbove);
 		const int32 N = FMath::Max(1, FMath::CeilToInt(SegLen / CheckSpacing));
 		for (int32 j = 1; j <= N; ++j)
@@ -791,36 +827,44 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 	auto DistAt = [&Src](int32 i) { return Src.Dist.IsValidIndex(i) ? (double)Src.Dist[i] : 0.0; };
 
 	// Each point's straight steps: loop steps (any return within 35 cm) and longer ones across a detour, the 24 that save
-	// the most, found once. Steps already refused on this walk are left out.
-	const double R = FMath::Max((double)Rules.Reach, 1.0);
-	auto LocalCell = [R](const FVector& X)
+	// the most. Built once per walk and kept with the tested steps (refused ones are skipped in the search, not here), so
+	// the walk home and the line search the same graph. The scan per point stops after MaxScanPerPoint points (a walk
+	// that laps one spot many times), and the 24 are kept in a small heap, not sorted out of all candidates.
+	if (S.First.Num() != N + 1)
 	{
-		return FIntVector(FMath::FloorToInt(X.X / R), FMath::FloorToInt(X.Y / R), FMath::FloorToInt(X.Z / R));
-	};
-	TMap<FIntVector, TArray<int32>> Local;
-	for (int32 i = 0; i < N; ++i) Local.FindOrAdd(LocalCell(Pts[i].Pos)).Add(i);
-	const double Detour = FMath::Max((double)Rules.Detour, 1.0);
-	struct FStep { int32 V; double D; };
-	TArray<int32> First;                 // Steps[First[u] .. First[u + 1]) are u's
-	TArray<FStep> Steps;
-	First.SetNumUninitialized(N + 1);
-	{
+		S.First.SetNumUninitialized(N + 1);
+		S.Steps.Reset();
+		const double R = FMath::Max((double)Rules.Reach, 1.0);
+		auto LocalCell = [R](const FVector& X)
+		{
+			return FIntVector(FMath::FloorToInt(X.X / R), FMath::FloorToInt(X.Y / R), FMath::FloorToInt(X.Z / R));
+		};
+		TMap<FIntVector, TArray<int32>> Local;
+		for (int32 i = 0; i < N; ++i) Local.FindOrAdd(LocalCell(Pts[i].Pos)).Add(i);
+		const double Detour = FMath::Max((double)Rules.Detour, 1.0);
 		struct FCand { double Save; int32 V; double D; };
+		auto KeepMost = [](const FCand& P, const FCand& Q) { return P.Save < Q.Save; }; // min-heap on the saving
 		TArray<FCand> Cands;
 		for (int32 u = 0; u < N; ++u)
 		{
-			First[u] = Steps.Num();
+			S.First[u] = S.Steps.Num();
 			const FTrailPoint& A = Pts[u];
 			Cands.Reset();
+			int32 Scanned = 0;
 			const FIntVector Here = LocalCell(A.Pos);
-			for (int32 X = -1; X <= 1; ++X)
-				for (int32 Y = -1; Y <= 1; ++Y)
-					for (int32 Z = -1; Z <= 1; ++Z)
+			for (int32 X = -1; X <= 1 && Scanned < MaxScanPerPoint; ++X)
+				for (int32 Y = -1; Y <= 1 && Scanned < MaxScanPerPoint; ++Y)
+					for (int32 Z = -1; Z <= 1 && Scanned < MaxScanPerPoint; ++Z)
 					{
 						const TArray<int32>* List = Local.Find(Here + FIntVector(X, Y, Z));
 						if (!List) continue;
 						for (const int32 v : *List)
 						{
+							if (++Scanned > MaxScanPerPoint)
+							{
+								S.bScanCapped = true;
+								break;
+							}
 							if (FMath::Abs(v - u) <= 3) continue;
 							const FTrailPoint& B = Pts[v];
 							const double D2 = FVector::DistSquared(A.Pos, B.Pos);
@@ -830,20 +874,28 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 							if (D > LoopStepReach && Walked < FMath::Max(D * Detour, D + 25.0)) continue;
 							if (Walked <= D + 1.0) continue; // saves nothing
 							if (FVector::DotProduct(A.Normal, B.Normal) < ShortcutFacing) continue;
-							if (const double* K = S.Known.Find(PairKey(u, v)); K && *K < 0.0) continue;
-							Cands.Add({ Walked - D, v, D });
+							const FCand Cand{ Walked - D, v, D };
+							if (Cands.Num() < MaxStepsPerPoint)
+							{
+								Cands.HeapPush(Cand, KeepMost);
+							}
+							else if (Cand.Save > Cands.HeapTop().Save)
+							{
+								FCand Dropped;
+								Cands.HeapPop(Dropped, KeepMost);
+								Cands.HeapPush(Cand, KeepMost);
+							}
 						}
 					}
-			if (Cands.Num() > MaxStepsPerPoint)
-			{
-				Cands.Sort([](const FCand& P, const FCand& Q) { return P.Save > Q.Save; });
-				Cands.SetNum(MaxStepsPerPoint);
-			}
-			for (const FCand& C : Cands) Steps.Add({ C.V, C.D });
-			St.Queued += Cands.Num();
+			for (const FCand& C : Cands) S.Steps.Add({ C.V, C.D });
 		}
-		First[N] = Steps.Num();
+		S.First[N] = S.Steps.Num();
 	}
+	const TArray<int32>& First = S.First;
+	const TArray<FShortSearch::FStep>& Steps = S.Steps;
+	using FStep = FShortSearch::FStep;
+	St.Queued = Steps.Num();
+	St.bCapped |= S.bScanCapped;
 
 	// Lazy shortest path: A* from the start to the nest (point 0) where a step not yet tested counts at its chord length
 	// (never more than its true length) and a tested one at its laid length; then the steps on the route found are tested,
@@ -860,6 +912,17 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 	TSet<uint64> Untestable;        // past the test cap in this call: treated as refused, not remembered
 	TArray<int32> Chain;
 	const int32 KnownBefore = S.Known.Num();
+	// The line right after the walk home (or the other way round): a start on the last route found takes that route's
+	// rest, so the scout and its line go the same way (a part of a shortest route is a shortest route).
+	if (const int32 At = S.LastChain.Find(Start); At != INDEX_NONE)
+	{
+		OutChain.Append(S.LastChain.GetData(), At + 1);
+		St.Reused = KnownBefore;
+		St.bCached = true;
+		St.bShared = true;
+		St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+		return;
+	}
 	for (int32 Round = 0; Round < MaxRounds; ++Round)
 	{
 		++St.Rounds;
@@ -956,9 +1019,58 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 		for (int32 v = 0; v <= Start; ++v) OutChain.Add(v);
 		St.bCapped = true;
 	}
+	S.LastChain = OutChain;
 	St.Reused = KnownBefore;
 	St.bCached = KnownBefore > 0;
 	St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+}
+
+int32 ATrailNetwork::PlanShortStart(const FTreeField& F, const FTreeSkeleton& Sk, const TArray<FTrailPoint>& Walk,
+	const FVector& P, const FVector& Normal, TArray<FTrailPoint>& OutConnector)
+{
+	OutConnector.Reset();
+	// The walk's points within 30 cm of P facing the way P faces, nearest first; the first whose stretch to P is P itself
+	// or passes the strict test. Only this walk is looked at, so no other trail can supply the start.
+	TArray<TPair<double, int32>> Near;
+	for (int32 i = 0; i < Walk.Num(); ++i)
+	{
+		const double D2 = FVector::DistSquared(Walk[i].Pos, P);
+		if (D2 <= StartReach * StartReach && FVector::DotProduct(Walk[i].Normal, Normal) >= 0.3) Near.Add({ D2, i });
+	}
+	Near.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+	for (const TPair<double, int32>& It : Near)
+	{
+		if (It.Key < 1.0) return It.Value;
+		if (CheckShortcut(F, Sk, Walk[It.Value], FTrailPoint{ P, Normal }, &OutConnector)) return It.Value;
+		OutConnector.Reset();
+	}
+	return INDEX_NONE;
+}
+
+void ATrailNetwork::RawWalkRoute(const FTreeField& F, const FTreeSkeleton& Sk, const TArray<FTrailPoint>& Walk,
+	const FVector& P, const FVector& Normal, TArray<FTrailPoint>& OutRoute)
+{
+	OutRoute.Reset();
+	if (Walk.Num() == 0) return;
+	// The walk as it was walked, from the nest to its point nearest P; P itself only if the stretch to it is P or passes.
+	int32 Near = 0;
+	double Best = TNumericLimits<double>::Max();
+	for (int32 i = 0; i < Walk.Num(); ++i)
+	{
+		const double D2 = FVector::DistSquared(Walk[i].Pos, P);
+		if (D2 < Best)
+		{
+			Best = D2;
+			Near = i;
+		}
+	}
+	OutRoute.Append(Walk.GetData(), Near + 1);
+	TArray<FTrailPoint> Way;
+	if (Best < 1.0 || CheckShortcut(F, Sk, Walk[Near], FTrailPoint{ P, Normal }, &Way))
+	{
+		OutRoute.Append(Way);
+		OutRoute.Add({ P, Normal });
+	}
 }
 
 void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int32 OwnPath, const ATreeActor& Tree,
@@ -974,46 +1086,35 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 		Stats.Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
 		if (OutStats) *OutStats = Stats;
 	};
-	auto Fallback = [&](const TCHAR* Why)
+	const FTreeField& Field = Tree.GetField();
+	const FTreeSkeleton& Sk = Tree.GetSkeleton();
+	if (!Paths.IsValidIndex(OwnPath) || Paths[OwnPath].Points.Num() < 2)
 	{
-		UE_LOG(LogLeafline, Warning, TEXT("Short route: %s; the loops-only route instead"), Why);
-		Stats.bFallback = true;
-		BuildReturnRoute(P, Normal, OwnPath, 100.f, [&Tree](const FVector& A, const FVector& B) { return Tree.StaysOnBark(A, B); }, OutRoute);
+		UE_LOG(LogLeafline, Warning, TEXT("Short route: no walk of this scout's; no route"));
+		Stats.bRawWalk = true;
 		Finish();
-	};
-	if (!Paths.IsValidIndex(OwnPath) || Paths[OwnPath].Points.Num() < 2) return Fallback(TEXT("no walk of this scout's"));
+		return;
+	}
 	const FPath& Src = Paths[OwnPath];
 	const TArray<FTrailPoint>& Pts = Src.Points;
-
-	// The start: this scout's own walk, its point nearest P facing the same way. Never another trail (shelter is kept).
-	int32 Start = INDEX_NONE;
+	// Nothing of its own qualifies: the scout's own walk as walked (never another trail).
+	auto RawWalk = [&](const TCHAR* Why)
 	{
-		double BestD2 = StartReach * StartReach;
-		const int32 Rc = FMath::CeilToInt(StartReach / CellSize);
-		const FIntVector C = Cell(P);
-		for (int32 X = -Rc; X <= Rc; ++X)
-			for (int32 Y = -Rc; Y <= Rc; ++Y)
-				for (int32 Z = -Rc; Z <= Rc; ++Z)
-				{
-					const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
-					if (!List) continue;
-					for (const FIntPoint& Ref : *List)
-					{
-						if (Ref.X != OwnPath) continue;
-						const double D2 = FVector::DistSquared(Pts[Ref.Y].Pos, P);
-						if (D2 < BestD2 && FVector::DotProduct(Pts[Ref.Y].Normal, Normal) >= 0.3)
-						{
-							BestD2 = D2;
-							Start = Ref.Y;
-						}
-					}
-				}
-	}
-	if (Start == INDEX_NONE) return Fallback(TEXT("no point of this scout's walk within 30 cm"));
+		UE_LOG(LogLeafline, Warning, TEXT("Short route: %s; this scout's raw walk instead"), Why);
+		Stats.bRawWalk = true;
+		RawWalkRoute(Field, Sk, Pts, P, Normal, OutRoute);
+		Finish();
+	};
+
+	// The start: on this scout's own walk, with a checked stretch to P (the cut: a send-home records it in the walk).
+	TArray<FTrailPoint> Connector;
+	const int32 Start = PlanShortStart(Field, Sk, Pts, P, Normal, Connector);
+	if (Start == INDEX_NONE) return RawWalk(TEXT("no point of this scout's walk within 30 cm connects to P"));
+	Stats.bConnectorLaid = Connector.Num() > 0;
 
 	TArray<int32> Chain;
 	SearchShortRoute(OwnPath, Start, Tree, Rules, Chain, Stats);
-	if (Chain.Num() == 0) return Fallback(TEXT("the search did not reach the nest"));
+	if (Chain.Num() == 0) return RawWalk(TEXT("the search did not reach the nest"));
 	const FShortSearch& S = ShortSearch;
 	TArray<FTrailPoint> Out;
 	Out.Add(Pts[Chain[0]]);
@@ -1023,7 +1124,7 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 		if (FMath::Abs(a - b) != 1)
 		{
 			const TArray<FTrailPoint>* Way = S.Laid.Find(PairKey(a, b));
-			if (!Way) return Fallback(TEXT("a straight step has no laid points"));
+			if (!Way) return RawWalk(TEXT("a straight step has no laid points"));
 			if (a < b)
 			{
 				Out.Append(*Way);
@@ -1037,10 +1138,44 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 		}
 		Out.Add(Pts[b]);
 	}
+	Out.Append(Connector);
 	Out.Add({ P, Normal });
 	OutRoute = MoveTemp(Out);
 	Stats.Walked = (Src.Dist.IsValidIndex(Start) ? Src.Dist[Start] : 0.0) + FVector::Dist(Pts[Start].Pos, P);
 	Finish();
+}
+
+void ATrailNetwork::UpdateBridges(int32 PathIndex)
+{
+	if (!Paths.IsValidIndex(PathIndex) || !Paths[PathIndex].bRoute) return;
+	FPath& Path = Paths[PathIndex];
+	const int32 Num = Path.Points.Num();
+	TArray<uint8> Old = MoveTemp(Path.Bridge);
+	Path.Bridge.Init(0, Num);
+	// From each end of a drawn run, along the undrawn points for up to the merge distance (they lie on or beside the old
+	// ribbon there), so the shortcut's ribbon meets the old one instead of stopping short of it.
+	for (int32 i = 0; i < Num; ++i)
+	{
+		if (!Path.Drawn[i]) continue;
+		for (const int32 Dir : { -1, 1 })
+		{
+			const int32 Next = i + Dir;
+			if (!Path.Drawn.IsValidIndex(Next) || Path.Drawn[Next]) continue;
+			double Along = 0.0;
+			for (int32 k = Next; Path.Drawn.IsValidIndex(k) && !Path.Drawn[k]; k += Dir)
+			{
+				Along += FVector::Dist(Path.Points[k].Pos, Path.Points[k - Dir].Pos);
+				if (Along > MergeDistance + 2.0) break;
+				Path.Bridge[k] = 1;
+			}
+		}
+	}
+	for (int32 i = 0; i < Num; ++i)
+	{
+		if ((Old.IsValidIndex(i) ? Old[i] : 0) == Path.Bridge[i]) continue;
+		Path.GlowDirtyChunks.Add(FMath::Max(i - 1, 0) / ChunkSize);
+		Path.GlowDirtyChunks.Add(i / ChunkSize);
+	}
 }
 
 int32 ATrailNetwork::AddRoutePath(const TArray<FTrailPoint>& Route)
@@ -1049,6 +1184,7 @@ int32 ATrailNetwork::AddRoutePath(const TArray<FTrailPoint>& Route)
 	const int32 Index = Paths.AddDefaulted();
 	Paths[Index].bRoute = true;
 	for (const FTrailPoint& Pt : Route) AddPoint(Index, Pt.Pos, Pt.Normal);
+	UpdateBridges(Index);
 	int32 Drawn = 0;
 	for (const uint8 D : Paths[Index].Drawn) Drawn += D;
 	UE_LOG(LogLeafline, Log, TEXT("Trails: route path %d, %d points, %d drawn (off the trails already drawn)"), Index, Route.Num(), Drawn);

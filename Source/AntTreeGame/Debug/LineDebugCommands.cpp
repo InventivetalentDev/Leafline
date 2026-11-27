@@ -773,6 +773,18 @@ namespace
 			// A bough (13) and the twig (14) that carries straight on from its end: a junction a walk crosses without a bend.
 			Sk.Branches.Add(MakeBranch(FVector(0, 1300, Z), FVector(200, 1300, Z), 40.f, 2, 0, 0.74f));  // 13
 			Sk.Branches.Add(MakeBranch(FVector(200, 1300, Z), FVector(400, 1300, Z), 40.f, 3, 13, 1.f)); // 14
+			// Round 3. Two 4 cm sibling twigs 3 cm apart (16, 17) on a bough far off (15).
+			Sk.Branches.Add(MakeBranch(FVector(-600, 1700, Z - 300), FVector(-300, 1700, Z - 300), 20.f, 2, 0, 0.76f)); // 15
+			Sk.Branches.Add(MakeBranch(FVector(0, 1700, Z), FVector(200, 1700, Z), 4.f, 3, 15, 0.5f));                // 16
+			Sk.Branches.Add(MakeBranch(FVector(0, 1711, Z), FVector(200, 1711, Z), 4.f, 3, 15, 0.6f));                // 17
+			// A thin 3 cm twig a scout rounds (18).
+			Sk.Branches.Add(MakeBranch(FVector(0, 1900, Z), FVector(200, 1900, Z), 3.f, 3, 0, 0.78f));                // 18
+			// A 4 cm parent (19) and its 4 cm child (20) leaving at 20 degrees: 25 cm out they are 1.1 cm apart.
+			const FVector ChildDir = FVector(FMath::Cos(FMath::DegreesToRadians(20.0)), FMath::Sin(FMath::DegreesToRadians(20.0)), 0.0);
+			Sk.Branches.Add(MakeBranch(FVector(0, 2100, Z), FVector(300, 2100, Z), 4.f, 2, 0, 0.8f));                 // 19
+			Sk.Branches.Add(MakeBranch(FVector(0, 2100, Z), FVector(0, 2100, Z) + ChildDir * 300.0, 4.f, 3, 19, 0.f)); // 20
+			// A 4 cm twig for the bark-level chord (21).
+			Sk.Branches.Add(MakeBranch(FVector(0, 2300, Z), FVector(200, 2300, Z), 4.f, 3, 0, 0.82f));                // 21
 			FTreeField F;
 			F.GroundZ = 0.0;
 			F.Build(Sk, false);
@@ -780,10 +792,10 @@ namespace
 			const FVector TwigTop = FVector(-1, 0, 1).GetSafeNormal();
 			const FVector T12a = FVector(330, 1100 + 51.8 * 330.0 / 300.0, Z + 26.0 * 330.0 / 300.0 + 14.0 + H), T12n = Up;
 			// The branch rule on its own: joined only where the twig leaves the bough, never two that are merely close.
-			const bool bJoinNear = ATrailNetwork::BranchesJoined(Sk, 0.0, 11, 12, FVector(20, 1110, Z + 45));
+			const bool bJoinNear = ATrailNetwork::BranchesJoined(Sk, 0.0, 11, 12, FVector(207, 1100 + 51.8 * 207.0 / 300.0, Z + 26.0 * 207.0 / 300.0 + 5.0));
 			const bool bJoinFar = ATrailNetwork::BranchesJoined(Sk, 0.0, 11, 12, FVector(300, 1128, Z + 40));
 			const bool bJoinSiblings = ATrailNetwork::BranchesJoined(Sk, 0.0, 1, 2, FVector(100, 17, Z + 14));
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck branch rule: bough and its twig at their junction %s (expected joined), 3 m out %s (expected not), two sibling twigs side by side %s (expected not): %s"),
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck branch rule: bough and its twig at their junction ring %s (expected joined), 3 m out %s (expected not), two sibling twigs side by side %s (expected not): %s"),
 				bJoinNear ? TEXT("joined") : TEXT("not joined"), bJoinFar ? TEXT("joined") : TEXT("not joined"), bJoinSiblings ? TEXT("joined") : TEXT("not joined"),
 				bJoinNear && !bJoinFar && !bJoinSiblings ? TEXT("PASS") : TEXT("FAIL"));
 			const TArray<FShortcutCase> Cases = {
@@ -796,6 +808,21 @@ namespace
 				{ TEXT("across the junction onto the twig that carries straight on"), { FVector(120, 1300, Z + 40 + H), Up }, { FVector(280, 1300, Z + 40 + H), Up }, true },
 				{ TEXT("over a 45 degree junction onto its twig (cuts the corner)"), { FVector(60, 900, Z + 40 + H), Up },
 					{ FVector(150, 900, Z) + TwigDir * 120.0 + TwigTop * (14.0 + H), TwigTop }, false },
+				// Round 3, high 3: a 4 cm parent and child 1.1 cm apart 25 cm from the child's start (inside the old junction
+				// radius, outside the ring), top to top and flank to flank.
+				{ TEXT("4 cm parent to child across a 1.1 cm gap, top to top"), { FVector(25, 2100, Z + 4 + H), Up },
+					{ FVector(0, 2100, Z) + ChildDir * (25.0 / ChildDir.X) + FVector(0, 0, 4 + H), Up }, false },
+				{ TEXT("4 cm parent to child across a 1.1 cm gap, flank to flank"),
+					{ FVector(25, 2100, Z) + FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) * (4 + H), FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) },
+					{ FVector(0, 2100, Z) + ChildDir * (25.0 / ChildDir.X) + FVector(-ChildDir.Y, ChildDir.X, 0) * (-(4 + H) * FMath::Sin(PI / 3)) + FVector(0, 0, (4 + H) * FMath::Cos(PI / 3)),
+						(FVector(ChildDir.Y, -ChildDir.X, 0) * FMath::Sin(PI / 3) + FVector(0, 0, FMath::Cos(PI / 3))).GetSafeNormal() }, false },
+				// ... and a 2.5 cm chord between two bark-level points (a scripted walk lies on the bark) on a 4 cm twig, which
+				// dips 0.2 cm into the wood.
+				{ TEXT("2.5 cm bark-level chord on a 4 cm twig"),
+					{ FVector(100, 2300, Z) + FVector(0, -FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) * 4.0,
+						FVector(0, -FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) },
+					{ FVector(100, 2300, Z) + FVector(0, FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) * 4.0,
+						FVector(0, FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) }, false },
 			};
 			int32 Good = 0;
 			for (const FShortcutCase& Case : Cases)
@@ -811,7 +838,74 @@ namespace
 					bOk ? *FString::Printf(TEXT(", %.0f cm laid in %d points"), L, Laid.Num()) : TEXT(""),
 					Case.bExpectOk ? TEXT("accepted") : TEXT("refused"), bAsExpected ? TEXT("PASS") : TEXT("FAIL"));
 			}
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck: %d of %d as expected"), Good, Cases.Num());
+			int32 Total = Cases.Num();
+			auto Report = [&](const TCHAR* Name, bool bPass, const FString& What)
+			{
+				++Total;
+				Good += bPass ? 1 : 0;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck %s: %s: %s"), Name, *What, bPass ? TEXT("PASS") : TEXT("FAIL"));
+			};
+			// High 1: a scout walked twig 17 (samples 20 cm apart, a low frame rate) and the flank of its sibling 16, 3 cm
+			// away, and cut on 17's top between two samples. The nearest sample facing the same way is on 16; the start must
+			// still be on 17, with a checked stretch to the cut.
+			{
+				TArray<FTrailPoint> Walk;
+				const FVector Flank = FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3));
+				for (int32 x = 0; x <= 200; x += 10) Walk.Add({ FVector(x, 1700, Z) + Flank * (4 + H), Flank }); // on 16
+				const int32 OnB = Walk.Num();
+				for (int32 x = 10; x <= 190; x += 20) Walk.Add({ FVector(x, 1711, Z + 4 + H), Up });            // on 17
+				const FVector Cut(100, 1711, Z + 4 + H);
+				int32 Nearest = INDEX_NONE;
+				double Best = TNumericLimits<double>::Max();
+				for (int32 i = 0; i < Walk.Num(); ++i)
+				{
+					const double D2 = FVector::DistSquared(Walk[i].Pos, Cut);
+					if (FVector::DotProduct(Walk[i].Normal, Up) >= 0.3 && D2 < Best) { Best = D2; Nearest = i; }
+				}
+				TArray<FTrailPoint> Connector;
+				const int32 Start = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				Report(TEXT("cut between samples beside a sibling twig"), Start >= OnB && Nearest < OnB,
+					FString::Printf(TEXT("nearest same-facing sample %d (on %s, %.1f cm), start %d (on %s, %.1f cm, %d laid points to the cut)"),
+						Nearest, Nearest >= OnB ? TEXT("the cut's twig") : TEXT("the sibling"), FMath::Sqrt(Best), Start,
+						Start == INDEX_NONE ? TEXT("none") : (Start >= OnB ? TEXT("the cut's twig") : TEXT("the sibling")),
+						Start == INDEX_NONE ? 0.0 : FVector::Dist(Walk[Start].Pos, Cut), Connector.Num()));
+			}
+			// High 2: a scout rounded the thin twig 18 between samples (its samples near the cut are on the side and the
+			// underside, facing away) and cut on the top; yesterday's trail runs along the top right there. Nothing of its own
+			// qualifies, so the route must be its raw walk: every point its own (yesterday's trail is never an input).
+			{
+				TArray<FTrailPoint> Walk, Yesterday;
+				for (int32 x = 0; x <= 40; x += 10) Walk.Add({ FVector(x, 1900, Z + 3 + H), Up });
+				for (int32 k = 1; k <= 6; ++k)
+				{
+					const double A = PI * k / 6.0; // from the top round the side to the underside
+					const FVector N(0, FMath::Sin(A), FMath::Cos(A));
+					Walk.Add({ FVector(40 + 5 * k, 1900, Z) + N * (3 + H), N });
+				}
+				for (int32 x = 75; x <= 120; x += 10) Walk.Add({ FVector(x, 1900, Z - 3 - H), -Up });
+				for (int32 x = 60; x <= 160; x += 10) Yesterday.Add({ FVector(x, 1900, Z + 3 + H), Up });
+				const FVector Cut(100, 1900, Z + 3 + H);
+				TArray<FTrailPoint> Connector, Raw;
+				const int32 Start = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				ATrailNetwork::RawWalkRoute(F, Sk, Walk, Cut, Up, Raw);
+				int32 Own = 0, FromYesterday = 0;
+				for (const FTrailPoint& R : Raw)
+				{
+					Own += Walk.ContainsByPredicate([&R](const FTrailPoint& W) { return W.Pos.Equals(R.Pos, 0.01); }) ? 1 : 0;
+					FromYesterday += Yesterday.ContainsByPredicate([&R](const FTrailPoint& Y) { return Y.Pos.Equals(R.Pos, 0.01); }) ? 1 : 0;
+				}
+				const bool bEndsAtCut = Raw.Num() > 0 && Raw.Last().Pos.Equals(Cut, 0.01);
+				Report(TEXT("twig-rounding cut with its samples facing away, beside yesterday's trail"),
+					Start == INDEX_NONE && FromYesterday == 0 && Own + (bEndsAtCut ? 1 : 0) == Raw.Num(),
+					FString::Printf(TEXT("start %d (none expected), raw walk of %d points: %d its own, %d from yesterday's trail, %s"),
+						Start, Raw.Num(), Own, FromYesterday, bEndsAtCut ? TEXT("ends at the cut") : TEXT("ends on its walk short of the cut")));
+				// With the cut recorded in the walk (as a cut now does), the start is the cut itself.
+				Walk.Add({ Cut, Up });
+				const int32 Start2 = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				Report(TEXT("the same with the cut recorded in the walk"), Start2 == Walk.Num() - 1,
+					FString::Printf(TEXT("start %d (the cut's sample is %d)"), Start2, Walk.Num() - 1));
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck: %d of %d as expected"), Good, Total);
 		}));
 
 	// --- Short routes: two scouts on opposite sides of the trunk (Leaf.TestSides) ---
