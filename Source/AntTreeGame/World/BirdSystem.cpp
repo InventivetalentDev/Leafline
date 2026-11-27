@@ -325,7 +325,7 @@ void ABirdSystem::Advance(float Dt)
 			BreakOff();
 			break;
 		}
-		if (StateTime + 1e-6 >= Tuning.WarnSeconds) Pass();
+		if (StateTime + 1e-6 >= DiveWarn) Pass();
 		break;
 	case EBirdState::Away:
 		if (SwoopsLeft > 0 && StateTime + 1e-6 >= AwayFor) EnterCircling(true);
@@ -425,6 +425,9 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 	StateTime = 0.0;
 	Target = Ant;
 	TargetBait = BaitIndex;
+	// An unattended scout gets the longer warning (P1: time to shift to it); recruits, the player's ant and pieces the usual.
+	const bool bUnattendedScout = Ant && BaitIndex == INDEX_NONE && !Ant->IsRecruit() && !Ant->IsPlayerControlled();
+	DiveWarn = FMath::Max(bUnattendedScout ? Tuning.WarnSecondsUnattended : Tuning.WarnSeconds, 0.1f);
 	float Exposure = 0.f;
 	if (Baits.IsValidIndex(BaitIndex))
 	{
@@ -432,7 +435,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 		TargetLastNormal = Baits[BaitIndex].Normal;
 		Exposure = Wind ? Wind->GetExposure(TargetLastPos, TargetLastNormal) : 0.f;
 		UE_LOG(LogLeafline, Log, TEXT("Bird: dives at the dropped piece at %s (exposure %.2f); pass in %.1f s"),
-			*TargetLastPos.ToCompactString(), Exposure, Tuning.WarnSeconds);
+			*TargetLastPos.ToCompactString(), Exposure, DiveWarn);
 	}
 	else if (Ant && Ant->GetAntMovement())
 	{
@@ -453,7 +456,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 		}
 		UE_LOG(LogLeafline, Log, TEXT("Bird: dives at %s (exposure %.2f, piece %.1f, %s) at %s; pass in %.1f s%s%s"),
 			*Describe(Ant), Exposure, Ant->GetCarriedMass(), *UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()),
-			*TargetLastPos.ToCompactString(), Tuning.WarnSeconds,
+			*TargetLastPos.ToCompactString(), DiveWarn,
 			OtherBest >= 0.f ? *FString::Printf(TEXT(" (most exposed other laden ant: %s, %.2f)"), *OtherName, OtherBest) : TEXT(""),
 			!HasHuntArea() ? TEXT("") : IsInHuntArea(TargetLastPos) ? TEXT(", in its area") : TEXT(", outside its area (nobody laden in it)"));
 		++(HasHuntArea() && IsInHuntArea(TargetLastPos) ? DivesInArea : DivesOutside);
@@ -461,7 +464,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 	DiveSteps = 0;
 	ChooseApproach();
 	++DiveSerial;
-	OnTargetPicked.Broadcast(this, Ant, Tuning.WarnSeconds);
+	OnTargetPicked.Broadcast(this, Ant, DiveWarn);
 }
 
 FVector ABirdSystem::PassPoint() const
@@ -1166,7 +1169,7 @@ void ABirdSystem::DoDrop(AAntPawn* Ant)
 		*B.Pos.ToCompactString(), B.Exposure, LeafExposure::IsExposed(B.Exposure) ? TEXT("in the bird's view") : TEXT("sheltered: the bird does not see it"));
 	Baits.Add(B);
 	Ant->DropCarried();
-	const double PassIn = FMath::Max(Tuning.WarnSeconds - StateTime, 0.0);
+	const double PassIn = FMath::Max(DiveWarn - StateTime, 0.0);
 	if (State == EBirdState::Diving && TargetBait == INDEX_NONE && LeafExposure::IsExposed(B.Exposure) && PassIn < Tuning.CommitSeconds)
 	{
 		// Too late to turn (decided on the fixed step, so the same in every run): the pass goes on at its target, and the
@@ -1192,7 +1195,7 @@ void ABirdSystem::DoDrop(AAntPawn* Ant)
 			DiveRetargetTime = StateTime;
 			DiveFrom = CurPos;
 			DiveFromVel = CurVel;
-			const float Remaining = FMath::Max(float(Tuning.WarnSeconds - DiveRetargetTime), 0.35f);
+			const float Remaining = FMath::Max(float(DiveWarn - DiveRetargetTime), 0.35f);
 			DiveCtrl = DiveFrom + DiveFromVel * (Remaining / 3.f);
 		}
 		if (bVisDive)
@@ -1394,14 +1397,14 @@ FVector ABirdSystem::DiveCurveAt(double T, FVector* OutVel, float* OutS) const
 {
 	const FVector Pp = PassPoint();
 	const bool bRetargeted = DiveRetargetTime >= 0.0;
-	const float Duration = bRetargeted ? FMath::Max(float(Tuning.WarnSeconds - DiveRetargetTime), 0.35f)
-		: FMath::Max(Tuning.WarnSeconds, 0.1f);
+	const float Duration = bRetargeted ? FMath::Max(float(DiveWarn - DiveRetargetTime), 0.35f)
+		: FMath::Max(DiveWarn, 0.1f);
 	const float SRaw = float((T - (bRetargeted ? DiveRetargetTime : 0.0)) / Duration);
 	const float S = FMath::Clamp(SRaw, 0.f, 1.f);
 	const FVector B2 = Pp + ApproachDir * Tuning.ApproachDistance;
 	const float L = FMath::Max(FVector::Dist(DiveFrom, Pp), 1.f);
 	// The rebuilt curve's first control already encodes velocity over its remaining duration.
-	const float M0 = bRetargeted ? 1.f : FMath::Clamp(DiveFromVel.Size() * Tuning.WarnSeconds / L, 0.f, 1.5f);
+	const float M0 = bRetargeted ? 1.f : FMath::Clamp(DiveFromVel.Size() * DiveWarn / L, 0.f, 1.5f);
 	// Hermite in time: it leaves the circle at its gliding speed, speeds up, and flares to a stop at the pass.
 	const float UH = (3.f * S * S - 2.f * S * S * S) + M0 * (S * S * S - 2.f * S * S + S);
 	const float U = FMath::Clamp(UH, 0.f, 1.f);
@@ -1449,9 +1452,12 @@ void ABirdSystem::BeginVisualExit()
 
 float ABirdSystem::GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLook, FVector& OutLookAt)
 {
-	if (NudgeDiveSerial != DiveSerial)
+	if (NudgeDiveSerial != DiveSerial || (Ant && NudgeAnt.Get() != Ant && IsDivingAt(Ant)))
 	{
-		NudgeDiveSerial = DiveSerial; // a new dive: the player's earlier look input no longer counts
+		// A new dive, or the player shifted to the dive's target mid-dive (P1): the nudge starts for this ant, eased in
+		// from nothing, and earlier look input no longer counts.
+		if (NudgeDiveSerial == DiveSerial) NudgeWeight = 0.f;
+		NudgeDiveSerial = DiveSerial;
 		bNudgeCancelled = false;
 		NudgeAnt = IsDivingAt(Ant) ? Ant : nullptr;
 	}

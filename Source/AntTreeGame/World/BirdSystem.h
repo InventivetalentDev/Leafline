@@ -60,6 +60,11 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float LookAgain = 4.f;
 	/** From the call to the pass. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float WarnSeconds = 2.5f;
+	/** From the call to the pass when the target is an unattended scout (not a recruit, not the ant the player controls),
+	 *  so a player who shifts to it (P1) has time to drop the piece or reach cover. Fixed at the dive's start; the commit
+	 *  window (CommitSeconds before the pass) is the same. The overseer sets it (27 Nov: 4.0; WarnSeconds gives the old
+	 *  timing). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float WarnSecondsUnattended = 4.0f;
 	/** In the last this many seconds before the pass the bird is committed: a piece dropped then does not turn it (the
 	 *  piece stays on the bark as bait for its next look). Earlier drops turn it toward the piece. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float CommitSeconds = 1.0f;
@@ -222,10 +227,11 @@ public:
 	/** Where the visible bird is drawn (debug: Leaf.BirdInfo aim). */
 	FVector GetVisiblePosition() const { return VisPos; }
 
-	/** See FOnBirdTargetPicked. */
+	/** See FOnBirdTargetPicked. GetDiveTarget (above) reads the same target. */
 	FOnBirdTargetPicked OnTargetPicked;
-	/** The ant the current dive is aimed at (null when not diving, or diving at a dropped piece). */
-	AAntPawn* GetDiveTarget() const { return IsDiving() && TargetBait == INDEX_NONE ? Target.Get() : nullptr; }
+	/** Sim seconds from the call to the pass of the current dive (WarnSeconds, or WarnSecondsUnattended at an unattended
+	 *  scout), fixed at the dive's start. */
+	float GetDiveWarn() const { return DiveWarn; }
 
 	/** bHuntOldLines: the bird watches an area today (switch on and some line's bough to watch). */
 	bool HasHuntArea() const { return Tuning.bHuntOldLines && AreaBranches.Num() > 0; }
@@ -364,6 +370,8 @@ private:
 	/** Sim: how the bird comes in to its pass (from the target's bark out along this), and how far out it pulls up. */
 	FVector ApproachDir = FVector::ForwardVector;
 	float DiveGap = 80.f;
+	/** The current dive's time from the call to the pass (WarnSeconds or WarnSecondsUnattended), set at its start. */
+	float DiveWarn = 2.5f;
 
 	// Where it hunts (bHuntOldLines; sim).
 	struct FHuntBough
