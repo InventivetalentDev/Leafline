@@ -136,7 +136,7 @@ shot_def() {
 MARK_GAP=0.35
 build_cmds() {
 	local cmds="r.DumpingMovie 0,Leaf.ResetSave,Leaf.OneTree 1" s
-	[[ "$2" == 2 ]] && cmds="au.DisableAppVolume 1,t.MaxFPS 60,$cmds"
+	[[ "$2" == 2 ]] && cmds="au.DisableAppVolume 1,t.MaxFPS $([[ "${SOUND_CLOCK:-wall}" == fixed ]] && echo 60 || echo 0),$cmds"
 	(( CALM == 1 )) && cmds+=",Leaf.Tune wind CalmMin 90,Leaf.Tune wind CalmMax 90"
 	[[ -n "$POOL" ]] && cmds+=",Leaf.Pool $POOL"
 	[[ -n "$PRE" ]] && cmds+=",$PRE"
@@ -172,7 +172,17 @@ run_game() {
 		# A fixed frame rate of 60: every frame is exactly 1/60 s of game time AND the engine waits for the clock, so
 		# game time runs with the recording and, as in the frame dump, the slow first frame counts as one frame.
 		# (Without it the first frame's seconds fired the early steps at once and left the sim behind them.)
-		flags+=" -ini:Engine:[/Script/Engine.Engine]:bUseFixedFrameRate=True -ini:Engine:[/Script/Engine.Engine]:FixedFrameRate=60"
+		# SOUND_CLOCK=wall (the default since 15 Nov, 21:15): no fixed rate. That evening the fixed-rate pass held only
+		# about 43 frames per second (cause not found; it held 60 in the morning), so game time fell behind the
+		# recording and the marker clicks came out 0.45-0.6 s apart. Now a frame counts its real length, capped at
+		# 0.25 s (MaxDeltaTime: the slow first frames no longer fire the early steps at once), and the frame rate is
+		# uncapped, so game time runs with the clock as long as no frame takes longer than that. (Another agent's
+		# game in the second lock slot shares the GPU: with a cap of 0.05 s a spire pass lost 3 s that way.)
+		if [[ "${SOUND_CLOCK:-wall}" == fixed ]]; then
+			flags+=" -ini:Engine:[/Script/Engine.Engine]:bUseFixedFrameRate=True -ini:Engine:[/Script/Engine.Engine]:FixedFrameRate=60"
+		else
+			flags+=" -ini:Engine:[/Script/Engine.GameEngine]:MaxDeltaTime=0.25"
+		fi
 	else
 		flags+=" -UseFixedTimeStep -FPS=60"
 		(( dump == 1 )) && flags+=" -dumpmovie"
@@ -255,28 +265,36 @@ sound_pass() {
 	ffmpeg -hide_banner -loglevel error -y -i "$OUT/$name.mp4" -i "$adir/$name.wav" -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k \
 		-shortest -movflags +faststart "$OUT/$name.tmp.mp4" && mv "$OUT/$name.tmp.mp4" "$OUT/$name.mp4"
 	echo "  sound: markers at $t0 s in the recording; the clip's sound is also in Saved/VideoCap/audio/$name.wav"
-	# Did game time run with the clock through the window? Compare the log's clock with its frame numbers from the
-	# last line before the window to the first marker. More than a frame or two of drift moves sounds off the picture.
-	python3 - "$ROOT/Saved/Logs/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" <<'PY'
+	# Did game time run with the clock through the window? Each scripted step is logged when it fires ("Leaf.Delay:
+	# <command>"); from the last step at or before the window's start to the first marker, the log's clock must
+	# advance as the steps' game times do. More than a frame or two of drift moves sounds off the picture.
+	local sched="" s
+	for s in "${STEPS[@]}"; do sched+="${s%%|*}|${s#*|}"$'\n'; done
+	sched+="$MARK_AT|Leaf.Sound ui_confirm 8"
+	python3 - "$ROOT/Saved/Logs/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" "$sched" <<'PY'
 import re, sys
 from datetime import datetime
 path, t0, t1 = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-rows, wraps, prev = [], 0, 0
+sched = sorted((float(l.split('|', 1)[0]), l.split('|', 1)[1].strip()) for l in sys.argv[4].splitlines() if '|' in l)
+fired = []
 for line in open(path, encoding='utf-8', errors='replace'):
-    m = re.match(r'\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]\[\s*(\d+)\]', line)
-    if not m: continue
-    f = int(m.group(2))
-    if f < prev: wraps += 1000
-    prev = f
-    rows.append(((f + wraps) / 60, datetime.strptime(m.group(1), '%Y.%m.%d-%H.%M.%S:%f')))
-before = [r for r in rows if r[0] <= t0]
-after = [r for r in rows if r[0] >= t1 - 0.01]
-if before and after:
-    a, b = before[-1], after[0]
-    game, wall = b[0] - a[0], (b[1] - a[1]).total_seconds()
-    drift = (wall - game) * 1000
-    print(f"  sound: {game:.2f} s of game time took {wall:.2f} s ({drift:+.0f} ms drift from {a[0]:.1f} s to the markers)"
-          + ("  <- CHECK: sounds may sit off the picture" if abs(drift) > 50 else ""))
+    m = re.match(r'\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]\[\s*\d+\]LogLeafline: Leaf\.Delay: (.*)', line.rstrip())
+    if m: fired.append((datetime.strptime(m.group(1), '%Y.%m.%d-%H.%M.%S:%f'), m.group(2).strip()))
+pairs, k = [], 0
+for t, cmd in sched:                      # the steps fire in the order of their times
+    for n in range(k, len(fired)):
+        if fired[n][1] == cmd:
+            pairs.append((t, fired[n][0])); k = n + 1; break
+ref = [p for p in pairs if p[0] <= t0] or pairs[:1]
+if ref and pairs and pairs[-1][0] >= t1 - 0.01:
+    a = ref[-1]
+    worst = max(((w - a[1]).total_seconds() - (t - a[0]) for t, w in pairs if t >= a[0]), key=abs)
+    b = pairs[-1]
+    drift = ((b[1] - a[1]).total_seconds() - (b[0] - a[0])) * 1000
+    print(f"  sound: {b[0] - a[0]:.2f} s of game time took {(b[1] - a[1]).total_seconds():.2f} s ({drift:+.0f} ms drift from {a[0]:.1f} s to the markers, "
+          f"at most {worst * 1000:+.0f} ms at a step between)" + ("  <- CHECK: sounds may sit off the picture" if max(abs(drift), abs(worst * 1000)) > 50 else ""))
+else:
+    print("  sound: drift not checked (the steps were not found in the log)")
 PY
 }
 

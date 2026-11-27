@@ -117,6 +117,9 @@ def main():
     ap.add_argument('--fps', type=int, default=30)
     ap.add_argument('--loud', type=float, default=-10.0, help='loudness of the loudest three seconds (LUFS, short-term)')
     ap.add_argument('--bed', type=float, default=0.0, help='dB taken off the quiet beds (wind, rustle, pad) by an expander; 0 = off (the default: it made the pad cut in and out)')
+    ap.add_argument('--music', help='a music file laid under the whole film as one piece (the takes are filmed with the music muted, so it does not jump at the cuts)')
+    ap.add_argument('--music-db', type=float, default=0.0, help='gain on the music file in dB, relative to the takes as recorded (measure it against a take recorded with the music on)')
+    ap.add_argument('--music-start', type=float, default=0.0, help='where in the music file the film starts, seconds')
     ap.add_argument('--peak', type=float, default=-1.5, help='limiter ceiling in dBFS')
     ap.add_argument('--final', action='store_true', help='1080p, 60 fps, into Build/Video/leafline_megajam.mp4')
     a = ap.parse_args()
@@ -192,6 +195,15 @@ def main():
         if labels:
             graph = ';'.join(chains) + ';' + ''.join(labels) + f'amix=inputs={len(labels)}:normalize=0:duration=longest,apad=whole_dur={total:.3f},atrim=0:{total:.3f}[m]'
             run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y'] + inputs + ['-filter_complex', graph, '-map', '[m]', '-c:a', 'pcm_s24le', mixed])
+            # The game's music, one piece under the whole film (15 Nov): each take would start its day's track anew,
+            # and it would jump at every cut. It goes in before the loudness gain, so the balance stays the game's.
+            if a.music:
+                takes_only, mixed = mixed, f'{tmp}/mixed_music.wav'
+                mg = (f'[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={a.music_db:.2f}dB,afade=t=in:st=0:d=1.0,'
+                      f'afade=t=out:st={max(0.0, total - 2.5):.3f}:d=2.5[mu];[0:a][mu]amix=inputs=2:normalize=0:duration=first[m]')
+                run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', takes_only, '-ss', f'{a.music_start:.3f}', '-t', f'{total:.3f}', '-i', a.music,
+                     '-filter_complex', mg, '-map', '[m]', '-c:a', 'pcm_s24le', mixed])
+                print(f'  music: {os.path.basename(a.music)} from {a.music_start:.1f} s at {a.music_db:+.1f} dB under the whole film')
             # The beds (wind, rustle, pad) are constant and tiring in a film, where nobody sets the volume (owner,
             # 15 Nov): a downward expander lowers everything under BED_AT by up to --bed dB and leaves the events
             # (cuts, gusts, chimes, steps) alone. Then one gain for the whole film, measured on the loudest three

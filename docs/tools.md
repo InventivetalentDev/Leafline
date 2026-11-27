@@ -241,7 +241,8 @@ More in `video_capture.sh` (14 Nov, late):
 
 Sound, as it works since 15 Nov:
 - `bash Tools/video_capture.sh --sound <shot> <take>` adds sound to an existing take; `AUDIO=1` records it right after filming. Pass the same environment variables the take was filmed with (for example `WIND_AIM`, `COLONY_STRAFE`, `COLONY_AT`, and `DUMP_LEN_OVERRIDE` for a changed window length).
-- The sound run uses a fixed frame rate of 60 and puts its three marker clicks just after the window.
+- The sound run puts its three marker clicks just after the window. Since 15 Nov (evening) its game time follows the real clock (`MaxDeltaTime` 0.25 s, frame rate uncapped), so it stays in step when the machine is busy; `SOUND_CLOCK=fixed` brings back the fixed 60 frames per second, which needs the game to hold that rate. The check after the pass compares the clock times of the scripted steps in the log with their game times.
+- Since the music is in the game (15 Nov), film with `EXTRA="Leaf.Tune wind MusicVolume 0"`: each take would start its day's track anew and the music would jump at every cut. `video_edit.py --music Art/Audio/music_a.wav --music-db <dB>` lays one track under the whole film before the loudness gain (`--music-start` picks where in the track the film begins). `Tools/video_music_gain.py <recording> <track> [skip seconds]` (run with `uv run --with numpy python`) measures `<dB>` from a recording made with the music on.
 - It prints the drift between game time and the clock. More than about 50 ms is flagged, and means the sounds may sit off the picture.
 - `video_edit.py` cross-fades the takes' sounds at the cuts, can lower the constant beds (wind, rustle, pad) by `--bed` dB (off by default: the expander made the pad cut in and out), puts the loudest three seconds at `--loud` (default −10 LUFS short-term) with one gain, and limits the peaks at `--peak` (default −1.5 dBFS). `vol=<dB>` on a clip changes that clip's level.
 
