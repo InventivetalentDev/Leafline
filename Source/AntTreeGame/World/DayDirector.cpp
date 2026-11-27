@@ -1245,6 +1245,8 @@ bool ADayDirector::IsNearNest(const FVector& P) const
 void ADayDirector::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	// Short routes off (also when switched mid-day): the lines' route trails are left out of rides and old-rule routes.
+	if (Trails) Trails->SetRouteTrails(Tuning.bShortLines);
 	if (PendingPossess > 0.f)
 	{
 		PendingPossess -= DeltaTime;

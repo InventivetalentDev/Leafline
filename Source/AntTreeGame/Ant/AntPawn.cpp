@@ -963,6 +963,16 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	LastCut.Normal = Movement->GetSurfaceNormal();
 	LastCut.Size = Size;
 	LastCut.Richness = CarriedRichness;
+	// Short routes: the cut's own spot goes into this scout's walk, so its line starts on the walk at the cut (never a
+	// chord from a sample on a neighbouring twig).
+	if (!bRecruit && PathIndex != INDEX_NONE && Director && Director->Tuning.bShortLines)
+	{
+		if (ATrailNetwork* Trails = GetTrails())
+		{
+			Trails->AddPoint(PathIndex, LastCut.Pos, LastCut.Normal);
+			LastRecordPos = LastCut.Pos;
+		}
+	}
 	if (!bRecruit && bClean)
 	{
 		LeafSound::Play(this, TEXT("cut_clean"), 0.7f);
@@ -1695,7 +1705,7 @@ void AAntPawn::StartReturn()
 		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
 		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (search %.1f ms, %d rounds: %d tested, %d known before, %d laid, %d refused%s%s)"), *GetName(),
 			S.Length / 100.0, S.SearchMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
-			S.bFallback ? TEXT(", loops-only fallback") : TEXT(""));
+			S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{
