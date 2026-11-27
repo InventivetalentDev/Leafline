@@ -1448,7 +1448,19 @@ void AAntPawn::StartReturn()
 	const ATreeActor* Tree = GetTree();
 	// The follower walks the straight line and projects onto the nearest bark: a jump is only taken where it stays on it.
 	auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree && Tree->StaysOnBark(A, B); };
-	Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	const ADayDirector* Dir = GetDirector();
+	if (Dir && Tree && Dir->Tuning.bShortLines)
+	{
+		// Short routes (P2): home the way its line goes, without the loops and side trips.
+		FShortRouteRules Rules;
+		Rules.Reach = Dir->Tuning.ShortcutReach;
+		Rules.Detour = Dir->Tuning.ShortcutDetour;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+	}
+	else
+	{
+		Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	}
 	const TArray<FTrailPoint>& Own = Trails->GetPoints(PathIndex);
 	auto Length = [](const TArray<FTrailPoint>& Pts)
 	{
