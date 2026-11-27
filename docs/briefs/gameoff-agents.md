@@ -29,7 +29,7 @@ Do not set `MSYS_NO_PATHCONV` for the build: `cmd //c` then reaches cmd literall
 
 1. **Every change gets an off switch**: a field in the system's tuning struct (`Leaf.Tune <system> bYourFlag`) and, where the brief names one, a `Leaf.` command. Add commands to the table in `docs/tech.md`. New console commands only before a full build, never via Live Coding.
 2. **Default.** Implement with the switch, run the package's acceptance test from the brief with it on and off, and report the numbers. Set the default to on only if the test passes; main confirms at the merge.
-3. **The baseline.** Main recorded a twenty-day unattended run (`Tools/tree_test.sh auto20`) on `main` of 27 Nov; the numbers are in `docs/plan.md` under M8. Compare yours with it. A change that moves the haul by more than about 10 %, or adds rescues or Fatal lines, is reported, never quietly retuned.
+3. **The baseline.** Main recorded a twenty-day unattended run (`Tools/tree_test.sh auto20`) on `main` of 27 Nov; the numbers are in `docs/plan.md` under M8. Compare yours with it, and report the haul two ways: all twenty days and days 1 to 15 (baseline auto20 1497.2 / 1091.0, auto20hold 1447.4 / 1051.4), because days 16 and 18 are gust wipe-outs that land differently whenever the colony's pace changes. A change that moves the haul by more than about 10 %, or adds rescues or Fatal lines, is reported, never quietly retuned.
 4. Log gameplay events in `LogLeafline` so they can be checked from the log. All in-game text in plain English, the existing hint style.
 5. No design guesses. If the brief leaves a design choice open, write the question with your recommendation in your report (or stop and ask main if you cannot go on), and main sends it to the overseer.
 
