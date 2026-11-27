@@ -63,7 +63,7 @@ namespace
 	/** Leaf.FollowDiag 1: followers and walkers home that make no headway log what each step does (fillet-walk diagnosis). */
 	int32 GFollowDiagOn = 0;
 	FAutoConsoleVariableRef CVarFollowDiag(TEXT("Leaf.FollowDiag"), GFollowDiagOn,
-		TEXT("Leaf.FollowDiag 0|1: followers (recruits, riders) and ants walking home that make no headway log each step's details."));
+		TEXT("Leaf.FollowDiag 0|1: followers (recruits, riders) and ants walking home that make no headway log each step's details, and every follower is checked each step: 'FollowDiag wrong branch' when it stands on another branch than the route point it follows away from a junction, 'FollowDiag jump' when one step moves it farther than the step allows, 'FollowDiag stall' when it makes no 20 cm of headway in 4 s."));
 	struct FFollowDiag
 	{
 		FVector ProgressPos = FVector::ZeroVector;
@@ -89,10 +89,47 @@ namespace
 			return false;
 		}
 		if (D.Clock - D.ProgressTime < 4.0 || D.Logged >= 60) return false;
+		if (D.Logged == 0)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag stall: %s (%s) made no 20 cm of headway in 4 s at %s"), *M->GetOwner()->GetName(), *UEnum::GetValueAsString(M->GetState()), *Pos.ToCompactString());
+		}
 		if (D.Logged >= 12 && D.Clock - D.LastLog < 0.25) return false;
 		D.LastLog = D.Clock;
 		++D.Logged;
 		return true;
+	}
+
+	/** Leaf.FollowDiag's per-step checks: whether this follower was on a wrong branch last step (one line per episode). */
+	TMap<const UAntMovementComponent*, bool> GFollowWrongBranch;
+
+	/** Leaf.FollowDiag: a follower may stand on branch A while the route point it follows is on branch B: the same branch;
+	 *  a branch and its parent within the parent's radius plus twice the child's plus 20 cm (plus its fillet zone) of where
+	 *  the child starts; two children of one branch, or a child and its own child, each that near its start (a fork, a twig
+	 *  on a bough's junction); the ground and a trunk or root within 1.5 m of the ground. Anything else is a wrong branch. */
+	bool FollowNearJunction(const FTreeSkeleton& Sk, double GroundZ, int32 A, int32 B, const FVector& P)
+	{
+		if (A == B) return true;
+		const bool bA = Sk.Branches.IsValidIndex(A), bB = Sk.Branches.IsValidIndex(B);
+		if (!bA && !bB) return true;
+		if (!bA || !bB) return Sk.Branches[bA ? A : B].Level <= 0 && P.Z - GroundZ < 150.0;
+		auto AtBase = [&Sk, &P](int32 C)
+		{
+			const FTreeBranch& Ch = Sk.Branches[C];
+			if (!Sk.Branches.IsValidIndex(Ch.Parent) || Ch.Samples.Num() == 0) return false;
+			float PR = 0.f;
+			TreeSkeleton::SampleAt(Sk.Branches[Ch.Parent], Ch.ParentT, &PR);
+			const double CR = Ch.SampleRadius.Num() > 0 ? Ch.SampleRadius[0] : 0.0;
+			const double Reach = PR + 2.0 * CR + 20.0 + (Ch.FilletK > 0.f ? (double)Ch.FilletOuter : 0.0);
+			return FVector::DistSquared(P, Ch.Samples[0]) <= Reach * Reach;
+		};
+		const FTreeBranch& BA = Sk.Branches[A];
+		const FTreeBranch& BB = Sk.Branches[B];
+		if (BA.Parent == B) return AtBase(A);
+		if (BB.Parent == A) return AtBase(B);
+		if (BA.Parent != INDEX_NONE && BA.Parent == BB.Parent) return AtBase(A) && AtBase(B);
+		if (Sk.Branches.IsValidIndex(BA.Parent) && Sk.Branches[BA.Parent].Parent == B) return AtBase(A) && AtBase(BA.Parent);
+		if (Sk.Branches.IsValidIndex(BB.Parent) && Sk.Branches[BB.Parent].Parent == A) return AtBase(B) && AtBase(BB.Parent);
+		return false;
 	}
 
 	/** Leaf.RideRamp: -1 follows each ant's bRideRamp; 0 or 1 sets it for every ant (new workers too). */
@@ -1465,6 +1502,35 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed, double MaxMove
 		++ProjFailCount;
 		Pos = bChecked ? LastGood : Start;
 		N = SurfaceNormal;
+	}
+	if (GFollowDiagOn && Tree.IsValid() && bProjOk)
+	{
+		// The soak's checks: on the route point's branch (away from junctions), and no step longer than the step allows.
+		int32 Here = INDEX_NONE, There = INDEX_NONE;
+		F->Distance(Pos, &Here);
+		F->Distance(Target, &There);
+		const bool bWrong = !FollowNearJunction(Tree->GetSkeleton(), F->GroundZ, Here, There, Pos);
+		bool& bWasWrong = GFollowWrongBranch.FindOrAdd(this);
+		if (bWrong && !bWasWrong)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag wrong branch: %s (%s) stands on branch %d, the route point it follows is on branch %d, away from a junction, at %s (target %s, lag %.1f cm, point %d of %d)"),
+				*GetOwner()->GetName(), *UEnum::GetValueAsString(State), Here, There, *Pos.ToCompactString(), *Target.ToCompactString(), FollowLag,
+				FollowIndex, FollowPoints.Num());
+		}
+		bWasWrong = bWrong;
+		// Through the wood: one step farther than it allows AND the bark under the ant now faces the other way (it was put
+		// on the far side of what it stood on). A longer step without that is the projection out of a junction's crease.
+		const double Moved = FVector::Dist(Start, Pos);
+		const double Allowed = (bChecked ? FMath::Min(Speed * 2.0 * Dt + 1.0, MaxMove) : Speed * 2.0 * Dt + 1.0) + 2.0;
+		const double Turn = FVector::DotProduct(SurfaceNormal.GetSafeNormal(), N.GetSafeNormal());
+		if (Moved > Allowed && Turn < 0.0)
+		{
+			int32 FromBr = INDEX_NONE;
+			F->Distance(Start, &FromBr);
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag jump through the wood: %s (%s) moved %.1f cm in one step (the step allows %.1f) and the bark under it turned %.0f degrees, branch %d to %d, at %s"),
+				*GetOwner()->GetName(), *UEnum::GetValueAsString(State), Moved, Allowed, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Turn, -1.0, 1.0))),
+				FromBr, Here, *Pos.ToCompactString());
+		}
 	}
 	if (FollowDiagDue(this, Pos, Dt))
 	{

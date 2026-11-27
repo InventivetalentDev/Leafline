@@ -153,7 +153,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	L.Template = C.Size;
 	const ATreeActor* T = Tree;
 	auto CanCross = [T](const FVector& A, const FVector& B) { return T->StaysOnBark(A, B); };
-	const bool bShort = Director && Director->Tuning.bShortLines;
+	const bool bShort = Director && Director->AreShortLinesOn();
 	if (bShort)
 	{
 		// Short routes (P2): the scout's own walk without its loops and side trips. It shares the search with the scout's

@@ -204,6 +204,11 @@ public:
 	void SetWorker(int32 Index, int32 Path);
 	int32 GetWorkerIndex() const { return WorkerIndex; }
 	int32 GetPathIndex() const { return PathIndex; }
+	/** The trail recording rule (UpdateRecording, Leaf.TestCircle): a new point at P (bark normal N) when it is Spacing from
+	 *  the last point, or, with bTurns, when the bark has turned more than TurnDegrees since the last point and P is at
+	 *  least 1 cm from it (FDayTuning::bRecordTurns). */
+	static bool ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
+		bool bTurns, float TurnDegrees);
 
 	/** Held buttons, fed by the controller every frame while possessed. */
 	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld);
@@ -359,6 +364,7 @@ private:
 	int32 WorkerIndex = INDEX_NONE;
 	int32 PathIndex = INDEX_NONE;
 	FVector LastRecordPos = FVector::ZeroVector;
+	FVector LastRecordNormal = FVector::UpVector;
 	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
 	int32 RideLaid = -1;
 	double RideLaidLength = 0.0;

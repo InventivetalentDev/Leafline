@@ -171,7 +171,7 @@ public:
 	 * (same branch, parent or child; the ground with a trunk or root). OutLaid gets the points between A and B.
 	 */
 	static bool CheckShortcut(const FTreeField& Field, const FTreeSkeleton& Skeleton, const FTrailPoint& A, const FTrailPoint& B,
-		TArray<FTrailPoint>* OutLaid = nullptr, double* OutLength = nullptr, const TCHAR** OutWhy = nullptr);
+		TArray<FTrailPoint>* OutLaid = nullptr, double* OutLength = nullptr, const TCHAR** OutWhy = nullptr, double* OutMaxAbove = nullptr);
 
 	/** Short routes' start: of Walk's points within 30 cm of P facing the way Normal faces, nearest first, the first that
 	 *  is P itself or whose stretch to P passes CheckShortcut (OutConnector: the laid points between). INDEX_NONE if none.

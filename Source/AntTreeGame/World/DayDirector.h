@@ -181,6 +181,8 @@ public:
 
 	/** Recruits on: FDayTuning::bRecruits (Leaf.Recruits). */
 	bool AreRecruitsOn() const { return Tuning.bRecruits; }
+	/** Short routes for today: Tuning.bShortLines as it was when the day started (a change takes effect the next day). */
+	bool AreShortLinesOn() const { return bShortLinesToday; }
 	void SetRecruitsOn(bool bOn);
 
 	// Harvest: every scout is home or on its way and recruits still have trips; the rest of the day plays fast.
@@ -223,6 +225,8 @@ public:
 	static ADayDirector* Get(const UObject* WorldContext);
 
 private:
+	/** Tuning.bShortLines latched at StartDay (AreShortLinesOn). */
+	bool bShortLinesToday = false;
 	struct FWorker
 	{
 		TWeakObjectPtr<AAntPawn> Pawn;
