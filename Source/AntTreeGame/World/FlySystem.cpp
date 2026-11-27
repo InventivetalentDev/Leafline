@@ -7,6 +7,7 @@
 #include "World/DayDirector.h"
 #include "Game/LeaflinePlayerController.h"
 #include "Ant/AntCamera.h"
+#include "World/ExposureOverlay.h"
 #include "Containers/Ticker.h"
 #include "Colony/LineSystem.h"
 #include "Game/LeaflineGameInstance.h"
@@ -19,6 +20,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "EngineUtils.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 
 namespace
@@ -724,6 +727,9 @@ void AFlySystem::LogInfo() const
 			S.State == ESwarmState::Present ? TEXT("present") : S.State == ESwarmState::Scattered ? TEXT("scattered") : TEXT("waiting"),
 			Number, *S.Center.ToCompactString(), S.Exposure,
 			S.State == ESwarmState::Scattered ? *FString::Printf(TEXT(", re-forms in %.0f s"), S.Until - Clock) : TEXT(""));
+		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d look: alpha %.2f, %d specks round %s (%.0f cm from the camera)%s; %d quads drawn last frame"), i,
+			S.VisAlpha, S.Specks.Num(), *S.VisCenter.ToCompactString(), FVector::Dist(S.VisCenter, LastCamPos),
+			S.Specks.Num() > 0 ? *FString::Printf(TEXT(", first speck at %s"), *S.Specks[0].Pos.ToCompactString()) : TEXT(""), LastUsedQuads);
 	}
 }
 
@@ -862,6 +868,14 @@ void AFlySystem::Advance(float Dt)
 		UE_LOG(LogLeafline, Log, TEXT("Flies: %s drops its piece (%.1f) after %.1f s in the swarm on Trail %d, at %s (cause Flies)"),
 			*Describe(A), A->GetCarriedValue(), T, Number, *P.ToCompactString());
 		A->BlowOff(0.f, 0.f, Swarms[In].Exposure, EBlowOffCause::Flies);
+		if (Tuning.SatedSeconds > 0.f && Swarms[In].State == ESwarmState::Present)
+		{
+			// SatedSeconds (proposal): the swarm follows the piece down and is gone a while; it re-forms as after a scatter.
+			Swarms[In].State = ESwarmState::Scattered;
+			Swarms[In].Until = Clock + Tuning.SatedSeconds;
+			++Swarms[In].ScatterSerial;
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d follows the piece down; it re-forms in %.0f s"), In, Tuning.SatedSeconds);
+		}
 	}
 	// Laden ants that came out the other side with their piece: how long they were inside (balance tests).
 	for (const TPair<TWeakObjectPtr<AAntPawn>, float>& D : Dwell)
@@ -937,15 +951,27 @@ void AFlySystem::UpdateVisual(float Dt)
 	const int32 Capacity = FMath::Max(Swarms.Num(), 1) * PerSwarm;
 	V.SetNumZeroed(Capacity * 4);
 	C.SetNumZeroed(Capacity * 4);
-	auto AddQuad = [&](const FVector& A, const FVector& B, float HalfWidth, const FLinearColor& Col)
+	// Centimetres per pixel at 1 cm from the camera (times the distance: the size of a pixel there).
+	float PixelAngle = 0.001f;
+	if (bCam && GEngine && GEngine->GameViewport)
+	{
+		FVector2D Viewport(1920.0, 1080.0);
+		GEngine->GameViewport->GetViewportSize(Viewport);
+		PixelAngle = 2.f * FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle() * 0.5f)) / FMath::Max((float)Viewport.X, 1.f);
+	}
+	// A quad from A to B, HalfWidth across, facing the camera; never thinner than MinPx pixels (and then as much longer).
+	auto AddQuad = [&](const FVector& InA, const FVector& InB, float HalfWidth, const FLinearColor& Col, float MinPx)
 	{
 		if (Used >= Capacity || !bCam) return;
-		const FVector Mid = (A + B) * 0.5;
+		const FVector Mid = (InA + InB) * 0.5;
 		const FVector ToCam = CamPos - Mid;
 		if (ToCam.SizeSquared() < 10.0 * 10.0) return;
+		const float Pix = (float)ToCam.Size() * PixelAngle;
+		const float Grow = MinPx > 0.f ? FMath::Max(1.f, 0.5f * MinPx * Pix / FMath::Max(HalfWidth, 0.01f)) : 1.f;
+		const FVector A = Mid + (InA - Mid) * Grow, B = Mid + (InB - Mid) * Grow;
 		const FVector S0 = FVector::CrossProduct(B - A, ToCam).GetSafeNormal();
 		if (S0.IsNearlyZero()) return;
-		const FVector Sd = S0 * HalfWidth;
+		const FVector Sd = S0 * HalfWidth * Grow;
 		const int32 I = Used * 4;
 		V[I] = A - Sd;
 		V[I + 1] = A + Sd;
@@ -1079,20 +1105,25 @@ void AFlySystem::UpdateVisual(float Dt)
 			// Body: a short dark ellipse along its flight.
 			FLinearColor BodyC = Tuning.BodyColor;
 			BodyC.A *= A;
-			AddQuad(K.Pos - Axis * Tuning.BodyLength * 0.5f, K.Pos + Axis * Tuning.BodyLength * 0.5f, Tuning.BodyWidth * 0.5f, BodyC);
+			// The same growth for body and wings, so a far swarm keeps its shape.
+			const float Pix = (float)FVector::Dist(CamPos, K.Pos) * PixelAngle;
+			const float Grow = FMath::Max(1.f, 0.5f * Tuning.MinBodyPixels * Pix / FMath::Max(Tuning.BodyWidth * 0.5f, 0.01f));
+			AddQuad(K.Pos - Axis * Tuning.BodyLength * 0.5f * Grow, K.Pos + Axis * Tuning.BodyLength * 0.5f * Grow, Tuning.BodyWidth * 0.5f * Grow, BodyC, 0.f);
 			// Wings: two pale quads out to the sides, a little behind the middle; they beat (length) and glint (alpha).
 			const float Beat = FMath::Abs(FMath::Cos(K.Wing));
-			const float Len = Tuning.WingLength * (0.55f + 0.45f * Beat);
+			const float Len = Tuning.WingLength * (0.55f + 0.45f * Beat) * Grow;
 			FLinearColor WingC = Tuning.WingColor;
 			WingC.A = FMath::Clamp(WingC.A + Tuning.WingGlint * FMath::Pow(FMath::Max(0.f, FMath::Sin(K.Wing)), 6.f), 0.f, 1.f) * A;
 			for (const float Sgn : { -1.f, 1.f })
 			{
-				const FVector Root = K.Pos - Axis * Tuning.BodyLength * 0.12f + Side * Sgn * Tuning.BodyWidth * 0.35f;
-				AddQuad(Root, Root + (Side * Sgn - Axis * 0.35f).GetSafeNormal() * Len, Tuning.WingWidth * 0.5f, WingC);
+				const FVector Root = K.Pos + (Side * Sgn * Tuning.BodyWidth * 0.35f - Axis * Tuning.BodyLength * 0.12f) * Grow;
+				AddQuad(Root, Root + (Side * Sgn - Axis * 0.35f).GetSafeNormal() * Len, Tuning.WingWidth * 0.5f * Grow, WingC, 0.f);
 			}
 		}
 	}
 
+	LastUsedQuads = Used;
+	LastCamPos = CamPos;
 	// Unused quads collapse onto one point; the section is rebuilt only when its size changes.
 	const FVector Park = Swarms.Num() > 0 ? Swarms[0].Center : GetActorLocation();
 	for (int32 i = Used * 4; i < Capacity * 4; ++i)
@@ -1127,9 +1158,18 @@ void AFlySystem::UpdateVisual(float Dt)
 		Mesh->UpdateMeshSection_LinearColor(0, V, {}, {}, {}, {}, {}, C, {}, false);
 	}
 
-	// The wind map's hatched patch over each swarm's stretch, while the map shows.
-	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(PC);
-	BuildHatch(LPC && LPC->IsWindMapShown() && bPhase);
+	// The wind map's hatched patch over each swarm's stretch, while the map shows (held Tab or Leaf.WindMap: both go
+	// through the overlay, which is found here, never spawned).
+	bool bMap = false;
+	if (World && bPhase)
+	{
+		for (TActorIterator<AExposureOverlay> It(const_cast<UWorld*>(World)); It; ++It)
+		{
+			bMap = It->IsShown();
+			break;
+		}
+	}
+	BuildHatch(bMap);
 }
 
 void AFlySystem::BuildHatch(bool bShown)

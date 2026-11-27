@@ -55,6 +55,9 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float ScatterRadius = 100.f;
 	/** A scattered swarm re-forms after this long, on the least exposed stretch of the busiest live line. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float ScatterSeconds = 60.f;
+	/** Proposal, off at 0 (the brief's rule): after a swarm makes an ant drop its piece, it is gone this long (it follows
+	 *  the piece down), then re-forms as after a scatter. Caps what one swarm can take. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
 	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 3.f;
 
@@ -74,6 +77,9 @@ struct FFliesTuning
 	/** Unlit vertex colours (M_Exposure draws even 0.15 near white in daylight, so keep them low). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor BodyColor = FLinearColor(0.004f, 0.004f, 0.004f, 1.f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor WingColor = FLinearColor(0.07f, 0.075f, 0.08f, 0.32f);
+	/** A speck's body is never drawn narrower than this many pixels (its length twice that), so a swarm reads from 10 m
+	 *  and farther; the wings scale with it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MinBodyPixels = 2.5f;
 	/** Wing glint: the wings' alpha flickers up by this at the top of a beat. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float WingGlint = 0.25f;
 	/** Circling speed scale (1 = slow, about 40 cm/s). */
@@ -279,5 +285,7 @@ private:
 	bool bHatchShown = false;
 	uint32 HatchKey = 0;
 	int32 BuiltQuads = 0;
+	int32 LastUsedQuads = 0;
+	FVector LastCamPos = FVector::ZeroVector;
 	float HatchFade = 0.f;
 };
