@@ -63,6 +63,8 @@ namespace RouteRisk
 		FPoint Last;
 		FVector LastNormal = FVector::UpVector;
 		FVector FirstPos = FVector::ZeroVector;
+		/** The last judged point: a path cleared and laid again (a new day) is judged again from its start. */
+		FVector LastPos = FVector::ZeroVector;
 		float Yaw = -1000.f;
 		float Wander = -1.f;
 		int32 TreeShape = INDEX_NONE;

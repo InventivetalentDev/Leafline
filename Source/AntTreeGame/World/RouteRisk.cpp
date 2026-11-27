@@ -133,7 +133,7 @@ namespace RouteRisk
 		const int32 Shape = InTree ? InTree->GetShapeVersion() : INDEX_NONE;
 		const int32 Knots = InTree ? InTree->GetKnots().Num() : 0;
 		const bool bStale = Yaw != BaseYaw || Wander != W || TreeShape != Shape || KnotCount != Knots || Tree.Get() != InTree ||
-			E.Num() > Points.Num() || (E.Num() > 0 && !Points[0].Pos.Equals(FirstPos, 0.01));
+			E.Num() > Points.Num() || (E.Num() > 0 && (!Points[0].Pos.Equals(FirstPos, 0.01) || !Points[E.Num() - 1].Pos.Equals(LastPos, 0.01)));
 		if (bStale)
 		{
 			E.Reset();
@@ -160,11 +160,15 @@ namespace RouteRisk
 			}
 			else
 			{
-				Max.Add(Max.Last());
-				Arg.Add(Arg.Last());
+				// Copies first: adding a reference to one of the array's own elements is not allowed (it may reallocate).
+				const float PrevMax = Max.Last();
+				const int32 PrevArg = Arg.Last();
+				Max.Add(PrevMax);
+				Arg.Add(PrevArg);
 			}
 			Last = X;
 			LastNormal = P.Normal;
+			LastPos = P.Pos;
 		}
 	}
 
