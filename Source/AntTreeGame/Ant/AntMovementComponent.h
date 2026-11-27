@@ -39,9 +39,10 @@ struct FAntMoveTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBrake = 700.f;
 	/** Back at RideSpeed this far (cm) before a junction, a sharp bend or the end. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideSlowLead = 100.f;
-	/** The speed a ride eases back to before a junction or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed. The
-	 *  trail's end always eases to RideSpeed. A higher value keeps more speed through the junction-heavy ends of a climb. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 0.f;
+	/** The speed a ride eases back to before a junction, a fork or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed.
+	 *  The trail's end always eases to RideSpeed. 800 since 28 Nov (overseer, after rides on all three stage trees, laden
+	 *  and empty, with no snap, projection failure or fall): to a 45 m patch -32% against 600's -18%. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 800.f;
 	/** A ride also eases before a fork in the scent trails (another trail leaving or joining the one ridden, found from
 	 *  the trail network when the ride starts), like a junction. False: branch junctions, bends and the end only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideEaseForks = true;

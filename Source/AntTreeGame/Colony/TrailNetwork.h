@@ -109,8 +109,9 @@ public:
 
 	/**
 	 * Nearest point of any path within Reach of P, preferring the path whose outward direction (away from the nest)
-	 * best matches PreferredDir. Returns false if there is none. MinLeft: only points with at least that much path
-	 * (cm) after them count (a ride's start: a short spur at a fork must not hide a longer trail in reach).
+	 * best matches PreferredDir. Returns false if there is none. MinLeft: only paths with at least that much left (cm)
+	 * after their point nearest P count (a ride's start: a short spur at a fork must not hide a longer trail in reach,
+	 * and at a trail's end there is nothing to ride, not even from a point a little way back).
 	 */
 	bool FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath = INDEX_NONE,
 		float MinLeft = 0.f) const;
