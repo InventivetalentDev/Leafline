@@ -258,13 +258,13 @@ FVector UAntMovementComponent::ComputeWish(const FVector& N) const
 	return (Fwd * (MoveInput.Y * FwdGain) + Right * MoveInput.X).GetClampedToMaxSize(1.0);
 }
 
-float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight) const
+float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind) const
 {
 	OutFwd = OutRight = FVector::ZeroVector;
 	// Only on bark that faces the camera: seen through the cutaway from behind, "right on screen" is the opposite turn
 	// round the branch, and a fresh press there would reverse an orbit. The fit is already 0 at the silhouette, so the
-	// hand-over to the old rule is continuous.
-	if (FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
+	// hand-over to the old rule is continuous. (The junction steer reads behind too: there is no orbit to keep there.)
+	if (!bAllowBehind && FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
 	// Two unit tangent directions at the ant: along the branch (or screen-up on the bark) and across it.
 	FVector T1 = Axis.IsNearlyZero() ? FVector::ZeroVector : ProjectOnPlane(Axis, N);
@@ -307,11 +307,11 @@ float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVecto
 
 void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, int32 Mode) const
 {
-	if (Mode == 1 || (Mode < 0 && Tuning.bExactScreenDir))
+	if (Mode == 1 || Mode == 2 || (Mode < 0 && Tuning.bExactScreenDir))
 	{
 		// Exact mapping where the bark is seen well enough; back to the old rule where it is seen edge-on.
 		FVector EF, ER, LF, LR;
-		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER);
+		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER, Mode == 2);
 		const float W = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
 		if (W >= 1.f)
 		{
@@ -412,6 +412,9 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		HeldFwd = HeldRight = FVector::ZeroVector;
 		SnapChoice = -1;
 		HeldIdle = 0.f;
+		bJunctionView = false;
+		JunctionAfter = 0.f;
+		JunctionWeightUsed = 0.f;
 		return;
 	}
 	if (MoveInput.SizeSquared() <= 0.01)
@@ -422,7 +425,10 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		{
 			HeldFwd = HeldRight = FVector::ZeroVector;
 			SnapChoice = -1;
+			bJunctionView = false;
+			JunctionAfter = 0.f;
 		}
+		JunctionWeightUsed = 0.f;
 		return;
 	}
 	HeldIdle = 0.f;
@@ -435,13 +441,108 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 	{
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
 		SnapChoice = -1;
+		bJunctionView = false; // a fresh reading: a junction zone reads against the camera from here
+		JunctionWeightUsed = 0.f;
 	}
 	else if (Tuning.bHeldFollowsLook && bPlayerLooking)
 	{
 		// The player is turning the camera: the held direction follows their look (not the camera's own roll).
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
+		bJunctionView = false;
+		JunctionWeightUsed = 0.f;
+	}
+	else
+	{
+		SteerHeldAtJunction(Dt, N, Axis);
 	}
 	HeldStickDir = Dir;
+}
+
+float UAntMovementComponent::JunctionWeightAt(const FVector& P) const
+{
+	if (!Tree.IsValid()) return 0.f;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(CurrentBranch)) return 0.f;
+	const float Scale = FMath::Max(Tuning.JunctionZoneScale, 0.f);
+	float Best = 0.f;
+	auto Zone = [&](const FTreeBranch& C)
+	{
+		if (!Br.IsValidIndex(C.Parent) || C.FilletOuter <= 0.f || C.SampleRadius.Num() == 0 || C.SampleRadius[0] < Tuning.JunctionMinRadius) return;
+		const float In = C.FilletInner * Scale, Out = FMath::Max(C.FilletOuter * Scale, In + 1.f);
+		const float D = (float)FVector::Dist(P, C.FilletCenter);
+		if (D < Out) Best = FMath::Max(Best, 1.f - FMath::SmoothStep(In, Out, D));
+	};
+	// The current branch's own junction with its parent, and the junctions of its children.
+	Zone(Br[CurrentBranch]);
+	for (const FTreeBranch& C : Br)
+	{
+		if (C.Parent == CurrentBranch) Zone(C);
+	}
+	return Best;
+}
+
+void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis)
+{
+	JunctionWeightUsed = 0.f;
+	if (!Tuning.bJunctionSteer || HeldFwd.IsNearlyZero() || State != EAntState::Walking)
+	{
+		bJunctionView = false;
+		JunctionAfter = 0.f;
+		return;
+	}
+	const float Zone = JunctionWeightAt(Pos);
+	float W = Zone;
+	if (Zone > 0.f)
+	{
+		JunctionAfter = Tuning.JunctionAfterSeconds;
+	}
+	else if (JunctionAfter > 0.f)
+	{
+		JunctionAfter = FMath::Max(JunctionAfter - Dt, 0.f);
+		W = Tuning.JunctionAfterSeconds > 0.f ? JunctionAfter / Tuning.JunctionAfterSeconds : 0.f;
+	}
+	if (W <= 0.f)
+	{
+		bJunctionView = false;
+		return;
+	}
+	// The view the stick is read against: the camera as it was when the ant came into the zone (carried along with the
+	// ant, not turned), so neither the camera's own turning to the new branch nor the bark's curve steers; or the live one.
+	if (!bJunctionView)
+	{
+		bJunctionView = true;
+		JunctionCamOffset = bHasCamPos ? FVector(CamPos - Pos) : FVector::ZeroVector;
+		JunctionCamForward = CamForward;
+		JunctionCamUp = CamUp;
+	}
+	FVector F, R;
+	const int32 Mode = !Tuning.bExactScreenDir ? 0 : (Tuning.bJunctionExactBehind ? 2 : 1);
+	if (Tuning.JunctionView == 1)
+	{
+		const FVector SaveF = CamForward, SaveU = CamUp, SaveP = CamPos;
+		CamForward = JunctionCamForward;
+		CamUp = JunctionCamUp;
+		if (bHasCamPos) CamPos = Pos + JunctionCamOffset;
+		MakeScreenBasis(N, Axis, F, R, Mode);
+		CamForward = SaveF;
+		CamUp = SaveU;
+		CamPos = SaveP;
+	}
+	else
+	{
+		MakeScreenBasis(N, Axis, F, R, Mode);
+	}
+	if (F.IsNearlyZero() || R.IsNearlyZero()) return;
+	const double Alpha = (1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Dt)) * W;
+	auto TurnToward = [&](FVector& V, const FVector& Goal)
+	{
+		const FVector T = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(V, Goal), Alpha).RotateVector(V);
+		const FVector OnBark = ProjectOnPlane(T, N).GetSafeNormal();
+		if (!OnBark.IsNearlyZero()) V = OnBark;
+	};
+	TurnToward(HeldFwd, F);
+	TurnToward(HeldRight, R);
+	JunctionWeightUsed = W;
 }
 
 int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, const FVector& Around, int32 Current) const
@@ -460,6 +561,34 @@ int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, co
 	}
 	if (Current >= 0 && Current < 4 && BestScore <= FVector::DotProduct(Dir, Cands[Current]) + Tuning.SnapStickiness) return Current;
 	return Best;
+}
+
+void UAntMovementComponent::GetWishDebug(FVector& OutHeld, FVector& OutFresh) const
+{
+	OutHeld = OutFresh = FVector::ZeroVector;
+	if (MoveInput.SizeSquared() <= 0.01) return;
+	if (!HeldFwd.IsNearlyZero()) OutHeld = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+	// The branch axis at the ant, as TickWalking finds it.
+	FVector Axis = FVector::ZeroVector;
+	if (Tree.IsValid() && Tree->GetSkeleton().Branches.IsValidIndex(CurrentBranch))
+	{
+		const FTreeBranch& B = Tree->GetSkeleton().Branches[CurrentBranch];
+		int32 Nearest = 0;
+		double Best = TNumericLimits<double>::Max();
+		for (int32 i = 0; i < B.Samples.Num(); ++i)
+		{
+			const double D2 = FVector::DistSquared(Pos, B.Samples[i]);
+			if (D2 < Best) { Best = D2; Nearest = i; }
+		}
+		if (B.Samples.Num() > 1)
+		{
+			const int32 Lo = FMath::Max(Nearest - 1, 0), Hi = FMath::Min(Nearest + 1, B.Samples.Num() - 1);
+			Axis = (B.Samples[Hi] - B.Samples[Lo]).GetSafeNormal();
+		}
+	}
+	FVector F, R;
+	MakeScreenBasis(SurfaceNormal, Axis, F, R);
+	OutFresh = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
 }
 
 FVector UAntMovementComponent::PreviewWish(const FVector2D& Input, const FVector& N, const FVector& Axis, float BranchBlend, float RadiusHere, float DistToEnd) const

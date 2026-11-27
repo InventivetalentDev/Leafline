@@ -98,6 +98,26 @@ struct FAntMoveTuning
 	 *  grazing view folds D toward W): the old rule under ExactMinFit, the exact mapping over ExactFullFit, blended. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float ExactMinFit = 0.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float ExactFullFit = 0.8f;
+	/** Junctions (P8, off until the owner has played it): within the zone where a branch leaves its parent (its fillet
+	 *  zone), the held stick direction turns toward what the stick means on screen, instead of only being carried straight
+	 *  over the bark (which, over a junction's curved bark, turns the ant along the limb or round it). Outside the zones
+	 *  nothing changes. Leaf.Tune move bJunctionSteer True. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionSteer = false;
+	/** Junction steer: how fast the held direction turns toward the screen reading (1/s), scaled by the zone weight. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionFollowRate = 10.f;
+	/** Junction steer: the zone is full within the fillet's inner radius times this and ends at its outer radius times this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionZoneScale = 1.f;
+	/** Junction steer: 0 reads the stick against the live camera; 1 against the camera as it was when the ant entered the
+	 *  zone (moved along with the ant but not turned), so the camera's own turning in the zone does not steer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") int32 JunctionView = 1;
+	/** Junction steer: keep following for this long after leaving the zone (s), fading out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionAfterSeconds = 0.f;
+	/** Junction steer: on bark seen through the wood (facing away from the camera) the zone reads the stick exactly as it
+	 *  shows on screen too; outside the zones that bark keeps the old rule (so a fresh press behind a twig does not reverse
+	 *  an orbit). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionExactBehind = true;
+	/** Junction steer: only junctions of branches at least this thick at the base (cm); twigs leaving boughs are left out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionMinRadius = 20.f;
 	/** Screen direction: another of along / around must fit the held direction this much better (dot) before the snap changes. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float SnapStickiness = 0.15f;
 	/** The wheel applies fully on branches up to this radius and fades out by WheelFadeRadius (cm); thicker wood
@@ -212,6 +232,11 @@ public:
 	bool IsSprintLocked() const { return bSprintLocked; }
 	int32 GetCurrentBranch() const { return CurrentBranch; }
 	double GetLastProjectionError() const { return LastProjError; }
+	/** Debug (Leaf.JunctionTest): the held stick direction on the bark now (zero without a snapshot) and the direction a
+	 *  fresh press of the same stick would give now from the live camera; unit vectors, or zero without stick input. */
+	void GetWishDebug(FVector& OutHeld, FVector& OutFresh) const;
+	/** Debug: the junction zone weight the junction steer used this frame (0 outside every zone, or with the switch off). */
+	float GetJunctionWeightDebug() const { return JunctionWeightUsed; }
 
 private:
 	const FTreeField* GetField();
@@ -224,11 +249,17 @@ private:
 	/** Screen-direction controls: take or keep the snapshot of the camera (the held basis) for this frame. */
 	void UpdateHeldInput(float Dt, const FVector& N, const FVector& Axis);
 	/** The surface directions that "up" and "right" on screen mean at a point with normal N, from the live camera.
-	 *  Mode -1 follows bExactScreenDir; 0 forces the branch-on-screen rule, 1 the exact mapping (the log compares them). */
+	 *  Mode -1 follows bExactScreenDir; 0 forces the branch-on-screen rule, 1 the exact mapping (the log compares them),
+	 *  2 the exact mapping also on bark facing away from the camera (the junction steer). */
 	void MakeScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, int32 Mode = -1) const;
 	/** Exact screen direction: fills the tangent directions whose screen image points up and right; returns the fit
 	 *  (see ExactMinFit), 0 when the bark is seen edge-on or there is no camera. */
-	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight) const;
+	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind = false) const;
+	/** Junction steer: 0..1, how deep P lies in the zone of a junction of the current branch (its own with its parent, or one
+	 *  of its children's): 1 within the fillet's inner radius, 0 beyond its outer radius (both times JunctionZoneScale). */
+	float JunctionWeightAt(const FVector& P) const;
+	/** Junction steer: turn the held directions toward the screen reading of the stick (called from UpdateHeldInput). */
+	void SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis);
 	/** Along / around candidates on a branch for a direction, with the current snap kept unless another fits clearly better. */
 	int32 ChooseSnap(const FVector& Dir, const FVector& A, const FVector& Around, int32 Current) const;
 	/** What a pretend stick input would do here, without changing any state (the input view). */
@@ -318,6 +349,14 @@ private:
 	float HeldIdle = 0.f;
 	bool bPlayerLooking = false;
 	int32 SnapChoice = -1;
+	// Junction steer: the camera when the ant entered the zone (its offset from the ant, forward and up), the time left to
+	// keep following after the zone, and the weight used this frame (debug).
+	bool bJunctionView = false;
+	FVector JunctionCamOffset = FVector::ZeroVector;
+	FVector JunctionCamForward = FVector::ForwardVector;
+	FVector JunctionCamUp = FVector::UpVector;
+	float JunctionAfter = 0.f;
+	float JunctionWeightUsed = 0.f;
 
 	float FollowWait = 0.f;
 	double FollowLag = 0.0;
