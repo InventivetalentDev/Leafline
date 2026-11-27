@@ -324,3 +324,19 @@ Cut in this order, last item first to go:
 6. Two of the five upgrades (keep Mandibles, Grip, Brood)
 
 Never cut: the feel of movement and camera, the cut-size trade-off, unattended return with the shift, wind, a packaged build that runs, and the video.
+
+## M8: Game Off (27 Nov to 1 Dec; brief `docs/briefs/gameoff-weekend.md`, agent rules `docs/briefs/gameoff-agents.md`)
+
+Deadline Tue 1 Dec 22:37 CET. Content freeze Sun 29 Nov 22:00. Every gameplay change has an off switch; on by default only after its test passes.
+
+- [ ] Wave 0: scripts on Git Bash, CLAUDE.md and tools.md for Windows, MCP config, clean tree, baseline.
+  - Baseline (main 26c67cc, 27 Nov): editor build up to date; auto20: (running).
+- [ ] P1 Shift to any ant (`bShiftToReturning`)
+- [ ] P2 Short routes for recruits (`bShortLines`)
+- [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`)
+- [ ] P4 The bird hunts where the colony worked (`bHuntOldLines`)
+- [ ] P5 Clean cuts (`bCleanCut`)
+- [ ] P6 Faster trail rides
+- [ ] P7 Idle ant
+- [ ] P8 Controls where trunk meets branch (measure first; owner plays before merge)
+- [ ] Wave 2: L1 to L6. Wave 3: icon and name, first five minutes, docs, page, video, final package, tag `gameoff-submission`.
