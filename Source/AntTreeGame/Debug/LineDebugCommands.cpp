@@ -757,6 +757,20 @@ namespace
 						UE_LOG(LogLeafline, Warning, TEXT("AutoPlay: day %d no ant or wind for the safe cut; random size %.2f"), D->GetDay(), Size);
 					}
 				}
+				{
+					// How the cut arc would label the day's size (the economy reports split the haul by it): its ratio at a full
+					// gust on fully exposed bark with the colony's Grip, too big from 1, risky from the wind's RiskyRatio.
+					APlayerController* PC = World->GetFirstPlayerController();
+					const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+					const AWindSystem* Wind = AWindSystem::Get(World);
+					const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(World->GetGameInstance());
+					if (Ant && Wind)
+					{
+						const float Arc = Wind->PredictRiskRatio(Ant->DiameterForSize(Size), GI ? GI->GetGripMultiplier() : 1.f);
+						UE_LOG(LogLeafline, Log, TEXT("AutoPlay: day %d cut size %.2f, arc %.3f (%s)"), D->GetDay(), Size, Arc,
+							Arc >= 1.f ? TEXT("too big") : (Arc >= Wind->Tuning.RiskyRatio ? TEXT("risky") : TEXT("safe")));
+					}
+				}
 				if (Auto.GivePerDay > 0.f)
 				{
 					if (ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(World->GetGameInstance())) GI->AddHaul(Auto.GivePerDay);
