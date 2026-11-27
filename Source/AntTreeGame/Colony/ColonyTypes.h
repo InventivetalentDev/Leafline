@@ -197,7 +197,7 @@ struct FDayTuning
 	 *  decision of 15 Nov: the lowest leaves
 	 *  stay about as they are (x1.0-1.2 on tree 1), a layer or two up is worth about 1.5x (45 m) and 1.8x (65 m), high
 	 *  leaves 2-2.5x, so a line laid higher pays (playtest, 14 Nov). With recruits from day 1 it goes with the one-tree
-	 *  milestones 25 / 190 / 335 (Game/Upgrades.cpp; docs/economy.md, variant B). Leaf.ReloadColony regrows the saved tree
+	 *  milestones 20 / 190 / 335 (Game/Upgrades.cpp; docs/economy.md, variant B). Leaf.ReloadColony regrows the saved tree
 	 *  with a new value. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RichnessHeightScale = 40.f;
 	/** One tree on: fractional rise of the wind's peak force per day on the same tree. */
