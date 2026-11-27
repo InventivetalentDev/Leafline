@@ -1219,15 +1219,24 @@ void AAntPawn::UpdateRiding(float Dt)
 			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
 			// A speeding-up ride also eases before forks in the trails: where another trail leaves or joins this one.
 			int32 Forks = 0;
+			FString ForkAt;
 			if (Movement->IsRampedRide() && Movement->Tuning.bRideEaseForks)
 			{
 				TArray<uint8> ForkMask;
 				Trails->FindForks(Path, PathIndex, 25.f, ForkMask);
-				for (int32 i = 1; i < ForkMask.Num(); ++i) Forks += ForkMask[i] && !ForkMask[i - 1] ? 1 : 0;
+				const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
+				double Along = 0.0;
+				for (int32 i = 0; i < ForkMask.Num(); ++i)
+				{
+					if (i > 0) Along += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+					if (!ForkMask[i]) continue;
+					if (++Forks <= 6) ForkAt += FString::Printf(TEXT("%s%.1f"), Forks > 1 ? TEXT(", ") : TEXT(" at "), Along / 100.0);
+				}
+				if (Forks > 0) ForkAt += TEXT(" m");
 				Movement->SetFollowForks(MoveTemp(ForkMask));
 			}
 			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
-				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks)"), Forks) : TEXT(""));
+				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks%s)"), Forks, *ForkAt) : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)

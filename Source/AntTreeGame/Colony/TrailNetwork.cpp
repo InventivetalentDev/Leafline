@@ -508,17 +508,38 @@ void ATrailNetwork::FindForks(int32 Path, int32 ExcludePath, float Radius, TArra
 		const TPair<int32, float>* E = Near[i].FindByPredicate([Other](const TPair<int32, float>& X) { return X.Key == Other; });
 		return E ? E->Value : TNumericLimits<float>::Max();
 	};
-	// A path near one end of the 50 cm stretch from i and gone at the other has left or joined there.
+	TSet<int32> Others;
+	for (const TArray<TPair<int32, float>>& N : Near)
+		for (const TPair<int32, float>& E : N) Others.Add(E.Key);
 	const TArray<float>& Along = Paths[Path].Dist;
-	int32 j = 0;
-	for (int32 i = 0; i < Num; ++i)
+	auto Gap = [&Along](int32 A, int32 B) { return Along.IsValidIndex(A) && Along.IsValidIndex(B) ? FMath::Abs(Along[B] - Along[A]) : 0.f; };
+	constexpr float Window = 300.f;
+	for (const int32 Q : Others)
 	{
-		j = FMath::Max(j, i);
-		while (j + 1 < Num && Along.IsValidIndex(j + 1) && Along[j + 1] - Along[i] < 50.f) ++j;
-		bool bFork = false;
-		for (const TPair<int32, float>& E : Near[i]) bFork |= E.Value <= Radius && Dist(j, E.Key) > Far;
-		for (const TPair<int32, float>& E : Near[j]) bFork |= E.Value <= Radius && Dist(i, E.Key) > Far;
-		OutForks[i] = bFork ? 1 : 0;
+		for (int32 i = 0; i + 1 < Num; ++i)
+		{
+			const float D0 = Dist(i, Q), D1 = Dist(i + 1, Q);
+			if (D0 <= Radius && D1 > Radius)
+			{
+				// Leaves after i: a fork if it gets clear away before coming back.
+				for (int32 j = i + 1; j < Num && Gap(i, j) <= Window; ++j)
+				{
+					const float Dj = Dist(j, Q);
+					if (Dj <= Radius) break;
+					if (Dj > Far) { OutForks[i] = 1; break; }
+				}
+			}
+			else if (D0 > Radius && D1 <= Radius)
+			{
+				// Joins at i + 1: a fork if it came from clear away.
+				for (int32 j = i; j >= 0 && Gap(j, i + 1) <= Window; --j)
+				{
+					const float Dj = Dist(j, Q);
+					if (Dj <= Radius) break;
+					if (Dj > Far) { OutForks[i + 1] = 1; break; }
+				}
+			}
+		}
 	}
 }
 

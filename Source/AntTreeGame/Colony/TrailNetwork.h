@@ -116,9 +116,10 @@ public:
 	bool FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath = INDEX_NONE,
 		float MinLeft = 0.f) const;
 	/**
-	 * A ride's forks (P6): OutForks[i] is 1 where another path (not Path, not ExcludePath) leaves or joins Path near its
-	 * point i: within Radius on one side of a 50 cm stretch and farther than 1.6 x Radius on the other (the gap keeps a
-	 * trail running alongside from flickering in and out).
+	 * A ride's forks (P6): OutForks[i] is 1 at the point of Path where another path (not Path, not ExcludePath) leaves it
+	 * or joins it: the last (or first) point within Radius, if that path gets farther than 1.6 x Radius within 3 m after
+	 * (or before) it without coming back. So a gentle split counts (about 3 degrees and more), and a trail running
+	 * alongside at about Radius never does.
 	 */
 	void FindForks(int32 Path, int32 ExcludePath, float Radius, TArray<uint8>& OutForks) const;
 

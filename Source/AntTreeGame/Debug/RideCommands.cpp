@@ -403,6 +403,61 @@ namespace RideTest
 		}
 	}
 
+	/** Leaf.TrailFork <metres> [degrees]: a new trail that copies the trail in reach (from its start) for that many metres,
+	 *  then turns off it by that angle (30) round the surface normal for 3 m, every point projected onto the bark. */
+	void MakeTrailFork(const TArray<FString>& Args, UWorld* World)
+	{
+		AAntPawn* Ant = ControlledAnt(World);
+		ATrailNetwork* Trails = TrailsOf(World);
+		const ATreeActor* Tree = World ? ATreeActor::Get(World) : nullptr;
+		ADayDirector* D = World ? ADayDirector::Get(World) : nullptr;
+		if (!Ant || !Trails || !Tree || Args.Num() < 1)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork <metres> [degrees]: needs a running day, a controlled ant and a trail in reach"));
+			return;
+		}
+		const UAntMovementComponent* M = Ant->GetAntMovement();
+		int32 Path = INDEX_NONE, Index = 0;
+		if (!Trails->FindRideStart(M->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, M->GetBodyForward(), Path, Index, Ant->GetPathIndex()))
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork: no trail in reach"));
+			return;
+		}
+		const TArray<FTrailPoint>& P = Trails->GetPoints(Path);
+		const double At = 100.0 * FMath::Max(1.0, FCString::Atod(*Args[0]));
+		const double Deg = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 30.0;
+		TArray<FTrailPoint> Fork;
+		int32 Split = 0;
+		for (double Along = 0.0; Split < P.Num(); ++Split)
+		{
+			if (Split > 0) Along += FVector::Dist(P[Split - 1].Pos, P[Split].Pos);
+			// From 1.5 m up, so a ride from the nest takes the original trail (the newer path would win a tie there).
+			if (Along >= 150.0) Fork.Add(P[Split]);
+			if (Along >= At) break;
+		}
+		if (Split + 1 >= P.Num() || Fork.Num() < 2)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailFork: trail %d is shorter than %.0f m"), Path, At / 100.0);
+			return;
+		}
+		const FTreeField& F = Tree->GetField();
+		FVector Pos = Fork.Last().Pos, N = Fork.Last().Normal;
+		FVector Dir = (P[Split + 1].Pos - P[Split].Pos).GetSafeNormal();
+		Dir = FQuat(N, FMath::DegreesToRadians(Deg)).RotateVector(Dir);
+		for (int32 k = 0; k < 30; ++k)
+		{
+			Dir = (Dir - N * FVector::DotProduct(Dir, N)).GetSafeNormal();
+			FVector Q = Pos + Dir * 10.0, QN;
+			if (!F.Project(Q, QN, M->Tuning.RideHeight)) break;
+			Fork.Add({ Q, QN });
+			Pos = Q;
+			N = QN;
+		}
+		const int32 NewPath = Trails->AddRoutePath(Fork);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.TrailFork: trail %d copies trail %d for %.1f m (to point %d), then turns %.0f deg off it for %.1f m"),
+			NewPath, Path, At / 100.0, Split, Deg, (Fork.Num() - Split - 1) * 0.1);
+	}
+
 	void SetRideRamp(const TArray<FString>& Args, UWorld* World)
 	{
 		AAntPawn* Ant = ControlledAnt(World);
@@ -430,6 +485,11 @@ namespace RideTest
 		TEXT("Leaf.RideRamp"),
 		TEXT("Leaf.RideRamp [0|1|-1]: trail rides speed up (1) or keep the constant speed of before (0), for every ant from now on; -1 leaves it to each ant's bRideRamp. No argument toggles."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetRideRamp));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTrailFork(
+		TEXT("Leaf.TrailFork"),
+		TEXT("Leaf.TrailFork <metres> [degrees]: lay a trail that copies the trail in reach for that many metres, then turns off it by that angle (30) for 3 m (a fork in the scent trails with no branch junction; tests the ride's fork easing)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&MakeTrailFork));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTrailRun(
 		TEXT("Leaf.TrailRun"),
