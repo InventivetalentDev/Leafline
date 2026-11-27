@@ -59,7 +59,7 @@ struct FFliesTuning
 	 *  the piece down), then re-forms as after a scatter. Caps what one swarm can take. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
 	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 1.5f;
 
 	/** Specks per swarm (the visual stream picks a number in this range). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 SpecksMin = 7;

@@ -217,7 +217,8 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	{
 		for (int32 B : GI->GetYesterdayLineBoughs())
 		{
-			if (BoughOf(Tree, B) != B) continue;
+			// A saved index can be stale or -1 (BoughOf(-1) returns -1): only valid branches of today's tree.
+			if (!Tree->GetSkeleton().Branches.IsValidIndex(B) || BoughOf(Tree, B) != B) continue;
 			AddHuntBough(B, false);
 			++NumYesterdayBoughs;
 		}
@@ -786,6 +787,7 @@ void ABirdSystem::AddHuntBough(int32 Bough, bool bToday)
 		return;
 	}
 	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(Bough)) return;
 	FHuntBough& H = HuntBoughs.AddDefaulted_GetRef();
 	H.Bough = Bough;
 	H.Branches.Add(Bough);
