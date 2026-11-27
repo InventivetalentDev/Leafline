@@ -16,6 +16,7 @@ class ATrailNetwork;
 class ADayDirector;
 class ULeaflineAudioLoop;
 class ALineSystem;
+class FLeafSet;
 
 /** Where a worker's last piece came from: a line is built from here, not from where send-home was pressed. */
 struct FAntCutRecord
@@ -28,6 +29,24 @@ struct FAntCutRecord
 	float Size = 0.f;
 	float Richness = 1.f;
 	bool IsValid() const { return Leaf != INDEX_NONE; }
+};
+
+struct FCutVeinWindow
+{
+	float Center = 0.f;
+	float Start = 0.f;
+	float End = 0.f;
+
+	bool Contains(float Size) const { return Size >= Start && Size <= End; }
+};
+using FCutVeinWindows = TArray<FCutVeinWindow, TInlineAllocator<4>>;
+
+struct FCutFlash
+{
+	int32 Leaf = INDEX_NONE;
+	FVector2f Center = FVector2f::ZeroVector;
+	float Radius = 0.f;
+	double EndsAt = 0.0;
 };
 
 /** Colours and surface values of the ant's look in M_Ant2 (parameters of the same names, set on the dynamic instance). */
@@ -45,6 +64,70 @@ struct FAntLookTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float Fill = 0.05f;
 	/** Warm Fresnel rim for video. 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float RimStrength = 0.f;
+};
+
+/**
+ * The idle ant (P7, docs/tech.md "Idle"). After StandDelay s standing, the antennae sweep and tap the bark; every
+ * EventMinSeconds..EventMaxSeconds it grooms an antenna with a foreleg or turns its head toward the nearest leaf or trail.
+ * Purely visual: pose angles go to M_Ant3 (Tools/materials/ant_idle.hlsl) as IdleAntL / IdleAntR / IdleHead / IdleLeg.
+ * Without M_Ant3 (or with bIdle off) the ant wears M_Ant2 and SM_Ant2 exactly as before. Leaf.AntIdle, Leaf.Tune idle.
+ */
+USTRUCT(BlueprintType)
+struct FAntIdleTuning
+{
+	GENERATED_BODY()
+
+	/** The switch. Off: M_Ant2 and SM_Ant2 as before P7. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") bool bIdle = true;
+	/** SM_Ant3 (antennae 1.8 times as long beyond the elbow, so the taps reach the bark) while the idle material is on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") bool bLongAntennae = true;
+	/** Seconds standing before the idle starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") float StandDelay = 2.f;
+	/** Slower than this (cm/s) counts as standing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") float StandSpeed = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") float FadeInSeconds = 0.8f;
+	/** Back to the walking pose when the ant moves off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") float FadeOutSeconds = 0.15f;
+	/** Head lowered toward the bark while idling. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") float HeadPitchDeg = 8.f;
+
+	// Antennae: a slow sweep with taps on the bark, each antenna on its own clock.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float SweepYawDeg = 20.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float SweepHz = 0.4f;
+	/** Antennae lowered this far at their base while idling (between taps). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float AntennaPitchDeg = 13.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapIntervalMin = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapIntervalMax = 1.8f;
+	/** One tap, down and up. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapSeconds = 0.4f;
+	/** Pitch at the bottom of a tap with SM_Ant3: the club comes within 0.1 to 0.4 cm of flat bark (make_ant.py check). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapPitchDeg = 50.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapFlexDeg = 0.f;
+	/** The same with SM_Ant2, whose short antennae cannot reach the bark: a dip that stops 1.6 to 1.8 cm above it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapPitchShortDeg = 62.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Antennae") float TapFlexShortDeg = -15.f;
+
+	// Now and then: groom an antenna or turn the head.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float EventMinSeconds = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float EventMaxSeconds = 14.f;
+	/** Share of the events that are grooming (the rest turn the head). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomShare = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomSeconds = 3.2f;
+	/** Strokes of the foreleg along the antenna per second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float StrokeHz = 1.6f;
+	/** The groomed antenna, pulled down to the raised foreleg (yaw: + outward). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomAntYawDeg = -9.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomAntPitchDeg = 49.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomAntFlexDeg = 34.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomAntFlexStrokeDeg = 5.f;
+	/** The head tips toward the groomed side and down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomHeadYawDeg = 7.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float GroomHeadPitchDeg = 14.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float TurnSeconds = 2.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float TurnMaxYawDeg = 40.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float TurnMaxPitchDeg = 18.f;
+	/** The head turns toward the nearest cuttable leaf, else the nearest trail point (not its own), within this (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle|Events") float LookRadius = 200.f;
 };
 
 /** What knocked an ant off the bark: the log line and the day's stats tell them apart. */
@@ -90,6 +173,19 @@ public:
 	/** Put the body material for a look on the body (recreates the dynamic instance and re-applies the gait). */
 	void ApplyLook(int32 Look);
 
+	/** The idle animation (P7). Leaf.Tune idle edits the controlled ant's and ShareIdleTuning copies it to every ant. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Idle") FAntIdleTuning Idle;
+	/** Copies From's Idle to every ant in its world and to ants spawned later this session; re-picks mesh and material. */
+	static void ShareIdleTuning(const AAntPawn* From);
+	/** Re-picks mesh and material for the current Idle switches (keeps the look). */
+	void RefreshIdleAssets();
+	/** True while the body shows SM_Ant3 (the longer antennae). */
+	bool HasLongAntennaMesh() const;
+	/** True while the body wears M_Ant3, so the idle pose is drawn. */
+	bool IsIdleDrawn() const { return bIdleMaterial; }
+	/** 0 walking .. 1 idling (fades in after StandDelay). */
+	float GetIdleBlend() const { return IdleBlend; }
+
 	/** Where the carried fragment attaches, relative to the actor (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ant")
 	FVector MandibleOffset = FVector(9.1f, 0.f, 4.f);
@@ -119,13 +215,18 @@ public:
 	int32 GetLeafInReach() const { return LeafInReach; }
 	/** The leaf being cut, or INDEX_NONE. */
 	int32 GetCuttingLeaf() const { return CuttingLeaf; }
+	void GetCutVeinWindows(FCutVeinWindows& Out) const;
+	const FCutFlash& GetCutFlash() const { return CutFlash; }
+	float GetCutFlashAlpha() const;
 	bool IsTrailInReach() const { return bTrailInReach; }
 	bool IsCarrying() const { return CarriedSize > 0.f; }
 	float GetCarriedSize() const { return CarriedSize; }
 	/** Size-based mass: what slows the ant and tires it. */
 	float GetCarriedMass() const { return CarriedMass; }
-	/** What the colony is credited on delivery: the mass times the leaf's richness. */
-	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * CarriedRichness : 0.f; }
+	/** What the colony is credited on delivery: mass times richness and the cut bonus. */
+	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * GetCarriedValueMultiplier() : 0.f; }
+	/** Richness times the clean-cut bonus (the bonus only while clean cuts are on): what the HUD shows beside the weight. */
+	float GetCarriedValueMultiplier() const;
 	float GetCarriedRichness() const { return CarriedRichness; }
 	/** The last piece this ant cut (invalid until it cuts one). */
 	const FAntCutRecord& GetLastCut() const { return LastCut; }
@@ -134,7 +235,7 @@ public:
 	void MakeRecruit(ALineSystem* Owner);
 	bool IsRecruit() const { return bRecruit; }
 	/** Cut this leaf now, the piece growing to Size at the ant's cut rate, then onto the back (recruits). */
-	void StartAutoCut(int32 Leaf, float Size);
+	void StartAutoCut(int32 Leaf, float Size, float CleanRoll);
 	/** Movement and logic advance only through SimStep (recruits, and returning scouts during the harvest). */
 	void SetSimDriven(bool bDriven);
 	bool IsSimDriven() const { return bSimDriven; }
@@ -146,7 +247,7 @@ public:
 	float DiameterForSize(float Size01) const { return FMath::Lerp(Cut.DiameterMin, Cut.DiameterMax, FMath::Clamp(Size01, 0.f, 1.f)); }
 	void ClearFragment();
 	/** Hands the ant a fragment without cutting (debug). */
-	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; SetFragment(Size01); }
+	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; CarriedCutMultiplier = 1.f; SetFragment(Size01); }
 	/** Leaf.PieceVeins: rebuild the carried piece's mesh with the same outline after the look switch changed. */
 	void RebuildFragmentLook();
 	/** Cuts the leaf in reach at once with the given size (debug). Returns false if no leaf is in reach. */
@@ -205,6 +306,9 @@ protected:
 	/** Body material instance carrying the gait phase for the shader-driven legs. */
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BodyMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> AntMaterial2;
+	/** M_Ant3 (M_Ant2 plus the idle offset) and SM_Ant3 (long antennae), loaded by path; null when not imported. */
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> AntMaterial3;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> AntMeshLong;
 
 	UPROPERTY(Transient) TObjectPtr<ULeaflineAudioLoop> CutLoop;
 	UPROPERTY(Transient) TObjectPtr<ULeaflineAudioLoop> GripLoop;
@@ -214,10 +318,16 @@ private:
 	void UpdateCutting(float Dt);
 	/** The cut ends: bite the leaf and take the piece if it is big enough, else cancel. */
 	void FinishCut();
+	bool TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate);
+	void BuildCutVeinWindows(const FLeafSet& Leaves, const FCleanCutTuning& Tuning, int32 Leaf, float Cap, FCutVeinWindows& Out) const;
+	float MandiblesLevel01() const;
 	void UpdateRiding(float Dt);
 	void UpdateRecording();
 	void UpdateGrip();
 	void UpdateWind(float Dt);
+	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
+	 *  component as its separate push term. */
+	void UpdateWindPush();
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
@@ -260,10 +370,13 @@ private:
 	float CarriedSize = 0.f;
 	float CarriedMass = 0.f;
 	float CarriedRichness = 1.f;
+	float CarriedCutMultiplier = 1.f;
 	FAntCutRecord LastCut;
+	FCutFlash CutFlash;
 	bool bRecruit = false;
 	bool bSimDriven = false;
 	bool bAutoCut = false;
+	float AutoCutCleanRoll = 1.f;
 	TWeakObjectPtr<ALineSystem> LineOwner;
 	int32 LeafInReach = INDEX_NONE;
 	bool bTrailInReach = false;
@@ -293,7 +406,38 @@ private:
 	float WindFeel = 0.f;
 	/** Seconds since the grip started (the grip cue's press). */
 	float GripVisTime = 0.f;
+	/** P3: a gust is pushing this ant (logged once per push) and the strongest drift of that push (cm/s). */
+	bool bWindPushed = false;
+	float WindPushPeak = 0.f;
 	FVector FlutterVelocity = FVector::ZeroVector;
 	FVector FlutterSpinAxis = FVector::UpVector;
 	FTransform SwingFrom;
+
+	// Idle (P7). Visual only: its own random stream, never the sim's; nothing here feeds back into movement or logic.
+	void UpdateIdle(float Dt);
+	void StartIdleEvent();
+	void PushIdle();
+	FString IdleWho() const;
+	int32 AppliedLook = -1;
+	bool bIdleMaterial = false;
+	bool bTriedMaterial3 = false;
+	bool bIdleZeroPushed = false;
+	float IdleStand = 0.f;
+	float IdleBlend = 0.f;
+	float IdleClock = 0.f;
+	float IdleNextEvent = 0.f;
+	float IdleEventTime = 0.f;
+	/** 0 none, 1 groom left, 2 groom right, 3 head turn. */
+	uint8 IdleEvent = 0;
+	float IdleTurnYaw = 0.f;
+	float IdleTurnPitch = 0.f;
+	float IdleTapTime[2] = { -1.f, -1.f };
+	float IdleNextTap[2] = { 0.f, 0.f };
+	float IdlePhase = 0.f;
+	float IdleLogTimer = 0.f;
+	FRandomStream IdleRand;
+	FVector IdleAntL = FVector::ZeroVector;
+	FVector IdleAntR = FVector::ZeroVector;
+	FVector IdleHead = FVector::ZeroVector;
+	FVector IdleLeg = FVector::ZeroVector;
 };

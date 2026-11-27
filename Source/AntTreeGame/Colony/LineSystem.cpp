@@ -581,7 +581,12 @@ void ALineSystem::ArriveAtLeaf(int32 Index, bool bFallback)
 		UE_LOG(LogLeafline, Warning, TEXT("Recruit %d: fallback cut on line %d, leaf %d from %.0f cm away (%s); %d fallbacks today"),
 			Index, L.Number, Leaf, Dist, bFallback ? TEXT("timed out") : TEXT("route ended short"), Fallbacks);
 	}
-	Ant->StartAutoCut(Leaf, L.Template);
+	// Use the actual leaf after any fallback, and an independent roll for this recruit's trip.
+	const uint32 DaySeed = HashCombineFast(uint32(Tree->GetSeed()), uint32(Director->GetDay()));
+	const uint32 Trip = HashCombineFast(uint32(Index), uint32(R.TripsLeft));
+	const uint32 CutSeed = HashCombineFast(HashCombineFast(DaySeed, uint32(Leaf)), Trip);
+	FRandomStream CutRandom{int32(CutSeed)};
+	Ant->StartAutoCut(Leaf, L.Template, CutRandom.GetFraction());
 	SetState(R, ERecruitState::Cutting);
 }
 

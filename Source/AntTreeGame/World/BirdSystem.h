@@ -199,6 +199,8 @@ public:
 	bool IsPresent() const { return bActiveToday && (State == EBirdState::Circling || State == EBirdState::Diving); }
 	bool IsDiving() const { return bActiveToday && State == EBirdState::Diving; }
 	bool IsDivingAt(const AAntPawn* Ant) const;
+	/** The ant the current dive is at (null when not diving, or diving at a dropped piece). Read-only; the shift prompt. */
+	const AAntPawn* GetDiveTarget() const { return IsDiving() && TargetBait == INDEX_NONE ? Target.Get() : nullptr; }
 	bool IsActiveToday() const { return bActiveToday; }
 	/** The first bird day (from the day and the pool: FirstBirdDay with recruits off; with recruits on, day
 	 *  FirstBirdDayRecruits, and any later day the pool is still the smallest on the Brood ladder): FirstDaySwoops, and the

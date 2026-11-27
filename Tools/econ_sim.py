@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 
 # Live inputs: DayDirector / ColonyTypes / AntMovementComponent / WindSystem.
+CLEAN_CUT_BONUS = 0.15
+CLEAN_CUT_RATE = 0.0  # Expected share of clean cuts among both scout and recruit pieces.
 SCOUTS = 3
 HEIGHT_DAY_ONE_M = 20.0
 HEIGHT_PER_DAY_M = 7.0
@@ -219,6 +221,7 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
     size = min(SIZE_MAX, SIZE_DAY_ONE + SIZE_LEARNING_PER_DAY * (day - 1))
     richness = min(RICHNESS_MAX, RICHNESS_DAY_ONE + RICHNESS_PER_DAY * (day - 1))
     mass = MASS_MIN + (MASS_MAX - MASS_MIN) * size
+    clean_multiplier = 1 + CLEAN_CUT_RATE * CLEAN_CUT_BONUS
     cut = size / (CUT_RATE * mandibles)
     laden_speed = WALK_MPS * max(MIN_CARRY_FACTOR, 1 - CARRY_LOSS_PER_MASS * strength * mass)
     sprint_duty = STAMINA_REGEN / (STAMINA_REGEN + STAMINA_DRAIN * stamina)
@@ -251,7 +254,7 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
             peak = PEAK_DAY_ONE * stage.gust_multiplier * (1 + GUST_PER_DAY_ON_TREE * (wind_day - 1))
         route = (height + LATERAL_ROUTE_M) * ROUTE_DETOUR + GROUND_ROUTE_M
         rich = height_richness(tree.stage, height) if (tree and RICHNESS_MODE == "height") else richness
-        value = mass * rich * (stage.richness_multiplier if tree else 1.0)
+        value = mass * rich * (stage.richness_multiplier if tree else 1.0) * clean_multiplier
         home = route / laden_speed
         recruit_trip = route / RECRUIT_OUT_MPS + cut + home / RECRUIT_HOME_MULTIPLIER
         recruit_loss = loss_probability(wind_day, size, grip, recruit_trip, shelter, peak=peak)
@@ -576,7 +579,7 @@ def report_one_tree_fixed(milestones, costs):
 
 
 def main():
-    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M
+    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-cpp", action="store_true", help="also verify Upgrades.cpp matches the recommendation")
     parser.add_argument("--one-tree", action="store_true",
@@ -587,8 +590,15 @@ def main():
                         help="richness per day (the old guess) or from the cut height like the game")
     parser.add_argument("--height-scale", type=float, default=0.0,
                         help="with --richness height: FDayTuning::RichnessHeightScale in metres (0: linear)")
+    parser.add_argument("--clean-rate", type=float, default=0.0,
+                        help="expected share of clean cuts for scouts and recruits (0 to 1)")
     args = parser.parse_args()
+    if not 0.0 <= args.clean_rate <= 1.0:
+        parser.error("--clean-rate must be between 0 and 1")
     RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M = args.richness, args.height_scale
+    CLEAN_CUT_RATE = args.clean_rate
+    if CLEAN_CUT_RATE:
+        print(f"Assumed clean cut rate {CLEAN_CUT_RATE:.0%}; expected piece value +{CLEAN_CUT_RATE * CLEAN_CUT_BONUS:.1%}.")
     if args.one_tree:
         costs = (14, 32, 68, 144, 304, 640)
         print(f"Brood ladder {EFFECTS[4]}; costs {costs}; richness {RICHNESS_MODE}"
