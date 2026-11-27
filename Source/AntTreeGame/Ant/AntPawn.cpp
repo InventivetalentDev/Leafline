@@ -757,7 +757,15 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();
+		// Nothing left to ride at a trail's very end (under 50 cm along it): holding F there started and finished a ride
+		// every frame (two state changes a frame in the log).
+		double Left = 0.0;
 		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
+		{
+			const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
+			for (int32 i = Index + 1; i < Pts.Num() && Left < 50.0; ++i) Left += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+		}
+		if (Left >= 50.0)
 		{
 			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
 			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),

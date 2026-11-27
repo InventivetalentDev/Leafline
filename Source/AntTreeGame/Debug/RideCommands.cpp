@@ -50,6 +50,7 @@ namespace RideTest
 		FVector StartPos = FVector::ZeroVector;
 		bool bRode = false;
 		int32 OverrideBefore = -1;
+		double ProgressTime = 0.0; // when Index last moved on (a walk that makes none for 4 s is stuck)
 		bool bShots = false;     // a screenshot 6 s into each ride ("shots")
 		bool bShotTaken = false;
 	};
@@ -116,7 +117,7 @@ namespace RideTest
 		}
 		if (Mode == EMode::RideFlat || Mode == EMode::Ride) UAntMovementComponent::SetRideRampOverride(Mode == EMode::Ride ? 1 : 0);
 		GRun.StartIndex = GRun.Index = GRun.bHome ? 0 : GRun.StartIndex;
-		GRun.StartTime = World->GetTimeSeconds();
+		GRun.StartTime = GRun.ProgressTime = World->GetTimeSeconds();
 		GRun.Walked = GRun.SprintTime = 0.0;
 		GRun.LastPos = GRun.StartPos = Ant->GetAntMovement()->GetSurfacePosition();
 	}
@@ -134,9 +135,9 @@ namespace RideTest
 			const double T = World->GetTimeSeconds() - GRun.StartTime;
 			const double L = TrailLength(P, GRun.StartIndex, P.Num() - 1);
 			const FVector Pos = Ant->GetAntMovement()->GetSurfacePosition();
-			UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: %s after %.1f s: trail %d from point %d (%.1f m of trail to its end, %.1f m up), at point %d of %d (%.0f cm from the end), moved %.1f m, %.0f cm/s along the trail, sprinting %.0f%% of the time, state %s"),
+			UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: %s after %.1f s: trail %d from point %d (%.1f m of trail to its end, %.1f m up), at point %d of %d (%.0f cm from the end, %.1f m of trail covered), moved %.1f m, %.0f cm/s along the trail, sprinting %.0f%% of the time, state %s"),
 				ModeName(GRun.Mode), Why, T, GRun.Path, GRun.StartIndex, L / 100.0, (P.Last().Pos.Z - GRun.StartPos.Z) / 100.0, GRun.Index, P.Num(),
-				FVector::Dist(Pos, P.Last().Pos), GRun.Walked / 100.0, T > 0.0 && bReached ? L / T : 0.0, T > 0.0 ? 100.0 * GRun.SprintTime / T : 0.0,
+				FVector::Dist(Pos, P.Last().Pos), TrailLength(P, GRun.StartIndex, GRun.Index) / 100.0, GRun.Walked / 100.0, T > 0.0 && bReached ? L / T : 0.0, T > 0.0 ? 100.0 * GRun.SprintTime / T : 0.0,
 				*UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()));
 		}
 		if (GRun.Queue.Num() > 0 && World)
@@ -178,7 +179,7 @@ namespace RideTest
 		{
 			if (Now < GRun.SettleUntil) return true;
 			GRun.SettleUntil = -1.0;
-			GRun.StartTime = Now;
+			GRun.StartTime = GRun.ProgressTime = Now;
 			GRun.LastPos = GRun.StartPos = M->GetSurfacePosition();
 		}
 		const TArray<FTrailPoint>& P = Trails->GetPoints(GRun.Path);
@@ -195,6 +196,7 @@ namespace RideTest
 				const double D2 = FVector::DistSquared(P[k].Pos, Pos);
 				if (D2 < BestD2) { BestD2 = D2; Best = k; }
 			}
+			if (Best > GRun.Index) GRun.ProgressTime = Now;
 			GRun.Index = FMath::Max(GRun.Index, Best);
 		}
 		const double Elapsed = Now - GRun.StartTime;
@@ -202,20 +204,21 @@ namespace RideTest
 		if (GRun.Mode == EMode::Ride || GRun.Mode == EMode::RideFlat)
 		{
 			LeafDebug::HoldFollow = 0.5f;
-			if (M->GetState() == EAntState::Riding) GRun.bRode = true;
-			if (GRun.bShots && !GRun.bShotTaken && GRun.bRode && Elapsed >= 6.0 && GEngine)
+			const bool bRiding = M->GetState() == EAntState::Riding;
+			if (bRiding && GRun.bShots && !GRun.bShotTaken && Elapsed >= 6.0 && GEngine)
 			{
 				GRun.bShotTaken = true;
 				UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: screenshot at %.1f s, %.0f cm/s"), ModeName(GRun.Mode), Elapsed, M->GetRideSpeedNow());
 				GEngine->Exec(World, TEXT("shot showui"));
 			}
-			else if (GRun.bRode)
+			if (bRiding) GRun.bRode = true;
+			if (GRun.bRode && (!bRiding || ToEnd < 20.0))
 			{
 				const bool bAtEnd = GRun.Index >= P.Num() - 3 || ToEnd < 100.0;
 				EndMode(bAtEnd ? TEXT("reached the end") : TEXT("the ride ended early"), bAtEnd);
 				return true;
 			}
-			else if (Elapsed > 2.0)
+			if (!GRun.bRode && Elapsed > 2.0)
 			{
 				EndMode(TEXT("never started riding"), false);
 				return true;
@@ -223,9 +226,15 @@ namespace RideTest
 		}
 		else
 		{
-			if (GRun.Index >= P.Num() - 1 || ToEnd < 40.0)
+			// The last point (the leaf's base) can lie where the walk cannot quite reach: within 80 cm of trail counts.
+			if (TrailLength(P, GRun.Index, P.Num() - 1) < 80.0 || ToEnd < 40.0)
 			{
 				EndMode(TEXT("reached the end"), true);
+				return true;
+			}
+			if (Now - GRun.ProgressTime > 4.0)
+			{
+				EndMode(TEXT("stuck (no progress along the trail for 4 s)"), false);
 				return true;
 			}
 			// Steer for the trail about 50 cm ahead of the nearest point, as a player keeping to it would.
