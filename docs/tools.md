@@ -183,6 +183,10 @@ Parallel use:
 
 Findings and values from the look pass: `docs/reviews/look-shots.md`.
 
+## idle_shots.sh
+
+`ROOT=<tree> Tools/idle_shots.sh <label>` shoots the idle ant (P7) in one standalone run, save slot `IdleShots`, seed 517192, calm wind, no bird, cues off, boom 60: the scout standing at the nest with two unpossessed ants waiting beside the entrance (`Leaf.AntIdle spawn 2`), one `HighResShot` a second from 3 to 28 s, the idle off and on, then the scout on the trunk with a piece. The tree needs binaries with the P7 code and `M_Ant3` (and `SM_Ant3`) in its content, so it is run on main after the merge (`ROOT=D:/UnrealProjects/AntTreeGame`). Output: `Saved/RefShots/<label>/NN-<what>.png`, the idle events and the number of `AntIdle trace` lines of `Saved/Logs/IdleShots.log`. Without assets, `Leaf.AntIdle log` in any run gives the values alone.
+
 ## Material code (`Tools/materials`)
 
 The look-pass bark `M_TreeBark2` is three Custom HLSL nodes; their code is kept here, not only in the asset:
