@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Cuts the MegaJam video together from takes filmed by Tools/video_capture.sh (docs/ship/video.md).
 
-    python3 Tools/video_edit.py                       draft: docs/ship/video_cut.txt -> Saved/VideoCap/draft_720p.mp4
-    python3 Tools/video_edit.py --final               1920x1080 at 60 fps -> Build/Video/leafline_megajam.mp4
-    python3 Tools/video_edit.py --cut FILE --out FILE --res 1080 --fps 60
+    py -3 Tools/video_edit.py                         draft: docs/ship/video_cut.txt -> Saved/VideoCap/draft_720p.mp4
+    py -3 Tools/video_edit.py --final                 1920x1080 at 60 fps -> Build/Video/leafline_megajam.mp4
+    py -3 Tools/video_edit.py --cut FILE --out FILE --res 1080 --fps 60
 
 The cut list has one clip per line: `<take> <in> <out> | <caption>`. The take is a file name in Saved/VideoCap/shots
 without .mp4; in and out are seconds within the take. The caption, if any, sits lower left for the clip's length,
@@ -20,7 +20,8 @@ A take with sound (added by `video_capture.sh --sound`) keeps it; a silent take 
 0.3 s around each cut. --bed <dB> can lower the constant beds (wind, rustle, pad) with a downward expander; it is off by
 default, because it made the pad cut in and out (owner, 15 Nov). One gain puts the loudest three seconds at --loud (default -10 LUFS short-term)
 and a limiter holds the peaks at --peak (default -1.5 dBFS).
-Needs only ffmpeg and ffprobe (WSL's, with drawtext).
+Needs only ffmpeg and ffprobe on PATH, with drawtext (the Windows build from winget has it), and Python 3.
+Paths are those of the checkout this file is in.
 """
 import argparse
 import os
@@ -28,9 +29,14 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = '/mnt/d/UnrealProjects/AntTreeGame'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace('\\', '/')
 SHOTS = f'{ROOT}/Saved/VideoCap/shots'
-FONT = '/mnt/c/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Medium.ttf'
+FONT = 'C:/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Medium.ttf'
+
+
+def filter_path(p):
+    """A file path as an ffmpeg filter option: forward slashes and the drive's colon escaped (use inside '...')."""
+    return p.replace('\\', '/').replace(':', '\\:')
 
 
 def run(args):
@@ -83,13 +89,13 @@ def text_filters(clip, w, h, tmp, idx):
         p = f'{tmp}/text{idx}_{k}.txt'
         with open(p, 'w', encoding='utf-8') as f:
             f.write(s)
-        return p
+        return filter_path(p)
 
     def fade(start, fade_in=0.3, fade_out=0.3):
         return (f"alpha='if(lt(t,{start}),0,if(lt(t,{start + fade_in}),(t-{start})/{fade_in},"
                 f"if(gt(t,{d - fade_out}),max(0,({d}-t)/{fade_out}),1)))'")
 
-    common = f"fontfile='{FONT}':fontcolor=white:shadowcolor=black@0.55:shadowx=2:shadowy=2"
+    common = f"fontfile='{filter_path(FONT)}':fontcolor=white:shadowcolor=black@0.55:shadowx=2:shadowy=2"
     if text.startswith('@title '):
         out.append(f"drawtext={common}:textfile='{textfile(text[7:].strip(), 0)}':fontsize={int(h * 0.11)}"
                    f":x=(w-text_w)/2:y=(h-text_h)/2-{int(h * 0.05)}:{fade(1.0, 0.8)}")
@@ -133,6 +139,7 @@ def main():
     crf = '16' if a.res >= 1080 else '22'
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
+        tmp = tmp.replace('\\', '/')   # C:/... also in ffmpeg's concat list
         segs = []
         for i, c in enumerate(clips):
             d = c['out'] - c['in']

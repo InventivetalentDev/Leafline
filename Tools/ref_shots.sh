@@ -25,7 +25,9 @@
 # the script stops if that file changes while it runs.
 # Runs through the Unreal lock; the editor must be closed. About 25 s per shot.
 set -u
-ROOT=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
+WINROOT=$(cygpath -w "$ROOT")
 SEED=${SEED:-517192}
 SLOT=RefShot
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
@@ -46,7 +48,8 @@ check_save() {
 # Starts the game with one ExecCmds string through the Unreal lock and waits for it to quit.
 run_game() {
 	local holder=$1 cmds=$2 extra=$3
-	(cd /mnt/c && timeout 240 "$ROOT/Scripts/unreal-lock.sh" "$holder" -- cmd.exe /c "D:\\UnrealProjects\\AntTreeGame\\Scripts\\RunGame.bat" RefShot.log \
+	# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+	(MSYS_NO_PATHCONV=1 timeout 240 "$HERE/Scripts/unreal-lock.sh" "$holder" -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" RefShot.log \
 		"$cmds" "-LeafSlot=$SLOT $extra" >/dev/null 2>&1)
 	check_save
 }

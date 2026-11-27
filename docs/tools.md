@@ -1,14 +1,36 @@
 # tools
 
+## Running the tools (Git Bash)
+
+Since 27 Nov the sessions run on Windows, not in WSL. The `.sh` scripts run in Git Bash (in PowerShell, plain `bash` is
+WSL's launcher: use `& 'C:\Program Files\Git\bin\bash.exe' Tools/<script>.sh`).
+
+- **Which checkout.** Each script works on the checkout it lives in: `ROOT` defaults to the script's own tree (as
+  `C:/...` or `D:/...`, which Git Bash and Windows programs both read) and `ROOT=<path>` picks another. The Unreal lock
+  is one machine-wide place for every checkout. Packages land in the main checkout only (`Scripts/package_win64.bat`
+  names it), so the packaged-build tools need `ROOT=D:/UnrealProjects/AntTreeGame` when run from a worktree, and
+  `Tools/release_build.sh` builds from the main checkout only.
+- **Windows arguments.** Git Bash rewrites arguments that look like paths when it starts a Windows program (`/c`
+  becomes `C:/`, `/FI` a path). The scripts run `cmd.exe /c` with `MSYS_NO_PATHCONV=1`, which passes every argument as
+  written; at the prompt `cmd //c ...` works too, but not with that variable set. `cygpath -w` and `cygpath -m`
+  replace `wslpath`.
+- **RunGame.bat and `=`.** A `.bat` splits an unquoted argument at `=`, so `-LeafSlot=RefShot` alone reaches the game
+  as `-LeafSlot` and the run uses the owner's slot. Give the extra-arguments string a space (`"-LeafSlot=RefShot "`),
+  which makes the shell quote it, as the scripts do.
+- **Python.** `python3` is the Microsoft Store stub. Run the standard-library tools with `py -3`, and the ones that need
+  a package with `uv run --with <package> python` (numpy for the audio tools, Pillow for the itch contact sheet).
+  Windows Python takes about 0.2 s to start, so the shell scripts do plain arithmetic in awk.
+- **ffmpeg** is the Windows build on PATH. Inside a filter (drawtext's `fontfile`, `textfile`) a path's drive colon
+  is escaped: `C\:/Program Files/...`.
+
 ## strip_image_metadata.py
 
 `Tools/strip_image_metadata.py` removes metadata (GPS location, camera model, timestamps, XMP, C2PA credentials and so on) from reference images. Run it on new photos before you commit or share them.
 
 ```
-python3 Tools/strip_image_metadata.py            # everything under Art/Reference (subfolders too)
-python3 Tools/strip_image_metadata.py PATH ...   # specific files or folders
-python3 Tools/strip_image_metadata.py --check    # list what would be removed, change nothing
-py Tools\strip_image_metadata.py                 # from Windows
+py -3 Tools/strip_image_metadata.py              # everything under Art/Reference (subfolders too)
+py -3 Tools/strip_image_metadata.py PATH ...     # specific files or folders
+py -3 Tools/strip_image_metadata.py --check      # list what would be removed, change nothing
 ```
 
 - It needs only Python 3, with no extra libraries.
@@ -36,11 +58,11 @@ Since one tree per stage (13 Nov) is on by default, the recorded line numbers (s
 
 ## md_to_itch_html.py
 
-`python3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. Regenerate the `.html` after editing the `.md`.
+`py -3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. Regenerate the `.html` after editing the `.md`.
 
 ## econ_sim.py
 
-`python3 Tools/econ_sim.py [--check-cpp]` (Codex) models a fresh save to the end card with the line on and off, and prints a per-day table and the recommended upgrade costs and milestones; `--check-cpp` checks `Game/Upgrades.cpp` against them. `--one-tree` runs the default game (one tree per stage), `--milestones a,b,c` evaluates a milestone set, and `--richness height` with `--height-scale m` takes leaf value from the cut height like the game's climb curve. Assumptions are named constants at the top; details in `docs/economy.md`.
+`py -3 Tools/econ_sim.py [--check-cpp]` (Codex) models a fresh save to the end card with the line on and off, and prints a per-day table and the recommended upgrade costs and milestones; `--check-cpp` checks `Game/Upgrades.cpp` against them. `--one-tree` runs the default game (one tree per stage), `--milestones a,b,c` evaluates a milestone set, and `--richness height` with `--height-scale m` takes leaf value from the cut height like the game's climb curve. Assumptions are named constants at the top; details in `docs/economy.md`.
 
 ## Audio (`Tools/audio`)
 
@@ -54,10 +76,9 @@ Both scripts need numpy only and use fixed seeds, so a rerun gives the same file
 `Tools/zip_build.py` zips the packaged build (`Build/Windows`) for sharing, into `Build/inventivetalent_Leafline.zip` with everything under one `Leafline/` folder. Run it after `Scripts/package_win64.bat`.
 
 ```
-python3 Tools/zip_build.py                     # default paths
-python3 Tools/zip_build.py --out PATH.zip      # another name or place
-python3 Tools/zip_build.py --keep-pdb          # include debug symbols (about 360 MB more)
-py Tools\zip_build.py                          # from Windows
+py -3 Tools/zip_build.py                       # default paths
+py -3 Tools/zip_build.py --out PATH.zip        # another name or place
+py -3 Tools/zip_build.py --keep-pdb            # include debug symbols (about 360 MB more)
 ```
 
 - It leaves out `AntTreeGame/Saved/` and `Engine/Saved/` (logs with local paths, and the save game and config from test runs), `*.pdb` debug symbols and the packager's `Manifest_*.txt` files.
@@ -68,7 +89,7 @@ py Tools\zip_build.py                          # from Windows
 
 ## release_build.sh
 
-`Tools/release_build.sh` packages the submission build from the main checkout and checks it in one run of about an hour. Run it from WSL with the editor closed and nobody playing.
+`Tools/release_build.sh` packages the submission build from the main checkout and checks it in one run of about an hour. Run it in Git Bash from the main checkout (from any other checkout it stops at once; `--check` runs anywhere), with the editor closed and nobody playing.
 
 ```
 Tools/release_build.sh                  # the submission build
@@ -98,12 +119,13 @@ The report and the logs land in `Saved/Release/<commit>-<time>/` (`report.md`, `
 Each run walks the ant with `Leaf.AutoMove` and a wandering camera, captures frames with the CSV profiler (`CsvProfile FRAMES=N` and `EXITONCOMPLETION`), then quits by itself. `Tools/csv_fps.py` turns each capture into average, median and 1%-low fps, skipping the first 8 s.
 
 ```
-Tools/perf_packaged.sh                 # from WSL, editor closed, nobody playing the packaged build
+Tools/perf_packaged.sh                 # Git Bash, editor closed, nobody playing the packaged build
 FRAMES=3600 Tools/perf_packaged.sh     # longer captures
-python3 Tools/csv_fps.py FILE.csv      # summarise one capture
+py -3 Tools/csv_fps.py FILE.csv        # summarise one capture
 ```
 
 - Runs go through `Scripts/unreal-lock.sh`, so the editor must be closed.
+- It measures `ROOT`'s `Build/Windows` (default this checkout); from a worktree pass `ROOT=D:/UnrealProjects/AntTreeGame`.
 - The packaged game's `Saved/SaveGames` and `Saved/Config` are backed up to `Build/perf-backup-*` before the runs and restored after, so a playthrough in that build is not disturbed.
 - Captures land in `Build/Windows/AntTreeGame/Saved/Profiling/CSV/`; `Tools/zip_build.py` leaves them out with the rest of `Saved`.
 
@@ -117,15 +139,18 @@ Scripts/unreal-lock.sh --status                   # free, held (by whom, how lon
 Scripts/unreal-lock.sh --no-wait|--timeout <min>|--break-stale ...
 ```
 
-- Slot 1 is the directory `/mnt/d/UnrealProjects/wt/locks/unreal`, slot 2 `.../unreal-2`; each one's `owner` file says who holds it. `--status` lists every slot (exit 0 when one is free). `FOREST_LOCK_DIR` overrides the location (the variable names come from the project the script was written for).
+- Slot 1 is the directory `D:/UnrealProjects/wt/locks/unreal` (`/mnt/d/...` from WSL), slot 2 `.../unreal-2`, the same for every checkout and worktree; each one's `owner` file says who holds it. `--status` lists every slot (exit 0 when one is free). `FOREST_LOCK_DIR` overrides the location (the variable names come from the project the script was written for).
 - Exit code: the command's own; 75 when held and not waiting; 76 when stale; `--status` gives 0 free, 1 held, 2 stale.
 - Never take or release the lock by hand. A lock taken by hand is waited on, never broken.
-- For the editor, the wrapped command must keep running until the editor exits, or the lock is released while it still runs. `cmd.exe /c start ""` should block that long, but that is untested with the editor.
-- `Scripts/unreal-lock-test.sh` tests the script.
+- It runs in Git Bash and in WSL, which share the slots. The owner file records the holder's PID with its environment: in Git Bash `pidns: msys:<Git root>` (Git Bash PIDs are not Windows PIDs) plus `winpid`, the Windows PID; in WSL the PID namespace and `boot`. A holder is stale when its process is gone; from Git Bash that is checked in its own process table and confirmed with Windows (`tasklist.exe`), a holder from another environment is judged by its Windows PID (a running `bash.exe` counts as alive), and anything taken before Windows last started is stale. A WSL holder from since Windows started can't be checked from Git Bash: it is waited on, never broken. Git Bash owner files have no `boot` line, so older WSL copies of the script wait on them too.
+- In Git Bash, stopping the wrapper (a signal, `timeout`) ends the command's whole Windows process tree: Git for Windows' `kill` stops cmd.exe together with the game or build it started. A program started detached (`start ""`, or whose parent already exited) keeps running, and the wrapper then holds the lock until the watched Unreal processes started under it have exited (from WSL that is every Windows process the command started).
+- Wrapped Windows commands: `MSYS_NO_PATHCONV=1 Scripts/unreal-lock.sh <holder> -- cmd.exe /c ...` (as the scripts do), or `cmd //c ...` without that variable.
+- For the editor, the wrapped command must keep running until the editor exits, or the lock is released while it still runs. `cmd //c start ""` returns as soon as the editor has started, so the lock would be released at once; `start "" /wait` should hold it, but that is untested with the editor.
+- `Scripts/unreal-lock-test.sh` tests the script (about 70 s; 64 checks in Git Bash, 27 Nov), with a lock under `Saved/locktest`, never the real one.
 
 ## RunGame.bat
 
-`Scripts/RunGame.bat <logname> "<execcmds>"` starts the game standalone from the editor binaries, without packaging. Run it through `unreal-lock.sh`.
+`Scripts/RunGame.bat <logname> "<execcmds>" ["<extra args>"]` starts the game standalone from the editor binaries, without packaging. Run it through `unreal-lock.sh`, e.g. `MSYS_NO_PATHCONV=1 Scripts/unreal-lock.sh run -- cmd.exe /c 'D:\UnrealProjects\AntTreeGame\Scripts\RunGame.bat' Standalone.log "Leaf.AutoMove 1" "-LeafSlot=Test "` (the space after the slot name matters, see the top of this file).
 
 ## Reference screenshots (`Tools/ref_shots.sh`)
 
@@ -178,7 +203,7 @@ Writes `Content/Leafline/UIRaw/buildinfo.txt` (short commit, `+dirty` if tracked
 
 ## Floor shots (`Tools/floorfar_shots.sh`)
 
-`ROOT=<tree> Tools/floorfar_shots.sh <label> <plan> [extra game args]` runs one standalone game from that tree's editor binaries (slot `RefShot`, through the Unreal lock) and saves each `SHOT` of the plan as `Saved/RefShots/<label>-<name>.png`. A plan is a text file with one step per line, `<seconds>|<console command>` or `<seconds>|SHOT <name>`; several `0|` lines run in order before the first delay. Plans from the floor pass (`docs/briefs/floor-from-above.md`) are in `Tools/floorfar_plans/`: `final.txt` (the owner's pose, 22 and 120 m up, the nest, fog at five times the density), `accept.txt` (M_Ground2 against M_Ground), `perf.txt` (CSV frame-time captures; pass `-noraytracing` as the extra argument for the second set; summarise with `python3 Tools/csv_fps.py --skip 1`), `ring.txt` (the near-to-far blend straight down), `shafts.txt` (fog start regression on the light-shaft views). Later plans: `haze.txt`, `haze2.txt`, `tune.txt` and `climb.txt` (haze and fog candidates), the `relief*.txt` plans (the relief pass; `relief_final.txt` checks the defaults against relief off), and `ui.txt`, `ui_extra.txt` and `ui_skin.txt` (the UI polish of 15 Nov: every menu and between-day screen at 1920x1080, 1280x720 and 2560x1440 with keyboard and pad prompts, the wind panel's bird line, and the placeholder skin from `Tools/ui_test_skin.py`). For look comparisons hold the wind calm first (`0|Leaf.Tune wind CalmMin 400`, `CalmMax 400`, `StreakCount 0`, `0|Leaf.Cues 0`): the gust's dust front otherwise drifts through every 15 s or so.
+`ROOT=<tree> Tools/floorfar_shots.sh <label> <plan> [extra game args]` runs one standalone game from that tree's editor binaries (slot `RefShot`, through the Unreal lock) and saves each `SHOT` of the plan as `Saved/RefShots/<label>-<name>.png`. A plan is a text file with one step per line, `<seconds>|<console command>` or `<seconds>|SHOT <name>`; several `0|` lines run in order before the first delay. Plans from the floor pass (`docs/briefs/floor-from-above.md`) are in `Tools/floorfar_plans/`: `final.txt` (the owner's pose, 22 and 120 m up, the nest, fog at five times the density), `accept.txt` (M_Ground2 against M_Ground), `perf.txt` (CSV frame-time captures; pass `-noraytracing` as the extra argument for the second set; summarise with `py -3 Tools/csv_fps.py --skip 1`), `ring.txt` (the near-to-far blend straight down), `shafts.txt` (fog start regression on the light-shaft views). Later plans: `haze.txt`, `haze2.txt`, `tune.txt` and `climb.txt` (haze and fog candidates), the `relief*.txt` plans (the relief pass; `relief_final.txt` checks the defaults against relief off), and `ui.txt`, `ui_extra.txt` and `ui_skin.txt` (the UI polish of 15 Nov: every menu and between-day screen at 1920x1080, 1280x720 and 2560x1440 with keyboard and pad prompts, the wind panel's bird line, and the placeholder skin from `Tools/ui_test_skin.py`). For look comparisons hold the wind calm first (`0|Leaf.Tune wind CalmMin 400`, `CalmMax 400`, `StreakCount 0`, `0|Leaf.Cues 0`): the gust's dust front otherwise drifts through every 15 s or so.
 
 ## Video shots (`Tools/video_capture.sh`)
 
@@ -219,7 +244,7 @@ Later additions (14 Nov evening):
 
 ## Video edit (`Tools/video_edit.py`)
 
-`python3 Tools/video_edit.py` cuts the video together from the takes. It reads the cut list `docs/ship/video_cut.txt`, one line per clip: `<take> <in> <out> | <caption>`, or `@title TEXT`, or `@end A / B / C` in place of the caption.
+`py -3 Tools/video_edit.py` cuts the video together from the takes (the Windows ffmpeg and ffprobe on PATH, with drawtext). It reads the cut list `docs/ship/video_cut.txt`, one line per clip: `<take> <in> <out> | <caption>`, or `@title TEXT`, or `@end A / B / C` in place of the caption.
 
 Output and speed:
 - By default it writes a 720p, 30 fps draft to `Saved/VideoCap/draft_720p.mp4`, in about 15 s.
@@ -259,7 +284,7 @@ PLAN=Tools/itch_plans/other.txt Tools/itch_shots.sh x   # any plan in the same f
 - Plans use the format of `Tools/floorfar_shots.sh`: `<seconds>|<console command>` or `<seconds>|SHOT <name>`, game seconds from launch, `0|` lines run in order at launch.
 - The game runs offscreen (`-RenderOffscreen`, never takes the focus) in the save slot `ItchShots`, through `Scripts/unreal-lock.sh`. It waits while any `AntTreeGame.exe` runs (the owner playing).
 - The packaged game's `Saved/SaveGames` and `Saved/Config` are backed up to `Build/itchshots-backup-*` first and restored after, also on failure. During the run its `GameUserSettings.ini` is set to 1920x1080 windowed: with the owner's 1280x720 windowed-fullscreen settings `-ResX/-ResY` lost and the shots came out 888x500.
-- Shots are stripped of metadata (`Tools/strip_image_metadata.py`); the contact sheet needs Pillow. A shot that is not 1920x1080 is reported.
+- Shots are stripped of metadata (`Tools/strip_image_metadata.py`); the contact sheet uses Pillow through `uv run --with pillow`. A shot that is not 1920x1080 is reported.
 - Wind held calm (`Leaf.Tune wind CalmMin 400`, `CalmMax 400`, `StreakCount 0`) except the forced gust; `Leaf.BuildLine 0` hides the build line; `Leaf.PadIcons 0` shows keyboard prompts; `Leaf.Bird 0` for the whole run (the plan also plays later days, where the bird is out and its hint line covers the top of the frame; with recruits on it first comes on day 2; the bird shots are in the `BIRD=1` run).
 - Timing: every tree regrow (`Leaf.ResetSave`, `Leaf.Move`, `Leaf.StartDay`) stalls the game about 1.5 s and `Leaf.Delay`'s clock jumps over the stall, so steps right after a regrow chain fire together; the plan keeps several seconds of buffer after each chain. `Leaf.NewDay <seed>` and `Leaf.StartDay <day> <seed>` keep the current stage's tree with one tree per stage on; after `Leaf.ResetSave` the day is on stage 1's tree, the old giant (seed 675856).
-- Output always goes to the main checkout's `Saved/ItchShots/<label>/`, whichever tree runs the script. The hero and scale shots are taken without the HUD (`showhud` in the plan, owner 15 Nov). A `jpg/` folder next to the PNGs holds JPEG copies (quality 92, 0.3-0.6 MB) for the upload: itch.io takes screenshots up to 3 MB and the PNGs reach 3.1 MB.
+- It uses `ROOT`'s packaged build and writes to `ROOT`'s `Saved/ItchShots/<label>/`; `ROOT` defaults to the script's checkout, so from a worktree pass `ROOT=D:/UnrealProjects/AntTreeGame`. The hero and scale shots are taken without the HUD (`showhud` in the plan, owner 15 Nov). A `jpg/` folder next to the PNGs holds JPEG copies (quality 92, 0.3-0.6 MB) for the upload: itch.io takes screenshots up to 3 MB and the PNGs reach 3.1 MB.

@@ -14,11 +14,14 @@
 # Exit codes: 0 all checks passed; 1 preflight refused; 2 build or package failed; 3 zip is 1 GB or larger;
 # 4 a test found a problem (see report.md).
 # Takes about an hour: build a few minutes, package 10-15, perf 5, twenty days 25-40.
+# Runs in Git Bash. The build itself goes through Scripts/build_editor.bat and package_win64.bat, which name the main
+# checkout (D:\UnrealProjects\AntTreeGame), so only --check runs from another checkout.
 set -u
-ROOT=/mnt/d/UnrealProjects/AntTreeGame
+ROOT=$(cygpath -m "${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}")   # default: this script's checkout, as D:/...
+WINROOT=$(cygpath -w "$ROOT")
 ZIP=$ROOT/Build/inventivetalent_Leafline.zip
 FRESH_WIN='D:\UnrealProjects\Leafline release test'
-FRESH=/mnt/d/UnrealProjects/'Leafline release test'
+FRESH='D:/UnrealProjects/Leafline release test'
 LOCK=$ROOT/Scripts/unreal-lock.sh
 DAYS=${DAYS:-20}   # days of the fresh-folder run; fewer only for trying the script out
 cd "$ROOT" || exit 1
@@ -26,7 +29,7 @@ cd "$ROOT" || exit 1
 HASH=$(git rev-parse --short HEAD)
 ID=$HASH-$(date +%H%M)
 OUT=$ROOT/Saved/Release/$ID
-OUT_WIN='D:\UnrealProjects\AntTreeGame\Saved\Release\'$ID
+OUT_WIN=$(cygpath -w "$OUT")
 mkdir -p "$OUT"
 REPORT=$OUT/report.md
 FAIL=0
@@ -37,14 +40,15 @@ problem() { rep "- **Problem:** $*"; echo "PROBLEM: $*"; FAIL=1; }
 
 # Unreal processes on Windows, one "name|command line" per line.
 procs() {
-	(cd /mnt/c && powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name='AntTreeGame.exe' or name='UnrealEditor.exe'\" | ForEach-Object { \$_.Name + '|' + \$_.CommandLine }" 2>/dev/null | tr -d '\r')
+	(powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name='AntTreeGame.exe' or name='UnrealEditor.exe'\" | ForEach-Object { \$_.Name + '|' + \$_.CommandLine }" 2>/dev/null | tr -d '\r')
 }
 # Someone watching a game: a packaged or -game run that is not offscreen (the owner, or a real-time video sound take).
 someone_playing() { procs | grep -iE '^AntTreeGame\.exe|^UnrealEditor\.exe\|.* -game' | grep -viq 'RenderOffscreen'; }
-# Any process started from the packaged build folder (perf or screenshot runs hold its files).
-build_folder_busy() { procs | grep -iq 'Build\\Windows'; }
+# Any process started from the packaged build folder (perf or screenshot runs hold its files). Paths may have either
+# slash: a program started from Git Bash often gets D:/... (the editor of 27 Nov did).
+build_folder_busy() { procs | grep -iq 'Build[\\/]Windows'; }
 # An editor open on this checkout's project (it holds the module DLLs the build replaces).
-editor_open() { procs | grep -i '^UnrealEditor\.exe|' | grep -vi ' -game' | grep -iq 'AntTreeGame\\AntTreeGame\.uproject'; }
+editor_open() { procs | grep -i '^UnrealEditor\.exe|' | grep -vi ' -game' | grep -iq 'AntTreeGame[\\/]AntTreeGame\.uproject'; }
 
 wait_for() { # wait_for <description> <test function>: wait up to 30 min while the test is true
 	local i
@@ -66,7 +70,8 @@ fresh_test() { # fresh_test <zip>: unzip into a new folder with spaces, play twe
 	printf '@echo off\r\n"%s\\Leafline\\AntTreeGame.exe" -windowed -ResX=1280 -ResY=720 -RenderOffscreen -nosplash -unattended "-ExecCmds=Leaf.StartDay 1,Leaf.Delay 3 Leaf.AutoPlay %s 3 skip buy reload report quit,Leaf.QuitAfter 2700"\r\n' "$FRESH_WIN" "$DAYS" > "$OUT/fresh.bat"
 	wait_for "someone is playing" someone_playing || { problem "fresh-folder test skipped: someone kept playing"; return; }
 	say "$DAYS unattended days from the fresh folder (20 days take 25-40 min)"
-	(cd /mnt/c && timeout 3000 "$LOCK" release-fresh -- cmd.exe /c "$OUT_WIN\\fresh.bat" > "$OUT/fresh.lock.log" 2>&1)
+	# MSYS_NO_PATHCONV: Git Bash passes /c to cmd.exe as written.
+	(MSYS_NO_PATHCONV=1 timeout 3000 "$LOCK" release-fresh -- cmd.exe /c "$OUT_WIN\\fresh.bat" > "$OUT/fresh.lock.log" 2>&1)
 	log="$FRESH/Leafline/AntTreeGame/Saved/Logs/AntTreeGame.log"
 	[ -f "$log" ] || { problem "the fresh-folder run wrote no log (did it start?)"; return; }
 	cp "$log" "$OUT/fresh.log"
@@ -113,6 +118,9 @@ if [ "${1:-}" = "--check" ]; then
 	[ $FAIL = 0 ] || exit 4; exit 0
 fi
 
+[ "${ROOT,,}" = d:/unrealprojects/anttreegame ] || {
+	echo "release_build.sh builds and packages D:/UnrealProjects/AntTreeGame only (its .bat files name it); this is $ROOT." >&2
+	echo "Run it from the main checkout, or use --check here." >&2; exit 1; }
 echo "# Release build $ID ($(date '+%a %d %b %H:%M'))" > "$REPORT"
 rep ""
 rep "Commit \`$(git log -1 --format='%h %s' | cut -c1-120)\`$([ "${DEV:-0}" = 1 ] && echo ', **DEV=1 trial run**')"
@@ -150,7 +158,7 @@ for pair in "bShowBuildLine:$BL"; do
 	else refuse "$k=${v:-unset (code default True)} in Config/DefaultGame.ini; set it False for the submission build"; fi
 done
 editor_open && refuse "an editor is open on this project; close it (QUIT_EDITOR, CLAUDE.md)"
-FREE=$(df --output=avail -BG /mnt/d | tail -1 | tr -dc 0-9)
+FREE=$(df --output=avail -BG D:/ | tail -1 | tr -dc 0-9)
 if [ "$FREE" -lt 8 ]; then refuse "only ${FREE} GB free on D: (needs 8 at least)"
 elif [ "$FREE" -lt 15 ]; then note "${FREE} GB free on D: (tight; Build/archive and Build/perf-backup-* can go)"
 else note "${FREE} GB free on D:"; fi
@@ -170,7 +178,8 @@ INFO=$(cat Content/Leafline/UIRaw/buildinfo.txt)
 rep "- Build line text (shown only if bShowBuildLine is on): \`$INFO\`"
 say "editor build"
 for i in $(seq 1 20); do
-	(cd /mnt/c && timeout 1500 "$LOCK" release-build -- cmd.exe /c 'D:\UnrealProjects\AntTreeGame\Scripts\build_editor.bat' > "$OUT/build.log" 2>&1)
+	# MSYS_NO_PATHCONV: Git Bash passes /c to cmd.exe as written.
+	(MSYS_NO_PATHCONV=1 timeout 1500 "$LOCK" release-build -- cmd.exe /c "$WINROOT\\Scripts\\build_editor.bat" > "$OUT/build.log" 2>&1)
 	grep -q 'Live Coding is active\|ConflictingInstance\|cannot open file.*\.dll\|LNK1104' "$OUT/build.log" || break
 	sleep 30
 done
@@ -179,7 +188,7 @@ wait_for "a run is using Build/Windows" build_folder_busy || { rep "- **Build/Wi
 say "package (10-15 min)"
 for i in $(seq 1 20); do
 	wait_for "someone is playing" someone_playing || exit 2
-	(cd /mnt/c && timeout 2700 "$LOCK" release-package -- cmd.exe /c 'D:\UnrealProjects\AntTreeGame\Scripts\package_win64.bat' > "$OUT/package.log" 2>&1)
+	(MSYS_NO_PATHCONV=1 timeout 2700 "$LOCK" release-package -- cmd.exe /c "$WINROOT\\Scripts\\package_win64.bat" > "$OUT/package.log" 2>&1)
 	grep -q 'ConflictingInstance\|Live Coding is active' "$OUT/package.log" || break
 	sleep 30
 done
@@ -194,7 +203,7 @@ if [ -f "$ZIP" ]; then
 	mv "$ZIP" "Build/archive/inventivetalent_Leafline-${OLDINFO:-previous}-$(date +%H%M).zip"
 	rep "- Previous zip moved to Build/archive/ (its build: ${OLDINFO:-unknown})"
 fi
-python3 Tools/zip_build.py > "$OUT/zip.log" 2>&1; ZRC=$?
+py -3 Tools/zip_build.py > "$OUT/zip.log" 2>&1; ZRC=$?
 [ -f "$ZIP" ] || { rep "- **No zip written**, see zip.log"; exit 2; }
 SIZE=$(stat -c %s "$ZIP")
 sha256sum "$ZIP" | cut -d' ' -f1 > "$OUT/zip.sha256"
@@ -227,7 +236,7 @@ someone_playing || {
 	# The DX11 capture (900 frames) is often shorter than csv_fps.py's default 8 s skip: summarise it with a 1 s skip.
 	if grep -q 'trunk-dx11: only' "$OUT/perf.log"; then
 		DXCSV=$(ls -t "$ROOT"/Build/Windows/AntTreeGame/Saved/Profiling/CSV/*.csv 2>/dev/null | head -1)
-		[ -n "$DXCSV" ] && rep "DX11 again with a 1 s skip: $(python3 Tools/csv_fps.py --skip 1 --label trunk-dx11 "$DXCSV" 2>&1 | tail -1)"
+		[ -n "$DXCSV" ] && rep "DX11 again with a 1 s skip: $(py -3 Tools/csv_fps.py --skip 1 --label trunk-dx11 "$DXCSV" 2>&1 | tail -1)"
 	fi
 }
 PL=$ROOT/Build/Windows/AntTreeGame/Saved/Logs/AntTreeGame.log
