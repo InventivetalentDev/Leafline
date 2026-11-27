@@ -765,6 +765,9 @@ void ALeaflineHUD::SampleExposure(const UAntMovementComponent* M, const AWindSys
 	{
 		ExposureTimer = 0.2f;
 		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
+		// Shelter knots: the "in a knot, safe" line (exposure is 0 there anyway).
+		const ATreeActor* KnotTree = ATreeActor::Get(this);
+		bKnotShown = KnotTree && KnotTree->FindKnotAt(M->GetSurfacePosition()) != INDEX_NONE;
 	}
 }
 
@@ -844,18 +847,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		const APlayerController* PC = GetOwningPlayerController();
 		const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-<<<<<<< HEAD
-		ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-		if (M && ExposureTimer <= 0.f)
-		{
-			ExposureTimer = 0.2f;
-			ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-			const ATreeActor* KnotTree = ATreeActor::Get(this);
-			bKnotShown = KnotTree && KnotTree->FindKnotAt(M->GetSurfacePosition()) != INDEX_NONE;
-		}
-=======
 		SampleExposure(M, Wind);
->>>>>>> main
 		const float Top = (Style.Edge + Style.Padding) * Scale, LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 		const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 		const FString MapHint = TEXT("Hold {Cycle}: wind map");
@@ -1974,18 +1966,7 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-<<<<<<< HEAD
-	ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-	if (M && ExposureTimer <= 0.f)
-	{
-		ExposureTimer = 0.2f;
-		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-		const ATreeActor* KnotTree = ATreeActor::Get(this);
-		bKnotShown = KnotTree && KnotTree->FindKnotAt(M->GetSurfacePosition()) != INDEX_NONE;
-	}
-=======
 	SampleExposure(M, Wind);
->>>>>>> main
 	const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 	const float LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 	const FString MapHint = TEXT("Hold {Cycle}: wind map");
