@@ -953,6 +953,69 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 		St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
 		return;
 	}
+	auto OutOfTime = [&]() { return Rules.MaxMs > 0.f && (FPlatformTime::Seconds() - T0) * 1000.0 > Rules.MaxMs; };
+	// One step's quick test, then the strict one; remembered either way (its laid length, or -1 if refused).
+	auto TestStep = [&](int32 a, int32 b, uint64 Key)
+	{
+		++St.Tests;
+		const double TestT0 = FPlatformTime::Seconds();
+		const FTrailPoint& A = Pts[FMath::Min(a, b)];
+		const FTrailPoint& B = Pts[FMath::Max(a, b)];
+		double Laid = -1.0;
+		if (ChordHolds(F, Sk, A, B))
+		{
+			++St.Laid;
+			TArray<FTrailPoint> Way;
+			double L = 0.0;
+			if (CheckShortcut(F, Sk, A, B, &Way, &L))
+			{
+				Laid = L;
+				S.Laid.Add(Key, MoveTemp(Way));
+			}
+		}
+		if (Laid < 0.0) ++St.Rejected;
+		S.Known.Add(Key, Laid);
+		St.TestMs += (FPlatformTime::Seconds() - TestT0) * 1000.0;
+		return Laid;
+	};
+	// Loops first: back from the start, at each point the step to the earliest point within 35 cm (BuildReturnRoute's loop
+	// rule) that saves at least 25 cm and passes, up to 4 tried per point; then on from where it lands. Tested before the
+	// search, so a search that runs out of time (and ends on accepted steps only) still cuts the walk's loops and laps.
+	for (int32 u = Start; u > 0;)
+	{
+		int32 Next = u - 1;
+		TArray<int32, TInlineAllocator<24>> Back;
+		for (int32 k = First[u]; k < First[u + 1]; ++k)
+		{
+			const FStep& Step = Steps[k];
+			if (Step.V >= u - 3 || Step.D > LoopStepReach || DistAt(u) - DistAt(Step.V) - Step.D < 25.0) continue;
+			Back.Add(k);
+		}
+		Back.Sort([&Steps](int32 X, int32 Y) { return Steps[X].V < Steps[Y].V; });
+		int32 Tried = 0;
+		for (const int32 k : Back)
+		{
+			const int32 v = Steps[k].V;
+			const uint64 Key = PairKey(u, v);
+			double Laid;
+			if (const double* K = S.Known.Find(Key))
+			{
+				Laid = *K;
+			}
+			else
+			{
+				if (Tried >= 4 || St.Tests >= Rules.MaxTests || OutOfTime()) break;
+				++Tried;
+				Laid = TestStep(u, v, Key);
+			}
+			if (Laid >= 0.0)
+			{
+				Next = v;
+				break;
+			}
+		}
+		u = Next;
+	}
 	for (int32 Round = 0; Round < MaxRounds; ++Round)
 	{
 		++St.Rounds;
@@ -1013,7 +1076,7 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			++Fresh;
 			// Out of tests or out of time: this step and every later one count as refused in this call (not remembered), and
 			// the next round is the last, over accepted steps only.
-			const bool bOutOfTime = Rules.MaxMs > 0.f && (FPlatformTime::Seconds() - T0) * 1000.0 > Rules.MaxMs;
+			const bool bOutOfTime = OutOfTime();
 			if (St.Tests >= Rules.MaxTests || bOutOfTime)
 			{
 				St.bCapped = true;
@@ -1021,25 +1084,7 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 				Untestable.Add(Key);
 				continue;
 			}
-			++St.Tests;
-			const double TestT0 = FPlatformTime::Seconds();
-			const FTrailPoint& A = Pts[FMath::Min(a, b)];
-			const FTrailPoint& B = Pts[FMath::Max(a, b)];
-			double Laid = -1.0;
-			if (ChordHolds(F, Sk, A, B))
-			{
-				++St.Laid;
-				TArray<FTrailPoint> Way;
-				double L = 0.0;
-				if (CheckShortcut(F, Sk, A, B, &Way, &L))
-				{
-					Laid = L;
-					S.Laid.Add(Key, MoveTemp(Way));
-				}
-			}
-			if (Laid < 0.0) ++St.Rejected;
-			S.Known.Add(Key, Laid);
-			St.TestMs += (FPlatformTime::Seconds() - TestT0) * 1000.0;
+			TestStep(a, b, Key);
 		}
 		if (Fresh == 0)
 		{
