@@ -28,6 +28,26 @@ struct FAntMoveTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float WalkSpeed = 200.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float SprintMultiplier = 2.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float RideSpeed = 600.f;
+	/** Riding speeds up the longer F is held (P6, 28 Nov): from RideSpeed to RideTopSpeed in RideRampSeconds, easing back
+	 *  to RideSpeed before a junction (the trail passing from one branch, or the ground, onto another), a bend sharper
+	 *  than RideBendDeg and the trail's end. The player's rides only; recruits keep their speed. The camera pulls back
+	 *  a little at speed (FAntCameraTuning::RideBoomScale). False: the constant RideSpeed of before (Leaf.RideRamp 0). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideRamp = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideTopSpeed = 1100.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideRampSeconds = 3.f;
+	/** Easing back (cm/s^2): from 1100 to 600 takes about 6 m. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBrake = 700.f;
+	/** Back at RideSpeed this far (cm) before a junction, a sharp bend or the end. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideSlowLead = 100.f;
+	/** The speed a ride eases back to before a junction, a fork or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed.
+	 *  The trail's end always eases to RideSpeed. 800 since 28 Nov (overseer, after rides on all three stage trees, laden
+	 *  and empty, with no snap, projection failure or fall): to a 45 m patch -32% against 600's -18%. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 800.f;
+	/** A ride also eases before a fork in the scent trails (another trail leaving or joining the one ridden, found from
+	 *  the trail network when the ride starts), like a junction. False: branch junctions, bends and the end only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") bool bRideEaseForks = true;
+	/** The trail turning more than this (deg, between the 30 cm before and after a point) eases the ride like a junction; 180: never. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBendDeg = 50.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float Acceleration = 1200.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float Deceleration = 1600.f;
 	/** Exponential rate at which the body turns to face its velocity (1/s). */
@@ -185,9 +205,31 @@ public:
 
 	/**
 	 * Follow a recorded path: Riding goes outward (Direction +1) at RideSpeed and ends on any movement input;
-	 * Returning replays it backwards (Direction -1) at the laden walking speed. The points are copied.
+	 * Returning replays it backwards (Direction -1) at the laden walking speed. The points are copied. bPlayerRide: the
+	 * player holding F (the ride speeds up with bRideRamp, and each ride logs a summary when it ends).
 	 */
-	void StartFollow(const TArray<FTrailPoint>& Points, int32 StartIndex, int32 Direction, EAntState FollowState);
+	void StartFollow(const TArray<FTrailPoint>& Points, int32 StartIndex, int32 Direction, EAntState FollowState, bool bPlayerRide = false);
+	/** The ride's speed-up so far: 0 at RideSpeed, 1 at RideTopSpeed; 0 unless riding with the ramp on. */
+	float GetRideBoost() const;
+	/** The ride's speed now (cm/s; RideSpeed without the ramp). */
+	float GetRideSpeedNow() const { return RideSpeedNow; }
+	/** Riding with the speed-up (the player's ride with bRideRamp on), at any speed. */
+	bool IsRampedRide() const { return State == EAntState::Riding && bRideRampActive; }
+	/** The ride's forks: 1 at each followed point where another trail leaves or joins (ATrailNetwork::FindForks). */
+	void SetFollowForks(TArray<uint8>&& Forks) { FollowForks = MoveTemp(Forks); }
+	/** Where on the followed path (GetFollowPoints) the point followed is: the fraction toward the next point, and the way along it. */
+	double GetFollowFrac() const { return FollowFrac; }
+	/** Changes with every StartFollow (back-to-back rides within one frame have different serials). */
+	int32 GetFollowSerial() const { return FollowSerial; }
+	int32 GetFollowDir() const { return FollowDir; }
+	/** bRideRamp, unless Leaf.RideRamp overrides it for every ant (-1: no override). */
+	bool IsRideRampOn() const;
+	static void SetRideRampOverride(int32 Value);
+	static int32 GetRideRampOverride();
+	/** Leaf.RideLog: the player's rides log speed and look-ahead every 0.25 s (the camera logs its boom and framing). */
+	static bool IsRideLogOn();
+	/** Test hook (Leaf.TrailRun): walk toward this world direction instead of the stick (zero: off), sprinting if asked. */
+	void SetDebugSteer(const FVector& WorldDir, bool bSprint) { DebugSteer = WorldDir; bDebugSprint = bSprint && !WorldDir.IsNearlyZero(); }
 	void StopFollow();
 	/** Recruits: Riding at this speed instead of RideSpeed (0 = RideSpeed), and Returning at the laden walking speed
 	 *  times ReturnScale. */
@@ -225,15 +267,28 @@ public:
 
 	// ---- Wind push (P3, FWindTuning::bEmptyPush): a separate force term. The walk (Velocity, the wish, the controls) is
 	// untouched; while Walking the ant is also carried along the bark by GetWindPush(), which eases toward the target at
-	// Rate (1/s). Any other state drops it at once (gripping stops the push). The pawn sets it every frame. ----
+	// Rate (1/s). Any other state drops it at once (gripping stops the push), and so does StopWindPush. The pawn sets it
+	// every frame. On a branch the drift is held to CounterShare of what full input moves the ant in each direction (along
+	// it: the walk; round it: the lap limit, MaxLapsPerSecond), so full input always makes headway; and a frame is cut into
+	// enough substeps that the drift never moves the ant more than StepRadius of the branch radius in one. ----
 	/** Target drift (cm/s, along the bark; zero for none), and for the input view: exposure, force over hold, wind direction. */
-	void SetWindPush(const FVector& Target, float Rate, float Exposure, float ForceRatio, const FVector& WindDirection)
+	void SetWindPush(const FVector& Target, float Rate, float Exposure, float ForceRatio, const FVector& WindDirection,
+		float CounterShare = 0.f, float StepRadius = 0.f)
 	{
 		WindPushTarget = Target;
 		WindPushRate = Rate;
 		WindPushExposure = Exposure;
 		WindPushRatio = ForceRatio;
 		WindPushDir = WindDirection;
+		WindPushCounterShare = CounterShare;
+		WindPushStepRadius = StepRadius;
+	}
+	/** No push on this ant any more (switched away, the switch off, a piece, off the tree): the drift stops at once. */
+	void StopWindPush()
+	{
+		WindPush = FVector::ZeroVector;
+		WindPushTarget = FVector::ZeroVector;
+		WindPushRatio = 0.f;
 	}
 	/** The drift added to the walk now (cm/s). */
 	const FVector& GetWindPush() const { return WindPush; }
@@ -242,6 +297,8 @@ public:
 	void SetState(EAntState NewState);
 
 	const FVector& GetSurfacePosition() const { return Pos; }
+	/** The tree this ant walks on (cached; null before the first placement). */
+	const ATreeActor* GetTree() const { return Tree.Get(); }
 	const FVector& GetSurfaceNormal() const { return SurfaceNormal; }
 	const FVector& GetBodyUp() const { return Up; }
 	/** Where the ant is drawn: its position and up lifted onto a junction's skirt when one covers it (fillets are looks
@@ -268,6 +325,19 @@ private:
 	void TickWalking(float Dt);
 	void TickRooted(float Dt);
 	void TickFollow(float Dt);
+	/** One step of following the path at Speed (TickFollow substeps fast rides). MaxMove >= 0 (ramped rides): the longest
+	 *  move this step, and a failed projection never leaves the ant off the bark; < 0: as before the ramp. */
+	void TickFollowStep(float Dt, float Speed, double MaxMove = -1.0);
+	/** A ramped ride's longest step (cm): half the branch radius at the ant or a little ahead on the trail, 2 to MaxSubstep. */
+	double RideStepLimit() const;
+	/** The ride's speed this frame: the ramp toward RideTopSpeed, capped by the braking curve to the next slow point. */
+	float UpdateRideRamp(float Dt);
+	/** Distance along the followed path (cm) from the ant to the first slow point within Window cm: a junction (the
+	 *  nearest branch changes), a bend sharper than RideBendDeg, a fork in the trails (bRideEaseForks) or the end. Window
+	 *  when none. OutKind 0 none, 1 junction, 2 bend, 3 end, 4 fork; OutIndex the point. */
+	double RideDistToSlow(double Window, int32& OutKind, int32& OutIndex);
+	/** The player's ride ends (state leaves Riding): log its summary. */
+	void LogRideEnd(EAntState NewState);
 	void TickFalling(float Dt);
 	FVector HomeWish(const FVector& N) const;
 	FVector ComputeWish(const FVector& N) const;
@@ -296,7 +366,9 @@ private:
 		const FVector& LastWish, const FVector& LastIntent, float DistToEnd);
 	/** P3, the input view: walk, wind push and net speed against the wind along the bark, and its log line every 0.5 s. */
 	FString MakeWindSpeedLine() const;
-	void LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere);
+	void LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere, const FVector& Axis);
+	/** The wind push held to what full input can counter here (see SetWindPush). */
+	FVector CapWindPush(const FVector& Drift, const FVector& N, const FVector& Axis, float RadiusHere, float CarryFactor) const;
 	void UpdateOrientation(float Dt);
 	void UpdateStamina(float Dt, bool bWantsMove);
 	void UpdateTelemetry(float Dt, double Moved, bool bHadInput);
@@ -400,4 +472,27 @@ private:
 	float WindPushRate = 4.f;
 	float WindPushExposure = 0.f;
 	float WindPushRatio = 0.f;
+	float WindPushCounterShare = 0.f;
+	float WindPushStepRadius = 0.f;
+
+	// The player's trail ride (see bRideRamp): whether this ride ramps, its speed, the branch under each followed point
+	// (filled as the look-ahead reaches it; -2 not yet known), and the numbers its summary logs.
+	bool bPlayerRide = false;
+	bool bRideRampActive = false;
+	float RideSpeedNow = 600.f;
+	TArray<int32> FollowBranch;
+	TArray<uint8> FollowForks;
+	int32 FollowSerial = 0;
+	float RideTime = 0.f;
+	double RideDist = 0.0;
+	float RideTop = 0.f;
+	double RideMaxLag = 0.0;
+	int32 RideSnaps0 = 0;
+	int32 RideFails0 = 0;
+	int32 RideEaseIndex = INDEX_NONE;
+	int32 RideEases[5] = { 0, 0, 0, 0, 0 };
+	float RideLogTimer = 0.f;
+	// Test hook (Leaf.TrailRun).
+	FVector DebugSteer = FVector::ZeroVector;
+	bool bDebugSprint = false;
 };

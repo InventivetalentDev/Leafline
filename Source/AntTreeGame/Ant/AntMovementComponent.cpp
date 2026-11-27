@@ -94,6 +94,26 @@ namespace
 		++D.Logged;
 		return true;
 	}
+
+	/** Leaf.RideRamp: -1 follows each ant's bRideRamp; 0 or 1 sets it for every ant (new workers too). */
+	int32 GRideRampOverride = -1;
+	/** Leaf.RideLog 1: the player's rides log speed and look-ahead every 0.25 s. */
+	int32 GRideLogOn = 0;
+	FAutoConsoleVariableRef CVarRideLog(TEXT("Leaf.RideLog"), GRideLogOn,
+		TEXT("Leaf.RideLog 0|1: the player's trail rides log speed, the next slow point and the camera's framing every 0.25 s."));
+	const TCHAR* const RideEaseNames[5] = { TEXT("none"), TEXT("junction"), TEXT("bend"), TEXT("end"), TEXT("fork") };
+}
+
+void UAntMovementComponent::SetRideRampOverride(int32 Value) { GRideRampOverride = Value < 0 ? -1 : (Value != 0 ? 1 : 0); }
+int32 UAntMovementComponent::GetRideRampOverride() { return GRideRampOverride; }
+bool UAntMovementComponent::IsRideLogOn() { return GRideLogOn != 0; }
+bool UAntMovementComponent::IsRideRampOn() const { return GRideRampOverride >= 0 ? GRideRampOverride != 0 : Tuning.bRideRamp; }
+
+float UAntMovementComponent::GetRideBoost() const
+{
+	if (State != EAntState::Riding || !bRideRampActive) return 0.f;
+	const float Span = Tuning.RideTopSpeed - Tuning.RideSpeed;
+	return Span > 1.f ? FMath::Clamp((RideSpeedNow - Tuning.RideSpeed) / Span, 0.f, 1.f) : 0.f;
 }
 
 UAntMovementComponent::UAntMovementComponent()
@@ -155,6 +175,7 @@ void UAntMovementComponent::SetState(EAntState NewState)
 	if (NewState == State) return;
 	UE_LOG(LogLeafline, Log, TEXT("%s: state %s -> %s"), *GetOwner()->GetName(),
 		*UEnum::GetValueAsString(State), *UEnum::GetValueAsString(NewState));
+	if (State == EAntState::Riding) LogRideEnd(NewState);
 	State = NewState;
 }
 
@@ -219,7 +240,7 @@ void UAntMovementComponent::Step(float DeltaTime, bool bApplyTransform)
 	}
 	if (bApplyTransform) ApplyTransform();
 	// Input view (P3): the speed lines go on while gripping (no walk, no drift), so a test sees the grip stop the push.
-	if (LeafDebug::bInputViz && State == EAntState::Gripping) LogWindSpeed(MakeWindSpeedLine(), -9, 0.f);
+	if (LeafDebug::bInputViz && State == EAntState::Gripping) LogWindSpeed(MakeWindSpeedLine(), -9, 0.f, FVector::ZeroVector);
 
 	if (LeafDebug::bDebugField)
 	{
@@ -825,7 +846,7 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 		DrawDebugLine(World, Tip, Tip + WindPush * 0.25, FColor::Orange, false, -1.f, SDPG_Foreground, 1.2f);
 	}
 	const FString SpeedLine = MakeWindSpeedLine();
-	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere);
+	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere, Axis);
 	LeafDebug::InputVizColor = RuleColor;
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("Input view (F3): %s"), *Rule));
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("branch %d (level %d), radius %.0f cm   branch rules %d%%   snapshot %s"),
@@ -854,7 +875,7 @@ FString UAntMovementComponent::MakeWindSpeedLine() const
 		Walk.Size(), *FromUpwind(Walk), WindPush.Size(), WindPushTarget.Size(), Net.Size(), *FromUpwind(Net), WindPushExposure, WindPushRatio);
 }
 
-void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere)
+void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere, const FVector& Axis)
 {
 	// Every half second for the player's ant while the input view is on: the speeds, and how fast the ant really moved
 	// since the last line (its displacement over the bark, so a test sees the walk and the drift together).
@@ -868,31 +889,54 @@ void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, 
 	const double Measured = Span < 1.0 ? FVector::Dist(Pos, T.LastSpeedPos) / Span : -1.0;
 	T.LastSpeedLog = Now;
 	T.LastSpeedPos = Pos;
-	UE_LOG(LogLeafline, Log, TEXT("Input view speed: %s; measured %.0f cm/s, %s, stick (%.2f, %.2f), branch %d (level %d, r %.0f cm)"), *SpeedLine, Measured,
-		*UEnum::GetValueAsString(State), MoveInput.X, MoveInput.Y, CurrentBranch, Level, RadiusHere);
+	// Headway: the net motion against the drift (positive: full input gains on it), and on a branch where the ant is round
+	// it from the windward line (0 windward, 180 lee), so a test sees an ant pushed round a twig or working back against it.
+	const bool bMoving = State == EAntState::Walking;
+	const FVector Net = (bMoving ? Velocity : FVector::ZeroVector) + WindPush;
+	const double Headway = WindPush.IsNearlyZero() ? 0.0 : -FVector::DotProduct(Net, WindPush.GetSafeNormal());
+	FString Round = TEXT("-");
+	if (!Axis.IsNearlyZero())
+	{
+		const FVector A = Axis.GetSafeNormal();
+		const FVector Out = ProjectOnPlane(SurfaceNormal, A).GetSafeNormal(), Windward = ProjectOnPlane(-WindPushDir, A).GetSafeNormal();
+		if (!Out.IsNearlyZero() && !Windward.IsNearlyZero())
+		{
+			Round = FString::Printf(TEXT("%.0f deg"), FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Out, Windward), -1.0, 1.0))));
+		}
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Input view speed: %s; measured %.0f cm/s, %s, stick (%.2f, %.2f), branch %d (level %d, r %.0f cm), against the push %+.0f cm/s, round the branch %s from windward"),
+		*SpeedLine, Measured, *UEnum::GetValueAsString(State), MoveInput.X, MoveInput.Y, CurrentBranch, Level, RadiusHere, Headway, *Round);
+}
+
+FVector UAntMovementComponent::CapWindPush(const FVector& Drift, const FVector& N, const FVector& Axis, float RadiusHere, float CarryFactor) const
+{
+	// P3 review: the drift is at most WindPushCounterShare of what full input moves the ant: along a branch the walk, round
+	// it the lap limit (MaxLapsPerSecond laps a second: 25 cm/s on a 4 cm twig), so full input always makes headway.
+	// The base walk (no sprint, no trail boost) is what any player has.
+	if (WindPushCounterShare <= 0.f || Drift.IsNearlyZero()) return Drift;
+	const double Base = FMath::Max(Tuning.WalkSpeed * CarryFactor, 1.f);
+	const double MaxTotal = WindPushCounterShare * Base;
+	const FVector AlongDir = Axis.IsNearlyZero() ? FVector::ZeroVector : ProjectOnPlane(Axis, N).GetSafeNormal();
+	if (AlongDir.IsNearlyZero()) return Drift.GetClampedToMaxSize(MaxTotal);
+	const FVector RoundDir = FVector::CrossProduct(N, AlongDir).GetSafeNormal();
+	double RoundFull = Base;
+	if (Tuning.MaxLapsPerSecond > 0.f && RadiusHere < 1.0e5f) RoundFull = FMath::Min(RoundFull, Tuning.MaxLapsPerSecond * 2.0 * PI * RadiusHere);
+	const double MaxRound = WindPushCounterShare * RoundFull;
+	const double A = FVector::DotProduct(Drift, AlongDir);
+	const double R = FMath::Clamp(FVector::DotProduct(Drift, RoundDir), -MaxRound, MaxRound);
+	return (AlongDir * A + RoundDir * R).GetClampedToMaxSize(MaxTotal);
 }
 
 void UAntMovementComponent::TickWalking(float Dt)
 {
 	const FTreeField* F = GetField();
-	const bool bWantsMove = MoveInput.SizeSquared() > 0.01;
+	const bool bWantsMove = MoveInput.SizeSquared() > 0.01 || !DebugSteer.IsNearlyZero();
 	UpdateStamina(Dt, bWantsMove);
 
 	const float CarryFactor = FMath::Clamp(1.f - Tuning.SpeedLossPerMass * CarriedMass, Tuning.MinCarrySpeedFactor, 1.f);
 	TrailBoost = FMath::FInterpTo(TrailBoost, bOnTrail ? Tuning.TrailSpeedMultiplier : 1.f, Dt, 4.f);
 	const float Speed = Tuning.WalkSpeed * CarryFactor * TrailBoost * (bSprinting ? Tuning.SprintMultiplier : 1.f);
 	FVector N = SurfaceNormal;
-	// Wind push (P3): a separate drift on top of the walk, eased toward what the wind wants (the pawn sets the target);
-	// none walking home after a fall.
-	{
-		const FVector PushTarget = State == EAntState::Walking ? ProjectOnPlane(WindPushTarget, N) : FVector::ZeroVector;
-		const double Blend = 1.0 - FMath::Exp(-FMath::Max(WindPushRate, 0.f) * Dt);
-		WindPush = ProjectOnPlane(WindPush + (PushTarget - WindPush) * Blend, N);
-		if (PushTarget.IsNearlyZero() && WindPush.SizeSquared() < 0.25) WindPush = FVector::ZeroVector;
-	}
-	const double Expected = FMath::Max(Velocity.Size() + WindPush.Size(), (double)Speed) * Dt;
-	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Expected / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 24);
-	const float H = Dt / Steps;
 	const FVector Start = Pos;
 	double MaxErr = 0.0;
 
@@ -970,6 +1014,27 @@ void UAntMovementComponent::TickWalking(float Dt)
 	}
 	const bool bWheel = !WheelAway.IsNearlyZero();
 	FVector LastWish = FVector::ZeroVector, LastIntent = FVector::ZeroVector;
+
+	// Wind push (P3): a separate drift on top of the walk, eased toward what the wind wants (the pawn sets the target, or
+	// stops it at once); none walking home after a fall. Held to what full input can counter on this branch.
+	{
+		const FVector PushTarget = State == EAntState::Walking ? CapWindPush(ProjectOnPlane(WindPushTarget, N), N, Axis, RadiusHere, CarryFactor) : FVector::ZeroVector;
+		const double Blend = 1.0 - FMath::Exp(-FMath::Max(WindPushRate, 0.f) * Dt);
+		WindPush = CapWindPush(ProjectOnPlane(WindPush + (PushTarget - WindPush) * Blend, N), N, Axis, RadiusHere, CarryFactor);
+		if (PushTarget.IsNearlyZero() && WindPush.SizeSquared() < 0.25) WindPush = FVector::ZeroVector;
+	}
+	const double Expected = FMath::Max(Velocity.Size() + WindPush.Size(), (double)Speed) * Dt;
+	int32 Steps = FMath::Clamp(FMath::CeilToInt(Expected / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 24);
+	// The drift never moves the ant more than WindPushStepRadius of the branch radius in one substep (a 100 ms frame moved
+	// it 6.5 cm at once, more than a twig's radius). On the thinnest twig in a very long frame, less drift rather than a skip.
+	if (WindPushStepRadius > 0.f && !WindPush.IsNearlyZero() && RadiusHere < 1.0e5f)
+	{
+		const double MaxStep = FMath::Max((double)WindPushStepRadius * RadiusHere, 0.05);
+		const double DriftStep = WindPush.Size() * Dt;
+		Steps = FMath::Clamp(FMath::Max(Steps, FMath::CeilToInt(DriftStep / MaxStep)), 1, 24);
+		if (DriftStep / Steps > MaxStep) WindPush *= MaxStep * Steps / DriftStep;
+	}
+	const float H = Dt / Steps;
 
 	for (int32 s = 0; s < Steps; ++s)
 	{
@@ -1173,6 +1238,8 @@ void UAntMovementComponent::TickWalking(float Dt)
 			}
 		}
 
+		// Test hook (Leaf.TrailRun): walk toward a world direction instead of the stick.
+		if (!DebugSteer.IsNearlyZero() && State == EAntState::Walking) Wish = ProjectOnPlane(DebugSteer, N).GetSafeNormal();
 		// A faded-out wish (at a tip, or where the camera direction vanishes) means "stay": stop cleanly.
 		if (Wish.SizeSquared() < 0.01) Wish = FVector::ZeroVector;
 		LastWish = Wish;
@@ -1225,7 +1292,7 @@ void UAntMovementComponent::TickWalking(float Dt)
 	UpdateInputViz(Dt, Axis, RadiusHere, ThinBlend, BranchBlend, bWheel, bWantsMove, LastWish, LastIntent, DistToEnd);
 }
 
-void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32 StartIndex, int32 Direction, EAntState FollowState)
+void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32 StartIndex, int32 Direction, EAntState FollowState, bool bInPlayerRide)
 {
 	if (Points.Num() < 2) return;
 	FollowPoints = Points;
@@ -1236,6 +1303,146 @@ void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32
 	FollowWait = 0.f;
 	FollowLag = 0.0;
 	SetState(FollowState);
+	bPlayerRide = bInPlayerRide && FollowState == EAntState::Riding;
+	bRideRampActive = bPlayerRide && IsRideRampOn();
+	RideSpeedNow = Tuning.RideSpeed;
+	FollowBranch.Reset();
+	FollowForks.Reset();
+	++FollowSerial;
+	RideTime = 0.f;
+	RideDist = 0.0;
+	RideTop = 0.f;
+	RideMaxLag = 0.0;
+	RideSnaps0 = FollowSnaps;
+	RideFails0 = ProjFailCount;
+	RideEaseIndex = INDEX_NONE;
+	for (int32& E : RideEases) E = 0;
+	RideLogTimer = 0.f;
+}
+
+void UAntMovementComponent::LogRideEnd(EAntState NewState)
+{
+	if (!bPlayerRide) return;
+	const TCHAR* Why = bFollowFinished ? TEXT("end of the trail")
+		: NewState == EAntState::Walking ? (MoveInput.SizeSquared() > 0.04 ? TEXT("stepped off") : TEXT("let go"))
+		: NewState == EAntState::Gripping ? TEXT("grip")
+		: NewState == EAntState::Falling ? TEXT("blown off")
+		: TEXT("state change");
+	UE_LOG(LogLeafline, Log, TEXT("%s: ride over (%s): %.1f m in %.1f s, average %.0f cm/s, top %.0f cm/s, ramp %s; eased for %d junctions, %d forks, %d bends, %d end; %d snaps, %d projection fails, max lag %.0f cm"),
+		*GetOwner()->GetName(), Why, RideDist / 100.0, RideTime, RideTime > 0.f ? RideDist / RideTime : 0.0, RideTop,
+		bRideRampActive ? TEXT("on") : TEXT("off"), RideEases[1], RideEases[4], RideEases[2], RideEases[3], FollowSnaps - RideSnaps0,
+		ProjFailCount - RideFails0, RideMaxLag);
+	bPlayerRide = false;
+	bRideRampActive = false;
+}
+
+double UAntMovementComponent::RideDistToSlow(double Window, int32& OutKind, int32& OutIndex)
+{
+	OutKind = 0;
+	OutIndex = INDEX_NONE;
+	const FTreeField* F = GetField();
+	const int32 Num = FollowPoints.Num();
+	const int32 First = FollowIndex + FollowDir;
+	if (!F || !FollowPoints.IsValidIndex(FollowIndex) || !FollowPoints.IsValidIndex(First))
+	{
+		OutKind = 3;
+		OutIndex = FollowIndex;
+		return 0.0;
+	}
+	if (FollowBranch.Num() != Num) FollowBranch.Init(-2, Num);
+	auto BranchAt = [&](int32 i)
+	{
+		if (FollowBranch[i] == -2)
+		{
+			int32 B = INDEX_NONE;
+			F->Distance(FollowPoints[i].Pos, &B);
+			FollowBranch[i] = B;
+		}
+		return FollowBranch[i];
+	};
+	// A chord of about 30 cm from point k (Step -1 or +1 along the array), for the bend test. It stops before a step
+	// more than three times longer than what it has so far, so a short dogleg between two long straight steps (short
+	// routes) is measured on its own instead of being smoothed away.
+	auto Chord = [&](int32 k, int32 Step)
+	{
+		int32 j = k;
+		double Acc = 0.0;
+		for (int32 n = 0; n < 12 && FollowPoints.IsValidIndex(j + Step); ++n)
+		{
+			const double Seg = FVector::Dist(FollowPoints[j].Pos, FollowPoints[j + Step].Pos);
+			if (Acc >= 5.0 && Seg > 3.0 * Acc) break;
+			j += Step;
+			Acc += Seg;
+			if (Acc >= 30.0) break;
+		}
+		return FollowPoints[j].Pos - FollowPoints[k].Pos;
+	};
+	const bool bForks = Tuning.bRideEaseForks && FollowForks.Num() == Num;
+	const bool bBends = Tuning.RideBendDeg < 179.f;
+	const double CosBend = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(Tuning.RideBendDeg, 1.f, 179.f)));
+	// The ant is FollowFrac along the segment from FollowIndex to First: measure from there.
+	double Dist = -FollowFrac * FVector::Dist(FollowPoints[FollowIndex].Pos, FollowPoints[First].Pos);
+	int32 Prev = BranchAt(FollowIndex);
+	for (int32 k = First; FollowPoints.IsValidIndex(k); k += FollowDir)
+	{
+		Dist += FVector::Dist(FollowPoints[k - FollowDir].Pos, FollowPoints[k].Pos);
+		if (Dist > Window) return Window;
+		const int32 B = BranchAt(k);
+		if (B != Prev) { OutKind = 1; OutIndex = k; return FMath::Max(Dist, 0.0); }
+		Prev = B;
+		if (bForks && FollowForks[k]) { OutKind = 4; OutIndex = k; return FMath::Max(Dist, 0.0); }
+		if (!FollowPoints.IsValidIndex(k + FollowDir)) { OutKind = 3; OutIndex = k; return FMath::Max(Dist, 0.0); }
+		if (bBends)
+		{
+			const FVector In = -Chord(k, -FollowDir), Out = Chord(k, FollowDir);
+			if (In.SizeSquared() > 25.0 && Out.SizeSquared() > 25.0 && FVector::DotProduct(In.GetSafeNormal(), Out.GetSafeNormal()) < CosBend)
+			{
+				OutKind = 2;
+				OutIndex = k;
+				return FMath::Max(Dist, 0.0);
+			}
+		}
+	}
+	return Window;
+}
+
+float UAntMovementComponent::UpdateRideRamp(float Dt)
+{
+	const float Base = Tuning.RideSpeed;
+	const float Top = FMath::Max(Tuning.RideTopSpeed, Base);
+	const float Brake = FMath::Max(Tuning.RideBrake, 10.f);
+	// Look as far ahead as braking from the top speed takes, plus the lead.
+	const double Window = (double(Top) * Top - double(Base) * Base) / (2.0 * Brake) + Tuning.RideSlowLead + 50.0;
+	int32 Kind = 0, Index = INDEX_NONE;
+	const double ToSlow = RideDistToSlow(Window, Kind, Index);
+	// Junctions and bends ease to RideJunctionSpeed (RideSpeed unless set higher), the end to RideSpeed.
+	const float Slow = Kind == 3 ? Base : FMath::Clamp(Tuning.RideJunctionSpeed, Base, Top);
+	const float Cap = Kind == 0 ? Top : (float)FMath::Sqrt(double(Slow) * Slow + 2.0 * Brake * FMath::Max(ToSlow - Tuning.RideSlowLead, 0.0));
+	const float Accel = (Top - Base) / FMath::Max(Tuning.RideRampSeconds, 0.1f);
+	const float Ramped = FMath::Min(RideSpeedNow + Accel * Dt, Top);
+	if (Ramped > Cap)
+	{
+		// Easing back: along the braking curve; a slow point found late (rare) brakes harder rather than jumping.
+		RideSpeedNow = FMath::Max(FMath::Max(Cap, Base), RideSpeedNow - 3.f * Brake * Dt);
+		if (Index != RideEaseIndex && RideSpeedNow > Slow + 1.f)
+		{
+			RideEaseIndex = Index;
+			++RideEases[Kind];
+			if (GRideLogOn) UE_LOG(LogLeafline, Log, TEXT("%s: ride eases for a %s %.1f m ahead (%.0f cm/s)"), *GetOwner()->GetName(), RideEaseNames[Kind], ToSlow / 100.0, RideSpeedNow);
+		}
+	}
+	else
+	{
+		RideSpeedNow = Ramped;
+	}
+	RideLogTimer -= Dt;
+	if (GRideLogOn && RideLogTimer <= 0.f)
+	{
+		RideLogTimer = 0.25f;
+		UE_LOG(LogLeafline, Log, TEXT("%s: ride %.0f cm/s (cap %.0f), next %s %.1f m, branch %d, lag %.0f cm, point %d of %d"), *GetOwner()->GetName(),
+			RideSpeedNow, Cap, RideEaseNames[Kind], ToSlow / 100.0, CurrentBranch, FollowLag, FollowIndex, FollowPoints.Num());
+	}
+	return RideSpeedNow;
 }
 
 void UAntMovementComponent::StopFollow()
@@ -1246,7 +1453,6 @@ void UAntMovementComponent::StopFollow()
 
 void UAntMovementComponent::TickFollow(float Dt)
 {
-	const FTreeField* F = GetField();
 	// Riding ends on any movement input; the input then drives the walk this frame.
 	if (State == EAntState::Riding && MoveInput.SizeSquared() > 0.04)
 	{
@@ -1257,8 +1463,72 @@ void UAntMovementComponent::TickFollow(float Dt)
 	UpdateStamina(Dt, false);
 
 	const float CarryFactor = FMath::Clamp(1.f - Tuning.SpeedLossPerMass * CarriedMass, Tuning.MinCarrySpeedFactor, 1.f);
-	const float Speed = State == EAntState::Riding ? (FollowRideOverride > 0.f ? FollowRideOverride : Tuning.RideSpeed)
-	                                               : Tuning.WalkSpeed * CarryFactor * FollowReturnScale;
+	float Speed = State == EAntState::Riding ? (FollowRideOverride > 0.f ? FollowRideOverride : Tuning.RideSpeed)
+	                                         : Tuning.WalkSpeed * CarryFactor * FollowReturnScale;
+	if (State == EAntState::Riding && bRideRampActive) Speed = UpdateRideRamp(Dt);
+	// A ramped ride is substepped like walking (MaxSubstep), so the faster straight steps toward the point followed
+	// never cut across thin wood. Without the ramp a ride steps once a frame, as before.
+	// A ramped ride takes steps no longer than RideStepLimit (half the branch radius, at most MaxSubstep), half as many
+	// again as its speed needs so a lagging ant can catch up within that limit: even a 100 ms frame at the top speed
+	// (Step clamps frames there) moves at most 2 cm a step on a 4 cm twig, never across it.
+	const FVector RideFrom = Pos;
+	int32 Steps = 1;
+	double MaxMove = -1.0;
+	if (bRideRampActive)
+	{
+		MaxMove = RideStepLimit();
+		Steps = FMath::Clamp(FMath::CeilToInt(1.5 * Speed * Dt / MaxMove), 1, 64);
+	}
+	const bool bWasPlayerRide = bPlayerRide;
+	for (int32 s = 0; s < Steps && (State == EAntState::Riding || State == EAntState::Returning); ++s)
+	{
+		TickFollowStep(Dt / Steps, Speed, MaxMove);
+	}
+	if (bWasPlayerRide)
+	{
+		RideTime += Dt;
+		RideDist += FVector::Dist(RideFrom, Pos);
+		RideTop = FMath::Max(RideTop, Speed);
+		RideMaxLag = FMath::Max(RideMaxLag, FollowLag);
+	}
+}
+
+double UAntMovementComponent::RideStepLimit() const
+{
+	double R = 1.0e6;
+	if (Tree.IsValid())
+	{
+		const TArray<FTreeBranch>& Branches = Tree->GetSkeleton().Branches;
+		auto RadiusNear = [&Branches](int32 B, const FVector& P)
+		{
+			const FTreeBranch& Br = Branches[B];
+			double Best = TNumericLimits<double>::Max();
+			float Radius = 1.0e6f;
+			for (int32 i = 0; i < Br.Samples.Num(); ++i)
+			{
+				const double D2 = FVector::DistSquared(P, Br.Samples[i]);
+				if (D2 < Best) { Best = D2; Radius = Br.SampleRadius[i]; }
+			}
+			return (double)Radius;
+		};
+		if (Branches.IsValidIndex(CurrentBranch)) R = RadiusNear(CurrentBranch, Pos);
+		// A little ahead on the trail (the look-ahead has looked its branch up): onto a thinner twig.
+		const int32 Ahead = FollowIndex + 3 * FollowDir;
+		if (FollowBranch.IsValidIndex(Ahead) && Branches.IsValidIndex(FollowBranch[Ahead]))
+		{
+			R = FMath::Min(R, RadiusNear(FollowBranch[Ahead], FollowPoints[Ahead].Pos));
+		}
+	}
+	return FMath::Clamp(0.5 * R, 2.0, (double)FMath::Max(Tuning.MaxSubstep, 2.f));
+}
+
+void UAntMovementComponent::TickFollowStep(float Dt, float Speed, double MaxMove)
+{
+	const FTreeField* F = GetField();
+	// Where this step starts: on the bark (projected by the last step). A ramped ride falls back here, never to a point
+	// nobody projected.
+	const FVector LastGood = Pos;
+	const bool bChecked = MaxMove >= 0.0;
 	// The point being followed waits for an ant that falls behind (a concave corner where the ground meets the trunk,
 	// a sharp turn), so the straight step toward it never cuts through wood and pins the ant there. The wait is
 	// bounded so a stuck ant still gets on, and a follow only finishes once the ant has reached the end.
@@ -1283,10 +1553,16 @@ void UAntMovementComponent::TickFollow(float Dt)
 		// is on the bark. A small jump, rare, and it keeps every follower on its route.
 		if (FollowLag > 30.0 && FollowWait > 1.f)
 		{
-			Pos = Cur;
-			FollowLag = 0.0;
-			FollowWait = 0.f;
-			++FollowSnaps;
+			// A ramped ride snaps only onto a point projected onto the bark (a short route's straight step can run through
+			// wood); if that fails it keeps waiting, and the point moves on after 2 s as before.
+			FVector SnapPos = Cur, SnapN;
+			if (!bChecked || F->Project(SnapPos, SnapN, Tuning.RideHeight))
+			{
+				Pos = bChecked ? SnapPos : Cur;
+				FollowLag = 0.0;
+				FollowWait = 0.f;
+				++FollowSnaps;
+			}
 		}
 		const bool bAtEnd = !FollowPoints.IsValidIndex(NextIdx);
 		FollowWait = (FollowLag > 30.0 || bAtEnd) ? FollowWait + Dt : 0.f;
@@ -1319,7 +1595,7 @@ void UAntMovementComponent::TickFollow(float Dt)
 
 	// Ease onto the path (riding starts up to RideReach away), then track it.
 	const FVector Start = Pos;
-	Pos = MoveTowards(Pos, Target, Speed * 2.0 * Dt + 1.0);
+	Pos = MoveTowards(Pos, Target, bChecked ? FMath::Min(Speed * 2.0 * Dt + 1.0, MaxMove) : Speed * 2.0 * Dt + 1.0);
 	const FVector Tried = Pos;
 	FVector N;
 	double Err = 0.0;
@@ -1327,7 +1603,7 @@ void UAntMovementComponent::TickFollow(float Dt)
 	if (!bProjOk)
 	{
 		++ProjFailCount;
-		Pos = Start;
+		Pos = bChecked ? LastGood : Start;
 		N = SurfaceNormal;
 	}
 	if (FollowDiagDue(this, Pos, Dt))
@@ -1475,7 +1751,7 @@ void UAntMovementComponent::UpdateOrientation(float Dt)
 
 void UAntMovementComponent::UpdateStamina(float Dt, bool bWantsMove)
 {
-	bSprinting = bSprintInput && !bSprintLocked && bWantsMove && State == EAntState::Walking && Stamina > 0.f;
+	bSprinting = (bSprintInput || bDebugSprint) && !bSprintLocked && bWantsMove && State == EAntState::Walking && Stamina > 0.f;
 	if (State == EAntState::WalkingHome) bSprinting = false;
 	if (bSprinting)
 	{

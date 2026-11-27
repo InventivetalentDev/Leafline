@@ -7,6 +7,7 @@
 #include "World/DayDirector.h"
 #include "World/WindSystem.h"
 #include "World/WindCues.h"
+#include "World/BirdSystem.h"
 #include "World/ExposureOverlay.h"
 #include "Colony/NestActor.h"
 #include "Game/LeaflineGameInstance.h"
@@ -22,6 +23,9 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+
+/** A ride needs this much trail (cm) ahead of where it would start (P6): at a trail's very end there is nothing to ride. */
+static constexpr float RideMinLeft = 50.f;
 
 namespace
 {
@@ -189,6 +193,11 @@ void AAntPawn::ApplyLook(int32 Look)
 	// The long antennae only together with the idle material, so without M_Ant3 the ant is exactly today's.
 	UStaticMesh* WantMesh = (bIdleMaterial && Idle.bLongAntennae && AntMeshLong) ? AntMeshLong.Get() : AntMesh.Get();
 	if (Body->GetStaticMesh() != WantMesh) Body->SetStaticMesh(WantMesh);
+	// The idle swings the antennae out of the mesh's box (an upward glance: 1.13 cm above SM_Ant2's, 2.3 cm beside
+	// SM_Ant3's; make_ant.py poses need a bounds scale of 1.32 and 1.39), so the body is not culled or shadow-clipped.
+	const float WantBoundsScale = bIdleMaterial ? 1.5f : 1.f;
+	if (!FMath::IsNearlyEqual(Body->BoundsScale, WantBoundsScale)) Body->SetBoundsScale(WantBoundsScale);
+	if (!bIdleMaterial) ResetIdle();
 	if (!(Look > 0 && AntMaterial2) && !AntMaterial && BasicMaterial)
 	{
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BasicMaterial, this);
@@ -284,17 +293,23 @@ void AAntPawn::StartIdleEvent()
 	ATrailNetwork* Trails = bFound ? nullptr : GetTrails();
 	if (Trails)
 	{
-		int32 Path = INDEX_NONE;
-		int32 Index = INDEX_NONE;
-		if (Trails->FindRideStart(HeadPos, T.LookRadius, Xf.GetUnitAxis(EAxis::X), Path, Index, PathIndex))
+		// The nearest point of another trail within LookRadius that is not under its own feet (25 cm). Once per event,
+		// so a plain scan is cheap enough.
+		const FVector Feet = Movement ? Movement->GetSurfacePosition() : GetActorLocation();
+		double BestD2 = FMath::Square(double(T.LookRadius));
+		for (int32 Path = 0; Path < Trails->NumPaths(); ++Path)
 		{
-			const FVector P = Trails->GetPoints(Path)[Index].Pos;
-			const FVector Feet = Movement ? Movement->GetSurfacePosition() : GetActorLocation();
-			if (FVector::DistSquared(P, Feet) > 25.0 * 25.0)
+			if (Path == PathIndex) continue;
+			for (const FTrailPoint& Pt : Trails->GetPoints(Path))
 			{
-				Target = P;
-				What = FString::Printf(TEXT("trail %d"), Path);
-				bFound = true;
+				const double D2 = FVector::DistSquared(Pt.Pos, HeadPos);
+				if (D2 < BestD2 && FVector::DistSquared(Pt.Pos, Feet) > 25.0 * 25.0)
+				{
+					BestD2 = D2;
+					Target = Pt.Pos;
+					What = FString::Printf(TEXT("trail %d"), Path);
+					bFound = true;
+				}
 			}
 		}
 	}
@@ -320,14 +335,30 @@ void AAntPawn::StartIdleEvent()
 	}
 }
 
+void AAntPawn::ResetIdle()
+{
+	IdleStand = 0.f;
+	IdleBlend = 0.f;
+	IdleClock = 0.f;
+	IdleEvent = 0;
+	IdleTapTime[0] = IdleTapTime[1] = -1.f;
+	IdleAntL = IdleAntR = IdleHead = IdleLeg = FVector::ZeroVector;
+	PushIdle();
+}
+
 void AAntPawn::UpdateIdle(float Dt)
 {
 	if (!Movement || Dt <= 0.f) return;
+	// Nothing draws it (the switch off, or no M_Ant3): no idle work at all. ApplyLook reset it when that changed.
+	if (!Idle.bIdle || !bIdleMaterial) return;
 	const FAntIdleTuning& T = Idle;
 	const EAntState S = Movement->GetState();
-	const bool bStateOk = S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Returning || S == EAntState::WalkingHome;
-	const bool bStanding = T.bIdle && bStateOk && !IsCutting() && VanishTime < 0.f && SwingTime < 0.f &&
-		Movement->GetVelocity().SizeSquared() < FMath::Square(double(T.StandSpeed));
+	// Only an ant walking under its own legs idles. Gripping, cutting, riding or returning along a route (even when
+	// stalled), falling, the piece swinging up and carrying a piece end a groom or head turn at once: the foreleg and
+	// the head go straight back to rest, only the antennae fade with the blend.
+	const bool bHardStop = S != EAntState::Walking || IsCutting() || VanishTime >= 0.f || SwingTime >= 0.f;
+	if (bHardStop || IsCarrying()) IdleEvent = 0;
+	const bool bStanding = !bHardStop && Movement->GetVelocity().SizeSquared() < FMath::Square(double(T.StandSpeed));
 	IdleStand = bStanding ? IdleStand + Dt : 0.f;
 	if (IdleStand >= T.StandDelay) IdleBlend = FMath::Min(1.f, IdleBlend + Dt / FMath::Max(T.FadeInSeconds, 0.01f));
 	else IdleBlend = FMath::Max(0.f, IdleBlend - Dt / FMath::Max(T.FadeOutSeconds, 0.01f));
@@ -351,7 +382,7 @@ void AAntPawn::UpdateIdle(float Dt)
 		IdleClock += Dt;
 
 		// Now and then: groom an antenna or turn the head.
-		if (IdleEvent == 0 && IdleClock >= IdleNextEvent) StartIdleEvent();
+		if (bStanding && IdleEvent == 0 && IdleClock >= IdleNextEvent) StartIdleEvent();
 		float Env = 0.f;
 		if (IdleEvent != 0)
 		{
@@ -360,9 +391,9 @@ void AAntPawn::UpdateIdle(float Dt)
 			Env = FMath::SmoothStep(0.f, IdleEvent == 3 ? 0.4f : 0.5f, IdleEventTime) * (1.f - FMath::SmoothStep(Dur - 0.5f, Dur, IdleEventTime));
 			if (IdleEventTime >= Dur)
 			{
+				// The next one was set when this one started (EventMinSeconds..EventMaxSeconds from start to start).
 				IdleEvent = 0;
 				Env = 0.f;
-				IdleNextEvent = IdleClock + IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
 			}
 		}
 
@@ -430,9 +461,10 @@ void AAntPawn::UpdateIdle(float Dt)
 				Flex[i] = FMath::Lerp(Flex[i], 0.f, Env);
 			}
 		}
-		if (IsCarrying())
+		if (IsCarrying() || bHardStop)
 		{
-			// The piece hangs from the mandibles, so the head stays put (and no foreleg comes up).
+			// The piece hangs from the mandibles, so the head stays put (and no foreleg comes up); after a hard stop the
+			// head and the foreleg are at rest at once while the antennae fade.
 			HeadYaw = HeadPitch = 0.f;
 			Leg[0] = Leg[1] = 0.f;
 			Stroke = 0.f;
@@ -631,9 +663,14 @@ void AAntPawn::UnPossessed()
 	LeafSound::Stop(GripLoop);
 	if (Movement)
 	{
+		// P3: the wind push is only for the controlled ant; the one left behind stops at once, before its next step.
+		StopWindPushNow(TEXT("no longer the controlled ant"));
 		Movement->SetMoveInput(FVector2D::ZeroVector, FVector::ForwardVector, FVector::UpVector);
 		Movement->SetSprintInput(false);
 		if (Movement->GetState() == EAntState::Riding) Movement->StopFollow();
+		// Holding still on its way home (the player watched it): with nobody on it, it walks on.
+		if (bGripPausedReturn && Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Returning);
+		bGripPausedReturn = false;
 		if (Movement->GetState() == EAntState::Gripping) Movement->SetState(EAntState::Walking);
 	}
 }
@@ -1064,6 +1101,7 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	{
 		FeltTimer = 0.2f;
 		FeltExposure = Wind->GetExposure(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal());
+		bInKnot = IsInKnotNow();
 	}
 	const float Feel = Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.f) * FeltExposure : 0.f;
 	WindFeel = FMath::FInterpTo(WindFeel, Feel, Dt, 3.f);
@@ -1071,6 +1109,33 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	// The origin rides RideHeight above the surface; the mesh is drawn MeshSinkCm lower so its feet touch the bark.
 	const float Sink = (Movement && AntMesh) ? Movement->Tuning.MeshSinkCm : 0.f;
 	GripVisTime = VisState == EAntState::Gripping ? GripVisTime + Dt : 0.f;
+	// Shelter knot: a laden ant standing in one lies pressed flat as in the grip, without the tremble (eased in and out),
+	// from a gust warning to the end of the gust and while the bird dives (overseer, 27 Nov); in calm air it stands normally.
+	bool bKnotThreat = false;
+	if (bInKnot && IsCarrying())
+	{
+		bKnotThreat = Wind && Wind->GetPhase() != EWindPhase::Calm;
+		if (!bKnotThreat)
+		{
+			const ABirdSystem* Bird = ABirdSystem::Get(this);
+			bKnotThreat = Bird && Bird->IsDiving();
+		}
+	}
+	const bool bKnotRest = bKnotThreat && !IsCutting() && VisState == EAntState::Walking && GaitAmount < 0.2f;
+	if (bKnotRest || KnotRest > 0.f)
+	{
+		if (bKnotRest && KnotRest <= 0.f && !bRecruit)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("%s: pressed flat in a shelter knot (%s)"), *GetName(),
+				Wind && Wind->GetPhase() != EWindPhase::Calm ? *UEnum::GetValueAsString(Wind->GetPhase()) : TEXT("the bird dives"));
+		}
+		KnotRest = FMath::FInterpTo(KnotRest, bKnotRest ? 1.f : 0.f, Dt, 8.f);
+		if (!bKnotRest && KnotRest < 0.002f)
+		{
+			KnotRest = 0.f;
+			if (!bRecruit) UE_LOG(LogLeafline, Log, TEXT("%s: stands up in the knot again (calm, or it moved, put its piece down or left)"), *GetName());
+		}
+	}
 
 	if (Body)
 	{
@@ -1104,8 +1169,20 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 		{
 			Loc.Z = FMath::Min(Loc.Z, -1.2f); // 1.2 cm down in all, as before the sink (most of it is the sink now)
 			Scale = FVector(1.06f, 1.14f, 0.78f);
-			Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f);
+			if (!bInKnot) Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f); // no tremble in a knot
 			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, GripVisTime, WindFeel, GetActorTransform().InverseTransformVectorNoScale(Wind->GetDirection()), VisTime, Loc, Rot, Scale);
+		}
+		else if (KnotRest > 0.f)
+		{
+			// Laden in a knot: the grip's pressed-flat pose with no wind (WindFeel 0: no tug, no tremble) and no press pulse.
+			FVector FlatLoc = Loc;
+			FRotator FlatRot = Rot;
+			FVector FlatScale(1.06f, 1.14f, 0.78f);
+			FlatLoc.Z = FMath::Min(FlatLoc.Z, -1.2f);
+			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, 10.f, 0.f, FVector::ZeroVector, VisTime, FlatLoc, FlatRot, FlatScale);
+			Loc = FMath::Lerp(Loc, FlatLoc, KnotRest);
+			Rot = FMath::Lerp(Rot, FlatRot, KnotRest);
+			Scale = FMath::Lerp(Scale, FlatScale, KnotRest);
 		}
 		// Leaning away from the wind where it reaches the ant.
 		else if (Wind && WindFeel > 0.02f && (VisState == EAntState::Walking || VisState == EAntState::Cutting || VisState == EAntState::Riding))
@@ -1193,7 +1270,10 @@ void AAntPawn::UpdateRiding(float Dt)
 		TrailCheckTimer = 0.15f;
 		int32 P, I;
 		ADayDirector* D = GetDirector();
-		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex);
+		// Only a trail with something left to ride counts (RideMinLeft), so a short spur at a fork never hides a longer
+		// trail in reach, nor shows the ride prompt.
+		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex,
+			RideMinLeft);
 		// On another worker's trail (not the one this ant is laying under its feet): walk faster.
 		Movement->SetOnTrail(bTrailInReach && Trails->FindRideStart(Movement->GetSurfacePosition(), 22.f, Movement->GetBodyForward(), P, I, PathIndex));
 	}
@@ -1205,10 +1285,32 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();
-		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
+		// Nothing left to ride at a trail's very end (under RideMinLeft along it): holding F there started and finished a
+		// ride every frame (two state changes a frame in the log). The search skips such points before it ranks.
+		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex,
+			RideMinLeft))
 		{
-			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding);
-			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d"), *GetName(), Path, Index, Trails->GetPoints(Path).Num());
+			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			// A speeding-up ride also eases before forks in the trails: where another trail leaves or joins this one.
+			int32 Forks = 0;
+			FString ForkAt;
+			if (Movement->IsRampedRide() && Movement->Tuning.bRideEaseForks)
+			{
+				TArray<uint8> ForkMask;
+				Trails->FindForks(Path, PathIndex, 25.f, ForkMask);
+				const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
+				double Along = 0.0;
+				for (int32 i = 0; i < ForkMask.Num(); ++i)
+				{
+					if (i > 0) Along += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+					if (!ForkMask[i]) continue;
+					if (++Forks <= 6) ForkAt += FString::Printf(TEXT("%s%.1f"), Forks > 1 ? TEXT(", ") : TEXT(" at "), Along / 100.0);
+				}
+				if (Forks > 0) ForkAt += TEXT(" m");
+				Movement->SetFollowForks(MoveTemp(ForkMask));
+			}
+			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
+				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks%s)"), Forks, *ForkAt) : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -1222,10 +1324,30 @@ bool AAntPawn::IsGripping() const
 	return Movement && Movement->GetState() == EAntState::Gripping;
 }
 
+void AAntPawn::PauseReturnForGrip()
+{
+	if (!Movement || Movement->GetState() != EAntState::Returning) return;
+	bGripPausedReturn = true;
+	Movement->SetState(EAntState::Gripping);
+	UE_LOG(LogLeafline, Log, TEXT("%s: grips where it stands on its way home (it walks on when let go)"), *GetName());
+}
+
 void AAntPawn::UpdateGrip()
 {
 	if (!IsPlayerControlled()) return;
 	const EAntState State = Movement->GetState();
+	if (bGripPausedReturn)
+	{
+		// Knocked off or taken over meanwhile: the pause is over. Let go: on home along the same route.
+		if (State != EAntState::Gripping) bGripPausedReturn = false;
+		else if (!bGripHeld)
+		{
+			bGripPausedReturn = false;
+			Movement->SetState(EAntState::Returning);
+			UE_LOG(LogLeafline, Log, TEXT("%s: lets go and walks on home"), *GetName());
+		}
+		return;
+	}
 	if (bGripHeld && (State == EAntState::Walking || State == EAntState::Riding))
 	{
 		if (State == EAntState::Riding) Movement->StopFollow();
@@ -1255,13 +1377,14 @@ void AAntPawn::UpdateWind(float Dt)
 	{
 		if (bGustSeen && bCanBeBlown)
 		{
-			UE_LOG(LogLeafline, Log, TEXT("%s: rode out the gust (worst force/hold %.2f, exposure %.2f, fragment %.1f, gripped %d)"),
-				*GetName(), GustMaxRatio, GustMaxExposure, CarriedMass, bGustGripped ? 1 : 0);
+			UE_LOG(LogLeafline, Log, TEXT("%s: rode out the gust (worst force/hold %.2f, exposure %.2f, fragment %.1f, gripped %d%s)"),
+				*GetName(), GustMaxRatio, GustMaxExposure, CarriedMass, bGustGripped ? 1 : 0, bGustHeldEmpty ? TEXT(", held on without a piece") : TEXT(""));
 		}
 		bGustSeen = false;
 		GustMaxRatio = 0.f;
 		GustMaxExposure = 0.f;
 		bGustGripped = false;
+		bGustHeldEmpty = false;
 		return;
 	}
 	WindCheckTimer -= Dt;
@@ -1278,7 +1401,21 @@ void AAntPawn::UpdateWind(float Dt)
 		GustMaxRatio = Force / Hold;
 		GustMaxExposure = Exposure;
 	}
-	if (Force > Hold) BlowOff(Force, Hold, Exposure);
+	if (Force <= Hold) return;
+	// An ant without a piece is never blown off, whatever the day (design rule, P3; the gusts grow with each day on a tree
+	// and on a long save pass an empty ant's hold). Laden ants are as before.
+	if (!IsCarrying() && Wind->Tuning.bEmptyNeverBlownOff)
+	{
+		if (!bGustHeldEmpty)
+		{
+			const ADayDirector* D = GetDirector();
+			UE_LOG(LogLeafline, Log, TEXT("%s: held on without a piece (force %.2f > hold %.2f, exposure %.2f, state %s, day %d, tree %d day %d): an ant without a piece is never blown off"),
+				*GetName(), Force, Hold, Exposure, *UEnum::GetValueAsString(State), D ? D->GetDay() : 0, D ? D->GetStage() + 1 : 0, D ? D->GetDayOnTree() : 0);
+		}
+		bGustHeldEmpty = true;
+		return;
+	}
+	BlowOff(Force, Hold, Exposure);
 }
 
 void AAntPawn::UpdateWindPush()
@@ -1290,11 +1427,24 @@ void AAntPawn::UpdateWindPush()
 	const AWindSystem* Wind = AWindSystem::Get(this);
 	if (!Wind) return;
 	float Ratio = 0.f;
-	FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
-	const bool bApplies = IsPlayerControlled() && !IsCarrying() && !IsCutting() && Movement->GetState() == EAntState::Walking
-		&& Movement->GetCurrentBranch() != INDEX_NONE;
-	if (!bApplies) Push = FVector::ZeroVector;
-	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, bApplies ? Ratio : 0.f, Wind->GetDirection());
+	const FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
+	// Only the controlled empty ant walking on the tree, with the switch on. Anything else stops the drift at once (the
+	// review: an ant switched away from, or the switch turned off mid-gust, slid on while the drift eased out).
+	const TCHAR* NoPush = !Wind->Tuning.bEmptyPush ? TEXT("the push switched off")
+		: !IsPlayerControlled() ? TEXT("no longer the controlled ant")
+		: IsCarrying() ? TEXT("carrying a piece")
+		: IsCutting() ? TEXT("cutting")
+		: Movement->GetState() != EAntState::Walking ? TEXT("not walking")
+		: Movement->GetCurrentBranch() == INDEX_NONE ? TEXT("off the tree")
+		: IsInKnotNow() ? TEXT("in a shelter knot") // checked every step: a sampled exposure let the drift carry an ant through
+		: nullptr;
+	if (NoPush)
+	{
+		StopWindPushNow(NoPush);
+		return;
+	}
+	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, Ratio, Wind->GetDirection(),
+		Wind->Tuning.EmptyPushCounterShare, Wind->Tuning.EmptyPushStepRadius);
 
 	const float Drift = (float)Movement->GetWindPush().Size();
 	const float Threshold = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
@@ -1314,6 +1464,26 @@ void AAntPawn::UpdateWindPush()
 			UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push eased (strongest drift %.0f cm/s, now %s)"), *GetName(), WindPushPeak,
 				Movement->GetState() == EAntState::Gripping ? TEXT("gripping") : *UEnum::GetValueAsString(Movement->GetState()));
 		}
+	}
+}
+
+bool AAntPawn::IsInKnotNow() const
+{
+	// Through the movement component's tree (no actor lookup); no knots (Leaf.Knots 0): no search at all.
+	const ATreeActor* T = Movement ? Movement->GetTree() : nullptr;
+	return T && T->GetKnots().Num() > 0 && T->FindKnotAt(Movement->GetSurfacePosition()) != INDEX_NONE;
+}
+
+void AAntPawn::StopWindPushNow(const TCHAR* Why)
+{
+	if (!Movement) return;
+	const float Was = (float)Movement->GetWindPush().Size();
+	Movement->StopWindPush();
+	if (bWindPushed)
+	{
+		bWindPushed = false;
+		UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push stops at once (%s; drift was %.0f cm/s, strongest %.0f, now %s)"), *GetName(), Why, Was,
+			FMath::Max(WindPushPeak, Was), *UEnum::GetValueAsString(Movement->GetState()));
 	}
 }
 
@@ -1426,13 +1596,79 @@ void AAntPawn::UpdateRecording()
 	ATrailNetwork* Trails = GetTrails();
 	if (PathIndex == INDEX_NONE || !Trails) return;
 	const EAntState State = Movement->GetState();
+	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends. A ride that starts in
+	// the frame another ended (F held at a trail's end where another trail goes on) has a new follow serial.
+	const int32 Serial = Movement->GetFollowSerial();
+	const bool bNewRide = State == EAntState::Riding && (RideLaid < 0 || Serial != RideRecSerial);
+	if (RideLaid >= 0 && (State != EAntState::Riding || bNewRide))
+	{
+		UE_LOG(LogLeafline, Log, TEXT("%s: laid %d points of its own trail while riding, %.1f m (%.1f cm apart)"), *GetName(), RideLaid,
+			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
+		RideLaid = -1;
+	}
+	if (bNewRide)
+	{
+		RideLaid = 0;
+		RideLaidLength = 0.0;
+		RideRecSerial = Serial;
+		bRideRecOn = false;
+	}
+	if (State != EAntState::Riding) bRideRecOn = false;
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
+	// A speeding-up ride (P6) covers up to 18 cm a frame at 60 fps and over a metre in a long frame. It lays this scout's
+	// trail along the trail it rides instead: a point every Spacing up to the point followed, projected onto the bark (a
+	// short route's straight steps can run under it), however far the ride got this frame.
+	const bool bRampedRide = State == EAntState::Riding && Movement->IsRampedRide();
+	const ATreeActor* Tree = bRampedRide ? GetTree() : nullptr;
+	if (Tree)
+	{
+		const TArray<FTrailPoint>& FP = Movement->GetFollowPoints();
+		const int32 Dir = Movement->GetFollowDir();
+		const int32 ToIndex = Movement->GetFollowIndex();
+		const double ToFrac = Movement->GetFollowFrac();
+		if (!bRideRecOn)
+		{
+			bRideRecOn = true;
+			RideRecIndex = ToIndex;
+			RideRecFrac = ToFrac;
+		}
+		// Half-spacing steps along the ridden trail; a point is laid wherever one is a full spacing from the last.
+		for (int32 Guard = 0; Guard < 20000 && FP.IsValidIndex(RideRecIndex) && FP.IsValidIndex(RideRecIndex + Dir)
+			&& ((RideRecIndex - ToIndex) * Dir < 0 || (RideRecIndex == ToIndex && RideRecFrac < ToFrac)); ++Guard)
+		{
+			const FVector A = FP[RideRecIndex].Pos, B = FP[RideRecIndex + Dir].Pos;
+			const double Seg = FMath::Max(FVector::Dist(A, B), 0.01);
+			const double EndFrac = RideRecIndex == ToIndex ? ToFrac : 1.0;
+			RideRecFrac = FMath::Min(RideRecFrac + 0.5 * Spacing / Seg, EndFrac);
+			FVector Q = FMath::Lerp(A, B, RideRecFrac), N;
+			if (RideRecFrac >= 1.0)
+			{
+				RideRecIndex += Dir;
+				RideRecFrac = 0.0;
+			}
+			if (FVector::DistSquared(Q, LastRecordPos) < Spacing * Spacing || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
+			Trails->AddPoint(PathIndex, Q, N);
+			if (RideLaid >= 0)
+			{
+				++RideLaid;
+				RideLaidLength += FVector::Dist(Q, LastRecordPos);
+			}
+			LastRecordPos = Q;
+		}
+		return;
+	}
 	const FVector P = Movement->GetSurfacePosition();
 	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
 	{
+		const double Gap = FVector::Dist(P, LastRecordPos);
 		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
+		if (RideLaid >= 0)
+		{
+			++RideLaid;
+			RideLaidLength += Gap;
+		}
 		LastRecordPos = P;
 	}
 }
@@ -1455,7 +1691,11 @@ void AAntPawn::StartReturn()
 		FShortRouteRules Rules;
 		Rules.Reach = Dir->Tuning.ShortcutReach;
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
-		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+		FShortRouteStats S;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
+		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (search %.1f ms, %d rounds: %d tested, %d known before, %d laid, %d refused%s%s)"), *GetName(),
+			S.Length / 100.0, S.SearchMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
+			S.bFallback ? TEXT(", loops-only fallback") : TEXT(""));
 	}
 	else
 	{

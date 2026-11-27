@@ -198,6 +198,60 @@ struct FTreeParams
 	 *  0 keeps GroundBlend and builds no ground skirt. Off by default (13 Nov): where a root meets the trunk at the ground the
 	 *  ground skirt and the junction skirt overlap and leave a lip; 80 is the tried value (Leaf.Fillets 1 -1 -1 -1 80). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fillets") float FilletGroundK = 0.f;
+
+	// Shelter knots (N1, docs/briefs/gameoff-new-features.md): shallow hollows in the bark where a branch once was. Inside
+	// one an ant's exposure is 0 (AWindSystem::GetExposure), so no gust blows it off and the bird cannot pick it. Placed
+	// after the tree has grown, from the tree seed with their own random stream, against the walking field: the tree, its
+	// leaves and every other random stream are the same with knots on and off. Not saved. Step 1 draws them in the bark
+	// material only (M_TreeBark4); the walking field has no dent (Leaf.Knots).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnots = true; // on since its tests passed (27 Nov)
+	/** Half the hollow's width across the branch (cm): the safe zone and the drawn hollow (about 35 cm across). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotRadius = 17.5f;
+	/** Along the branch the hollow is this much longer than across (1: round). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotAspect = 1.25f;
+	/** Bark between one knot and the next along the trunk or a limb (cm), drawn at random in this range. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotSpacingMin = 600.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotSpacingMax = 900.f;
+	/** Fewer knots high in the crown: the spacing grows by this fraction from LowestLeafyHeight to the treetop. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotCrownThin = 1.5f;
+	/** Only on the trunk and on limbs at least this thick (cm radius). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotMinRadius = 60.f;
+	/** No knot within this distance of a nest spot (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotNestClear = 300.f;
+	/** No knot's rim within this distance of another branch's bark: none on roots or in a junction (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotBranchClear = 150.f;
+	/** No knot lower than this above the ground (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotMinHeight = 150.f;
+	/** No two knots closer than this (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotMinGap = 400.f;
+};
+
+/** A shelter knot (FTreeParams::bKnots): an oval hollow on the bark of the trunk or a limb. */
+struct FTreeKnot
+{
+	/** On the walking surface (field distance 0), and the field's normal there. */
+	FVector Center = FVector::ZeroVector;
+	FVector Normal = FVector::UpVector;
+	/** Unit vectors in the surface plane: the branch's direction (the oval's long axis) and Normal x Along. */
+	FVector Along = FVector::ForwardVector;
+	FVector Side = FVector::RightVector;
+	/** Half width across (cm) and the along / across ratio. */
+	float Radius = 17.5f;
+	float Aspect = 1.f;
+	int32 Branch = INDEX_NONE;
+	/** 0..1, for the drawn outline. */
+	float Random = 0.f;
+
+	/** Whether P (an ant's surface position, up to MaxHeight off the bark) lies inside the hollow's oval. */
+	bool Contains(const FVector& P, double MaxHeight = 40.0) const
+	{
+		const FVector D = P - Center;
+		const double H = FVector::DotProduct(D, Normal);
+		if (H < -MaxHeight || H > MaxHeight) return false;
+		const double A = FVector::DotProduct(D, Along) / (Radius * Aspect);
+		const double S = FVector::DotProduct(D, Side) / Radius;
+		return A * A + S * S <= 1.0;
+	}
 };
 
 /** A bitten leaf, for the colony save (one tree per stage). Leaf indices are only stable for the same seed, params and

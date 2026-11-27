@@ -4,6 +4,7 @@
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
 #include "Misc/App.h"
+#include "CoreGlobals.h"
 #include "Debug/LeafDebug.h"
 #include "Engine/Texture2D.h"
 #include "Game/LeaflinePlayerController.h"
@@ -265,10 +266,12 @@ void ALeaflineHUD::DrawHUD()
 		if (Lines && (Lines->IsActive() || D->IsHomeOnlyHarvest())) DrawHarvest(D, Lines, Scale);
 		return;
 	}
-	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel.
+	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel. They read the panel's own
+	// exposure sample (taken here first this frame), so the wind's is nothing wherever the panel says sheltered.
 	{
 		const ALeaflinePlayerController* VPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
-		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f);
+		SampleExposure(Ant ? Ant->GetAntMovement() : nullptr, D ? D->GetWind() : nullptr);
+		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f, ExposureShown);
 	}
 	if (D) DrawDayInfo(D, Scale);
 	if (D) DrawColonyCounter(D, Scale, Dt);
@@ -303,11 +306,13 @@ void ALeaflineHUD::DrawHUD()
 		}
 	}
 	// The first bird day (of the session): what the bird does and what helps, while it is about.
+	bool bBirdHint = false;
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift)
 	{
 		const ABirdSystem* Bird = ABirdSystem::Get(this);
 		if (Bird && Bird->ShouldShowHint() && !bGoalShown)
 		{
+			bBirdHint = true;
 			DrawTextPanel(Bird->IsBaitOn()
 				? TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away.")
 				: TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives."),
@@ -316,6 +321,8 @@ void ALeaflineHUD::DrawHUD()
 				Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 	}
+	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
+	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -327,6 +334,38 @@ void ALeaflineHUD::DrawHUD()
 	DrawDeliveryPops(Lines, Scale);
 	DrawPrompt(Ant, D, Scale);
 	if (D) DrawShiftBanner(D, Scale, Dt);
+}
+
+namespace
+{
+	/** The knot hint has shown this game session (display only, like the bird's first-day hint). */
+	bool GKnotHintShown = false;
+}
+
+bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
+{
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
+	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
+	// Only as a warning starts (not part-way through one), and not while a goal or the bird's hint has the spot.
+	if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !bBlocked)
+	{
+		const ATreeActor* Tree = ATreeActor::Get(this);
+		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+		double Dist = -1.0;
+		const int32 Knot = Tree && M ? Tree->FindNearestKnot(M->GetSurfacePosition(), 800.0, &Dist) : INDEX_NONE;
+		if (Knot != INDEX_NONE)
+		{
+			GKnotHintShown = true;
+			KnotHintUntil = Now + 9.f;
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown: a gust warning with knot %d %.1f m from the ant"), Knot, Dist / 100.0);
+		}
+	}
+	bKnotHintWarnSeen = bWarn;
+	if (bBlocked || Now >= KnotHintUntil) return false;
+	DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+		SecondaryText(Scale), Scale, 0.75f, 700.f);
+	return true;
 }
 
 void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
@@ -343,7 +382,9 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Watched = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const float CX = Canvas->ClipX * 0.5f, Y = Canvas->ClipY * 0.3f;
-	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f)
+	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
+	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
+		!D->IsWatchingReturning(Watched))
 	{
 		DrawTextPanel(FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1),
 			CX, Y, TextColor, SecondaryText(Scale), Scale);
@@ -716,6 +757,21 @@ void ALeaflineHUD::DrawStamina(const AAntPawn* Ant, float Scale, float Dt)
 	DrawTrackOutline(X, BarY, W, H, Scale, StaminaAlpha);
 }
 
+void ALeaflineHUD::SampleExposure(const UAntMovementComponent* M, const AWindSystem* Wind)
+{
+	// Once a frame, whoever asks first (the edge warnings, then the panel): five samples a second of a march through the field.
+	if (ExposureFrame == GFrameCounter) return;
+	ExposureFrame = GFrameCounter;
+	ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
+	if (M && Wind && ExposureTimer <= 0.f)
+	{
+		ExposureTimer = 0.2f;
+		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
+		const ATreeActor* KnotTree = ATreeActor::Get(this);
+		bKnotShown = KnotTree && KnotTree->FindKnotAt(M->GetSurfacePosition()) != INDEX_NONE;
+	}
+}
+
 void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 {
 	if (GHudIcons)
@@ -792,12 +848,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		const APlayerController* PC = GetOwningPlayerController();
 		const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-		ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-		if (M && ExposureTimer <= 0.f)
-		{
-			ExposureTimer = 0.2f;
-			ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-		}
+		SampleExposure(M, Wind);
 		const float Top = (Style.Edge + Style.Padding) * Scale, LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 		const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 		const FString MapHint = TEXT("Hold {Cycle}: wind map");
@@ -846,7 +897,8 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		{
 			const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 			const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
-			const TCHAR* EL = bSheltered ? TEXT("You're sheltered") : (bPartly ? TEXT("You're partly exposed") : TEXT("You're exposed"));
+			const TCHAR* EL = bKnotShown ? TEXT("You're in a knot, safe")
+				: bSheltered ? TEXT("You're sheltered") : (bPartly ? TEXT("You're partly exposed") : TEXT("You're exposed"));
 			DrawTextAt(EL, GX, RowY, EC, SecondaryText(Scale), Font);
 		}
 		// The wind map (hold Tab / LB): its legend while shown, otherwise a quiet reminder that it exists (in play only:
@@ -1240,22 +1292,35 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
 {
 	FString Prompt;
+	bool bBigPrompt = false;
 	if (Ant)
 	{
 		const UAntMovementComponent* M = Ant->GetAntMovement();
 		const EAntState S = M ? M->GetState() : EAntState::Walking;
+		// The large ride prompt shows while its ant stands at the nest; it ends when that ant walks off or starts riding.
+		if (BigRideAnt.IsValid() && (BigRideAnt.Get() != Ant || !M || S != EAntState::Walking || !D || !D->IsNearNest(M->GetSurfacePosition())))
+		{
+			BigRideAnt.Reset();
+		}
 		const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-		const bool bCanDrop = Bird && Bird->CanDrop(Ant);
-		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it.
+		// A scout walking home by itself that the player watches (FDayTuning::bShiftWalksOn): the drop takes it over first.
+		const bool bWatched = D && D->IsWatchingReturning(Ant);
+		const bool bCanDrop = Bird && (Bird->CanDrop(Ant) || (bWatched && Ant->IsCarrying() && Bird->IsBaitOn() && Bird->IsPresent()));
+		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it. Shown with
+		// the fall message too, since it is the one that cannot wait.
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
-		if (S == EAntState::Falling) Prompt = TEXT("Blown off! The piece is lost");
+		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
+			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
+			: FString(TEXT("Blown off! The piece is lost"));
 		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
-		else if (Bird && Bird->IsDivingAt(Ant) && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
-		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
+		// In a shelter knot the dive misses whatever the ant does: no grip prompt (the wind panel already says safe).
+		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
+		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting || (bWatched && S == EAntState::Returning)))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
 		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
+		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
 		// Only with a piece (carried or being cut) is there something to lose: without one the wind panel's warning is enough.
 		else if (bGustSoon && (Ant->IsCarrying() || Ant->IsCutting()) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
@@ -1268,7 +1333,9 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		}
 		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
 		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
-		else if (S == EAntState::Returning) Prompt = TEXT("Heading home on the trail.   {Cycle}: switch ant");
+		else if (S == EAntState::Returning) Prompt = bWatched
+			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
+			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
@@ -1278,7 +1345,22 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			Prompt = TEXT("{Send}: end this worker's trip");
 		else if (S == EAntState::Riding) Prompt = TEXT("Riding the trail.   Move to step off");
 		else if (D && S == EAntState::Walking && D->CanSendOnEmpty(Ant)) Prompt = TEXT("{Send}: send it on home");
-		else if (Ant->IsTrailInReach()) Prompt = TEXT("Hold {Follow}: ride the trail");
+		else if (Ant->IsTrailInReach())
+		{
+			Prompt = TEXT("Hold {Follow}: ride the trail");
+			// The first time a later scout (not the day's first) stands at the nest with a trail in reach, once per save.
+			if (!BigRideAnt.IsValid() && D && D->Tuning.bBigRidePrompt && M && S == EAntState::Walking && Ant->GetWorkerIndex() >= 1
+				&& D->IsNearNest(M->GetSurfacePosition()))
+			{
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (GI && !GI->HasSeenRidePrompt())
+				{
+					GI->MarkRidePromptSeen();
+					BigRideAnt = Ant;
+				}
+			}
+			bBigPrompt = BigRideAnt.Get() == Ant;
+		}
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)
 	{
@@ -1289,6 +1371,12 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString::Printf(TEXT("The day is over. Everyone is home: %d workers were blown off and walked back empty-handed"), Fell);
 	}
 	if (Prompt.IsEmpty()) return;
+	if (bBigPrompt)
+	{
+		// Large and in the accent colour, a little higher so the bigger panel fits above the screen's edge.
+		DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 240.f * Scale, AccentColor, ScaleForHeight(Style.HeroHeight * Scale), Scale, 1.f, 1200.f);
+		return;
+	}
 	DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 1200.f);
 }
 
@@ -1888,12 +1976,7 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-	ExposureTimer -= GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-	if (M && ExposureTimer <= 0.f)
-	{
-		ExposureTimer = 0.2f;
-		ExposureShown = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-	}
+	SampleExposure(M, Wind);
 	const float RowY = GY + GH + Style.Gap * Scale, LY = RowY + Style.Row * Scale;
 	const float LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 	const FString MapHint = TEXT("Hold {Cycle}: wind map");
@@ -1969,7 +2052,8 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 		const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
 		DrawIcon(bSheltered ? TEXT("Icon_Sheltered") : (bPartly ? TEXT("Icon_Partly") : TEXT("Icon_Exposed")), IconX, RowY + 10.f * Scale, IconSize, EC);
-		DrawTextAt(bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
+		// In a shelter knot exposure is 0, so the sheltered icon and colour, with its own words.
+		DrawTextAt(bKnotShown ? TEXT("in a knot, safe") : bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
 	}
 	if (M && D->GetPhase() == EDayPhase::Shift)
 	{
