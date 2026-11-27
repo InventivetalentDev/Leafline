@@ -672,6 +672,9 @@ namespace
 		float HoldSpeed = 8.f;
 		/** holdgrip: the held scout grips through the hold (a player who grips when the bird dives or a gust comes). */
 		bool bHoldGrip = false;
+		/** safecut: the scouts cut the largest piece the cut arc calls safe today (LargestSafeCut) instead of a random size, as a
+		 *  careful player does; the recruits copy it. The random draws stay, so the leaves picked are the same. */
+		bool bSafeCut = false;
 		double HoldUntil = -1.0;
 		TWeakObjectPtr<AAntPawn> Held;
 		int32 LaidOnDay = -1;
@@ -682,6 +685,32 @@ namespace
 		FTSTicker::FDelegateHandle Handle;
 	};
 	FAutoPlay Auto;
+
+	/**
+	 * The largest piece (size 0..1, in 0.01 steps) the cut arc shows as safe today: its risk at a full gust on fully exposed
+	 * bark, as the HUD computes it (AWindSystem::PredictRiskRatio with the colony's Grip), stays under the wind's RiskyRatio,
+	 * where the arc turns amber. At least the ant's smallest cut. OutRatio: that size's risk.
+	 */
+	float LargestSafeCut(UWorld* World, const AAntPawn* Ant, float& OutRatio)
+	{
+		const AWindSystem* Wind = AWindSystem::Get(World);
+		const ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
+		OutRatio = 0.f;
+		if (!Wind || !Ant) return -1.f;
+		const float Grip = GI ? GI->GetGripMultiplier() : 1.f;
+		float Best = Ant->Cut.MinSize;
+		for (int32 i = 100; i >= 1; --i)
+		{
+			const float S = i / 100.f;
+			if (Wind->PredictRiskRatio(Ant->DiameterForSize(S), Grip) < Wind->Tuning.RiskyRatio)
+			{
+				Best = FMath::Max(S, Ant->Cut.MinSize);
+				break;
+			}
+		}
+		OutRatio = Wind->PredictRiskRatio(Ant->DiameterForSize(Best), Grip);
+		return Best;
+	}
 
 	bool AutoTick(float)
 	{
@@ -706,11 +735,28 @@ namespace
 				Auto.DayStart = Now;
 				Auto.HarvestSince = -1.0;
 				FRandomStream R(D->GetSeed() + 31 * D->GetDay());
-				const float Size = R.FRandRange(0.3f, 0.95f);
+				float Size = R.FRandRange(0.3f, 0.95f);
 				const TCHAR* Sides[] = { TEXT("any"), TEXT("exposed"), TEXT("sheltered") };
 				// Same draw order as the old one-line call compiled to (MSVC evaluated the arguments right to left).
 				const int32 PickSeed = R.RandRange(1, 100000);
 				const int32 SideIndex = R.RandRange(0, 2);
+				if (Auto.bSafeCut)
+				{
+					APlayerController* PC = World->GetFirstPlayerController();
+					const AWindSystem* Wind = AWindSystem::Get(World);
+					float Ratio = 0.f;
+					const float Safe = LargestSafeCut(World, PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr, Ratio);
+					if (Safe > 0.f && Wind)
+					{
+						UE_LOG(LogLeafline, Log, TEXT("AutoPlay: day %d safe cut %.2f (risk %.2f at a full gust, amber from %.2f; peak force %.2f; the random size was %.2f)"),
+							D->GetDay(), Safe, Ratio, Wind->Tuning.RiskyRatio, Wind->GetPeakForce(), Size);
+						Size = Safe;
+					}
+					else
+					{
+						UE_LOG(LogLeafline, Warning, TEXT("AutoPlay: day %d no ant or wind for the safe cut; random size %.2f"), D->GetDay(), Size);
+					}
+				}
 				if (Auto.GivePerDay > 0.f)
 				{
 					if (ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(World->GetGameInstance())) GI->AddHaul(Auto.GivePerDay);
@@ -836,7 +882,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAutoPlay(
 		TEXT("Leaf.AutoPlay"),
-		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; quit exits a standalone game when done. 0 stops."),
+		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [safecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; safecut cuts the largest piece the cut arc calls safe instead of a random size; quit exits a standalone game when done. 0 stops."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			Auto.World = World;
@@ -851,6 +897,7 @@ namespace
 			Auto.HoldSeconds = 0.f;
 			Auto.HoldUntil = -1.0;
 			Auto.bHoldGrip = false;
+			Auto.bSafeCut = false;
 			for (int32 k = 2; k < Args.Num(); ++k)
 			{
 				if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
@@ -859,6 +906,7 @@ namespace
 				Auto.bQuit |= Args[k].ToLower() == TEXT("quit");
 				Auto.bReload |= Args[k].ToLower() == TEXT("reload");
 				Auto.bReport |= Args[k].ToLower() == TEXT("report");
+				Auto.bSafeCut |= Args[k].ToLower() == TEXT("safecut");
 				if (Args[k].ToLower().StartsWith(TEXT("give"))) Auto.GivePerDay = FCString::Atof(*Args[k].Mid(4));
 			}
 			Auto.DaysDone = 0;
@@ -868,7 +916,7 @@ namespace
 			{
 				Auto.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&AutoTick), 0.25f);
 			}
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.AutoPlay: %d days, %d lines a day, harvest %s%s"), Auto.DaysLeft, Auto.LinesPerDay,
-				Auto.bSkip ? TEXT("skipped") : TEXT("watched"), Auto.bBuy ? TEXT(", buying upgrades") : TEXT(""));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.AutoPlay: %d days, %d lines a day, harvest %s%s%s"), Auto.DaysLeft, Auto.LinesPerDay,
+				Auto.bSkip ? TEXT("skipped") : TEXT("watched"), Auto.bBuy ? TEXT(", buying upgrades") : TEXT(""), Auto.bSafeCut ? TEXT(", safe cuts") : TEXT(""));
 		}));
 }
