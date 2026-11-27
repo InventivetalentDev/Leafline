@@ -9,6 +9,8 @@
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Game/LeaflineGameInstance.h"
+#include "Game/LeaflinePlayerController.h"
+#include "Ant/AntCamera.h"
 #include "HAL/IConsoleManager.h"
 #include "Tree/TreeActor.h"
 #include "Tree/TreeField.h"
@@ -189,8 +191,10 @@ namespace
 	 * Lays test lines at once: each scout's trail is a walk over the bark from the nest to a chosen leaf (the branch-
 	 * graph approach, so recruits have a real route), then it cuts and is sent home. Returns lines laid.
 	 */
-	/** HeldOut: if given, the last scout cuts its piece but is not sent home (it stays out under control, so the shift goes on). */
-	int32 LayTestLines(UWorld* World, int32 Count, float Size, const FString& Side, int32 Seed, AAntPawn** HeldOut = nullptr)
+	/** HeldOut: if given, the last scout cuts its piece but is not sent home (it stays out under control, so the shift goes on).
+	 *  bRouteCut (AutoPlay's routecut, R1): each scout cuts the largest piece the route-aware cut arc labels safe in any gust
+	 *  or safe on this trail (World/RouteRisk.h), judged on its own trail and its line's leaves, instead of Size. */
+	int32 LayTestLines(UWorld* World, int32 Count, float Size, const FString& Side, int32 Seed, AAntPawn** HeldOut = nullptr, bool bRouteCut = false)
 	{
 		ADayDirector* D = ADayDirector::Get(World);
 		ATreeActor* Tree = ATreeActor::Get(World);
@@ -210,7 +214,28 @@ namespace
 			}
 			for (const FTrailPoint& P : Walk) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
 			Ant->GetAntMovement()->TeleportTo(Walk.Last().Pos, Walk.Last().Pos - Walk[Walk.Num() - 2].Pos);
-			if (!Ant->DebugCutLeaf(Leaf, Size))
+			float CutSize = Size;
+			if (bRouteCut)
+			{
+				// Largest first, in hundredths, up to what the leaf allows: the first size the arc does not call too big.
+				const float Cap = FMath::Min(Tree->LeafSizeCap(Leaf, Ant->Cut.LeafUsePerCut), 1.f);
+				RouteRisk::FJudgement Chosen;
+				for (int32 i = FMath::FloorToInt(Cap * 100.f + 1e-3f); i >= 1 && i / 100.f >= Ant->Cut.MinSize - 1e-4f; --i)
+				{
+					const RouteRisk::FJudgement J = Ant->JudgeRoute(Leaf, i / 100.f);
+					if (J.bValid && J.Label != RouteRisk::ELabel::TooBig)
+					{
+						Chosen = J;
+						break;
+					}
+				}
+				const bool bFound = Chosen.bValid;
+				if (!bFound) Chosen = Ant->JudgeRoute(Leaf, Ant->Cut.MinSize);
+				CutSize = Chosen.bValid ? Chosen.Size : Ant->Cut.MinSize;
+				UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d leaf %d route cut %.2f%s (the day's size was %.2f): %s"), Ant->GetWorkerIndex(), Leaf,
+					CutSize, bFound ? TEXT("") : TEXT(", no size is safe on this trail: the smallest"), Size, *RouteRisk::Describe(Chosen));
+			}
+			if (!Ant->DebugCutLeaf(Leaf, CutSize))
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestLines: could not cut leaf %d"), Leaf);
 				continue;
@@ -554,6 +579,64 @@ namespace
 		return L;
 	}
 
+	FAutoConsoleCommandWithWorldAndArgs CmdRouteWalk(
+		TEXT("Leaf.RouteWalk"),
+		TEXT("Leaf.RouteWalk <climb|exposed|sheltered|leaf index> [size] [seed]: R1 shots and checks. The next scout lays a test walk from the nest to a leaf (climb: the lowest left; exposed or sheltered: the low band's windward or lee quarter) as its own trail, stands at the leaf and holds the cut until the piece reaches size (default: to the leaf's cap); logs how the route-aware arc judges sizes 0.1 to 1.0 there. Leaf.RouteWalk stop lets go."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (Args.Num() > 0 && Args[0].Equals(TEXT("stop"), ESearchCase::IgnoreCase))
+			{
+				LeafDebug::HoldCut = 0.f;
+				LeafDebug::CutStopAt = -1.f;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteWalk: cut released"));
+				return;
+			}
+			const FString Which = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("climb"));
+			const float Size = Args.Num() > 1 ? FCString::Atof(*Args[1]) : -1.f;
+			const int32 Seed = Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteWalk: needs a running shift"));
+				return;
+			}
+			int32 Leaf = INDEX_NONE;
+			if (Which.IsNumeric()) Leaf = FCString::Atoi(*Which);
+			else
+			{
+				const TArray<int32> Picks = PickTestLeaves(World, 1, Which, Seed);
+				if (Picks.Num() > 0) Leaf = Picks[0];
+			}
+			TArray<FTrailPoint> Walk;
+			if (Leaf == INDEX_NONE || !BuildTestWalk(Tree, D->GetNest()->GetActorLocation(), Leaf, Walk))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteWalk: no test walk to a leaf (%s)"), *Which);
+				return;
+			}
+			AAntPawn* Ant = D->DebugTakeNextScout();
+			if (!Ant)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteWalk: no scout to send"));
+				return;
+			}
+			for (const FTrailPoint& P : Walk) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
+			Ant->GetAntMovement()->TeleportTo(Walk.Last().Pos, Walk.Last().Pos - Walk[Walk.Num() - 2].Pos);
+			if (ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()))
+			{
+				if (PC->GetAntCamera()) PC->GetAntCamera()->SetTarget(PC->GetAnt(), false);
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteWalk: worker %d at leaf %d (%.1f m up), walk %.1f m, %d points; holding the cut%s"),
+				Ant->GetWorkerIndex(), Leaf, Tree->GetLeaves().Get(Leaf).Base.Z / 100.0, WalkLength(Walk) / 100.0, Walk.Num(),
+				Size > 0.f ? *FString::Printf(TEXT(" to size %.2f"), Size) : TEXT(""));
+			for (int32 k = 1; k <= 10; ++k)
+			{
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteWalk: %s"), *RouteRisk::Describe(Ant->JudgeRoute(Leaf, k / 10.f)));
+			}
+			LeafDebug::CutStopAt = Size;
+			LeafDebug::HoldCut = 3600.f;
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdTestWander(
 		TEXT("Leaf.TestWander"),
 		TEXT("Leaf.TestWander [metres] [size] [seed]: short routes test. The next scout lays a wandering walk (a loop, a trip round the trunk, past the limb and back, out along the limb and back) to a leaf whose direct walk is about that long (default 45 m), cuts it and is sent home: the line's log line gives its route walked, loops-only and short."),
@@ -675,6 +758,9 @@ namespace
 		/** safecut: the scouts cut the largest piece the cut arc calls safe today (LargestSafeCut) instead of a random size, as a
 		 *  careful player does; the recruits copy it. The random draws stay, so the leaves picked are the same. */
 		bool bSafeCut = false;
+		/** routecut (R1): each scout cuts the largest piece the route-aware cut arc labels safe in any gust or safe on this
+		 *  trail (judged on its own trail and its line's leaves), as a careful player who uses shelter does. */
+		bool bRouteCut = false;
 		double HoldUntil = -1.0;
 		TWeakObjectPtr<AAntPawn> Held;
 		int32 LaidOnDay = -1;
@@ -781,7 +867,7 @@ namespace
 				}
 				AAntPawn* HeldAnt = nullptr;
 				LayTestLines(World, Auto.LinesPerDay, Size, D->IsOneTree() ? FString(TEXT("climb")) : FString(Sides[SideIndex]), PickSeed,
-					Auto.HoldSeconds > 0.f ? &HeldAnt : nullptr);
+					Auto.HoldSeconds > 0.f ? &HeldAnt : nullptr, Auto.bRouteCut);
 				ALineSystem* HL = LinesOf(World);
 				Auto.HoldUntil = -1.0;
 				Auto.Held = HeldAnt;
@@ -896,7 +982,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAutoPlay(
 		TEXT("Leaf.AutoPlay"),
-		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [safecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; safecut cuts the largest piece the cut arc calls safe instead of a random size; quit exits a standalone game when done. 0 stops."),
+		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [safecut] [routecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; safecut cuts the largest piece the cut arc calls safe instead of a random size; routecut has each scout cut the largest piece the route-aware arc (R1) labels safe in any gust or safe on this trail; quit exits a standalone game when done. 0 stops."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			Auto.World = World;
@@ -912,6 +998,7 @@ namespace
 			Auto.HoldUntil = -1.0;
 			Auto.bHoldGrip = false;
 			Auto.bSafeCut = false;
+			Auto.bRouteCut = false;
 			for (int32 k = 2; k < Args.Num(); ++k)
 			{
 				if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
@@ -921,6 +1008,7 @@ namespace
 				Auto.bReload |= Args[k].ToLower() == TEXT("reload");
 				Auto.bReport |= Args[k].ToLower() == TEXT("report");
 				Auto.bSafeCut |= Args[k].ToLower() == TEXT("safecut");
+				Auto.bRouteCut |= Args[k].ToLower() == TEXT("routecut");
 				if (Args[k].ToLower().StartsWith(TEXT("give"))) Auto.GivePerDay = FCString::Atof(*Args[k].Mid(4));
 			}
 			Auto.DaysDone = 0;
@@ -931,6 +1019,6 @@ namespace
 				Auto.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&AutoTick), 0.25f);
 			}
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.AutoPlay: %d days, %d lines a day, harvest %s%s%s"), Auto.DaysLeft, Auto.LinesPerDay,
-				Auto.bSkip ? TEXT("skipped") : TEXT("watched"), Auto.bBuy ? TEXT(", buying upgrades") : TEXT(""), Auto.bSafeCut ? TEXT(", safe cuts") : TEXT(""));
+				Auto.bSkip ? TEXT("skipped") : TEXT("watched"), Auto.bBuy ? TEXT(", buying upgrades") : TEXT(""), Auto.bSafeCut ? TEXT(", safe cuts") : (Auto.bRouteCut ? TEXT(", route cuts") : TEXT("")));
 		}));
 }

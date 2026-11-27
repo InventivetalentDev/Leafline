@@ -1,4 +1,5 @@
 #include "Colony/LineSystem.h"
+#include "World/RouteRisk.h"
 #include "AntTreeGame.h"
 #include "Ant/AntPawn.h"
 #include "Ant/AntMovementComponent.h"
@@ -202,20 +203,14 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		UE_LOG(LogLeafline, Log, TEXT("FollowDiag line %d: %d route steps over 30 cm; deepest:%s"), L.Number, Long.Num(), *Worst);
 	}
 
-	FTreePatchRules Rules;
-	Rules.MaxLeaves = Tuning.PatchMaxLeaves;
-	Rules.MaxPieces = FMath::Max(Tuning.PatchMaxPieces - 1, 0); // the scout's own piece is the patch's first
-	Rules.MaxWalk = Tuning.PatchMaxWalk;
-	Rules.Template = L.Template;
-	Rules.UsePerCut = UsePerCut;
 	TArray<int32> Candidates;
-	Tree->BuildPatch(C.Leaf, Rules, Candidates);
+	BuildLinePatch(C.Leaf, L.Template, true, Candidates);
 	float RichSum = 0.f;
 	for (int32 Leaf : Candidates)
 	{
 		TArray<FTrailPoint> Approach;
 		// The patch measures walking distance from the cut leaf; the line ends where the scout stood, so allow slack.
-		if (!Tree->BuildLeafApproach(L.EndPos(), L.CutBranch, Leaf, Rules.MaxWalk + 300.f, Approach))
+		if (!Tree->BuildLeafApproach(L.EndPos(), L.CutBranch, Leaf, Tuning.PatchMaxWalk + 300.f, Approach))
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Line %d: leaf %d left out of the patch (no approach)"), L.Number, Leaf);
 			continue;
@@ -240,6 +235,11 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
 		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
+	// R1: the line's real route and approaches against what the cut arc judged for this cut (log only).
+	if (const RouteRisk::FJudgement* J = Scout->GetCutJudgement(); J && Wind && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	{
+		RouteRisk::CheckLine(*Wind, Tree, Added.Number, *J, Added.Route, Added.Approach);
+	}
 	if (WipeoutTrace::IsOn())
 	{
 		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
@@ -328,6 +328,21 @@ int32 ALineSystem::ChoosePatchSlot(const FColonyLine& L) const
 		if (PiecesOn(L.Patch[s], L.Template) - (Res ? *Res : 0) > 0) return s;
 	}
 	return INDEX_NONE;
+}
+
+void ALineSystem::BuildLinePatch(int32 CutLeaf, float Template, bool bCutLeafBitten, TArray<int32>& Out) const
+{
+	Out.Reset();
+	if (!Tree) return;
+	FTreePatchRules Rules;
+	Rules.MaxLeaves = Tuning.PatchMaxLeaves;
+	Rules.MaxPieces = FMath::Max(Tuning.PatchMaxPieces - 1, 0); // the scout's own piece is the patch's first
+	Rules.MaxWalk = Tuning.PatchMaxWalk;
+	Rules.Template = Template;
+	Rules.UsePerCut = UsePerCut;
+	// Before the bite the leaf still holds the scout's own piece; PiecesLeft replays bites of this size, so one fewer.
+	if (!bCutLeafBitten) Rules.CutLeafPieces = FMath::Max(PiecesOn(CutLeaf, Template) - 1, 0);
+	Tree->BuildPatch(CutLeaf, Rules, Out);
 }
 
 bool ALineSystem::GetPatchPreview(int32 Leaf, float Template, FPatchPreview& Out) const

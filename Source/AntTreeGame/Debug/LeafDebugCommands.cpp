@@ -33,6 +33,7 @@ namespace LeafDebug
 	float HoldGrip = 0.f;
 	float HoldFollow = 0.f;
 	float HoldCycle = 0.f;
+	float CutStopAt = -1.f;
 	int32 ForcePadIcons = -1;
 	bool bInputViz = false;
 	TArray<FString> InputVizLines;

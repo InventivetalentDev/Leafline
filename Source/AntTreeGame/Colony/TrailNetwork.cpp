@@ -51,6 +51,7 @@ void ATrailNetwork::ClearAll()
 	Grid.Reset();
 	ChunkSection.Reset();
 	NextSection = 0;
+	TintPath = TintFirst = TintLast = INDEX_NONE;
 	if (Mesh) Mesh->ClearAllMeshSections();
 }
 
@@ -270,6 +271,73 @@ void ATrailNetwork::SetLineGlow(const TArray<const TArray<FTrailPoint>*>& Routes
 	}
 }
 
+void ATrailNetwork::SetRouteTint(int32 Path, int32 First, int32 Last, const FLinearColor& Color)
+{
+	if (!Paths.IsValidIndex(Path)) Path = INDEX_NONE;
+	if (Path == INDEX_NONE) First = Last = INDEX_NONE;
+	else
+	{
+		First = FMath::Clamp(First, 0, Paths[Path].Points.Num() - 1);
+		Last = FMath::Clamp(Last, First, Paths[Path].Points.Num() - 1);
+	}
+	const bool bColorChanged = !Color.Equals(RouteTintColor, 0.001f);
+	if (Path == TintPath && First == TintFirst && Last == TintLast && !bColorChanged) return;
+	TintPath = Path;
+	TintFirst = First;
+	TintLast = Last;
+	RouteTintColor = Color;
+	// The stretch's own points, and every drawn point of any path within MergeDistance of them (where the stretch runs
+	// on another path's ribbon, that ribbon is what shows).
+	TArray<TArray<uint8>> New;
+	New.SetNum(Paths.Num());
+	if (Path != INDEX_NONE)
+	{
+		const double Merge2 = MergeDistance * MergeDistance;
+		for (int32 i = First; i <= Last; ++i)
+		{
+			const FVector P = Paths[Path].Points[i].Pos;
+			const FIntVector C = Cell(P);
+			for (int32 X = -1; X <= 1; ++X)
+				for (int32 Y = -1; Y <= 1; ++Y)
+					for (int32 Z = -1; Z <= 1; ++Z)
+					{
+						const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
+						if (!List) continue;
+						for (const FIntPoint& Ref : *List)
+						{
+							if (Ref.X != Path && (!Paths[Ref.X].Drawn[Ref.Y] || FVector::DistSquared(Paths[Ref.X].Points[Ref.Y].Pos, P) >= Merge2)) continue;
+							if (Ref.X == Path && (Ref.Y < First || Ref.Y > Last)) continue;
+							if (New[Ref.X].Num() != Paths[Ref.X].Points.Num()) New[Ref.X].Init(0, Paths[Ref.X].Points.Num());
+							New[Ref.X][Ref.Y] = 1;
+						}
+					}
+		}
+	}
+	for (int32 p = 0; p < Paths.Num(); ++p)
+	{
+		FPath& Pa = Paths[p];
+		const int32 Num = Pa.Points.Num();
+		for (int32 i = 0; i < Num; ++i)
+		{
+			const uint8 Was = Pa.Tint.IsValidIndex(i) ? Pa.Tint[i] : 0;
+			const uint8 Now = New[p].IsValidIndex(i) ? New[p][i] : 0;
+			if (Was == Now && !(Now && bColorChanged)) continue;
+			Pa.GlowDirtyChunks.Add(FMath::Max(i - 1, 0) / ChunkSize);
+			Pa.GlowDirtyChunks.Add(i / ChunkSize);
+		}
+		Pa.Tint = MoveTemp(New[p]);
+	}
+	if (Path != INDEX_NONE)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Trails: route tint on path %d, points %d to %d (%.1f m)"), Path, First, Last,
+			Paths[Path].Dist.IsValidIndex(Last) && Paths[Path].Dist.IsValidIndex(First) ? (Paths[Path].Dist[Last] - Paths[Path].Dist[First]) / 100.0 : 0.0);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Trails: route tint cleared"));
+	}
+}
+
 void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 {
 	FPath& Path = Paths[PathIndex];
@@ -310,10 +378,13 @@ void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 			Along += SegLen;
 			continue;
 		}
-		const float Fade = FMath::Clamp(0.5f * (Path.Glow[i] + Path.Glow[i + 1]), 0.f, 1.f);
+		// R1: the worst stretch of the trail home, while the cut arc judges it, in the exposed colour at full brightness.
+		const bool bTint = Path.Tint.IsValidIndex(i + 1) && Path.Tint[i] && Path.Tint[i + 1];
+		const float Fade = bTint ? 1.f : FMath::Clamp(0.5f * (Path.Glow[i] + Path.Glow[i + 1]), 0.f, 1.f);
 		const float W = Width * FMath::Lerp(0.6f, 1.f, Fade);
 		// Vertex RGB: the line's colour (M_Trail / M_TrailSmoke), alpha the brightness.
-		const FLinearColor Hue = (Path.Color[i] + Path.Color[i + 1]) * (0.5f / FMath::Max(ColorGain, 0.01f));
+		const FLinearColor Hue = bTint ? RouteTintColor * (1.f / FMath::Max(ColorGain, 0.01f))
+			: (Path.Color[i] + Path.Color[i + 1]) * (0.5f / FMath::Max(ColorGain, 0.01f));
 		const FLinearColor Tint(FMath::Min(Hue.R, 1.f), FMath::Min(Hue.G, 1.f), FMath::Min(Hue.B, 1.f), Fade);
 		const FVector Dir = (B.Pos - A.Pos) / FMath::Max(SegLen, 0.01f);
 		const FVector SideA = FVector::CrossProduct(A.Normal, Dir).GetSafeNormal() * (W * 0.5f);

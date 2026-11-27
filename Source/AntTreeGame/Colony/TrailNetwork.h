@@ -160,6 +160,19 @@ public:
 	void SetLineGlow(const TArray<const TArray<FTrailPoint>*>& Routes, const TArray<float>& Glow, float NoLine,
 		const TArray<FLinearColor>& Colors, const FLinearColor& NoLineColor);
 
+	/** Where the way home from P starts (BuildReturnRoute's and BuildShortRoute's start): a path and a point on it. */
+	bool FindHomeRouteStart(const FVector& P, const FVector& Normal, int32 OwnPath, float Reach,
+		TFunctionRef<bool(const FVector&, const FVector&)> CanCross, int32& OutPath, int32& OutIndex) const
+	{
+		return FindRouteStart(P, Normal, OwnPath, Reach, CanCross, OutPath, OutIndex);
+	}
+
+	/**
+	 * R1 (the cut arc judges the trail): draws points First..Last of Path, and every drawn trail within MergeDistance of
+	 * them, in Color at full brightness until cleared (Path INDEX_NONE). Only the chunks that change are rebuilt.
+	 */
+	void SetRouteTint(int32 Path, int32 First, int32 Last, const FLinearColor& Color);
+
 private:
 	struct FPath
 	{
@@ -173,7 +186,10 @@ private:
 		bool bYesterday = false;         // loaded from the save: faint, drawn lower, ignored by today's merge test
 		bool bRoute = false;             // a line's short route (AddRoutePath), not a worker's walk
 		TArray<FTrailPoint> Shown;       // display only: the points lifted onto junction skirts (filled as chunks are built)
+		TArray<uint8> Tint;              // R1: drawn in RouteTintColor (SetRouteTint); empty when nothing is tinted
 	};
+	FLinearColor RouteTintColor = FLinearColor::Red;
+	int32 TintPath = INDEX_NONE, TintFirst = INDEX_NONE, TintLast = INDEX_NONE;
 
 	FIntVector Cell(const FVector& P) const;
 	/** BuildReturnRoute's start: OwnPath's last point, or the trail point within Reach of P (any path, facing the same way

@@ -23,6 +23,8 @@ struct FTreePatchRules
 	/** Fragment size (0..1) the pieces are counted at. */
 	float Template = 0.5f;
 	float UsePerCut = 0.38f;
+	/** Pieces the cut leaf counts as (-1: what it has now). R1 judges a cut before the bite: the leaf's pieces after it. */
+	int32 CutLeafPieces = -1;
 };
 
 /** Owns the tree skeleton, its distance field and its procedural mesh. Spawned at runtime by the game mode. */

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "Colony/ColonyTypes.h"
+#include "World/RouteRisk.h"
 #include "AntPawn.generated.h"
 
 class UAntMovementComponent;
@@ -230,6 +231,16 @@ public:
 	float GetCarriedRichness() const { return CarriedRichness; }
 	/** The last piece this ant cut (invalid until it cuts one). */
 	const FAntCutRecord& GetLastCut() const { return LastCut; }
+	/**
+	 * R1 (FCleanCutTuning::bRouteRisk): how the cut arc judges a piece of Size01 from Leaf, cut where this scout stands now:
+	 * on the trail home and the walks to the leaves its line would work (World/RouteRisk.h). Works with the switch off too
+	 * (AutoPlay's routecut); bQuantised for the arc's colour steps (hundredths, cached a second).
+	 */
+	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false) const;
+	/** The judgement made at this scout's last cut (null if none: the switch was off, or a recruit). */
+	const RouteRisk::FJudgement* GetCutJudgement() const { return CutJudgement.bValid ? &CutJudgement : nullptr; }
+	/** True while R1 is on (Leaf.Tune cut bRouteRisk). */
+	bool IsRouteRiskOn() const;
 
 	// Recruits: workers the colony sends by itself along a line. Never controlled; the line system steps them.
 	void MakeRecruit(ALineSystem* Owner);
@@ -389,6 +400,12 @@ private:
 	float CarriedRichness = 1.f;
 	float CarriedCutMultiplier = 1.f;
 	FAntCutRecord LastCut;
+	/** R1: the judgement at the last cut, the cut's cache (leaf walks, judgements by size) and whether the trail is tinted. */
+	RouteRisk::FJudgement CutJudgement;
+	mutable RouteRisk::FCutCache RouteCache;
+	bool bRouteTinted = false;
+	/** R1: while this controlled scout cuts, tint the worst stretch of its trail home when the trail makes the piece too big. */
+	void UpdateRouteTint();
 	FCutFlash CutFlash;
 	bool bRecruit = false;
 	bool bSimDriven = false;

@@ -18,6 +18,10 @@
 #              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives)
 #   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
 #              that day, as a careful player does, instead of a random size
+#   auto20r1   auto20 with the route-aware cut arc on (R1, Leaf.Tune cut bRouteRisk 1): the same random sizes, each scout's
+#              cut and each line logged with its route label ("Route risk: ...", "Route risk check line ...")
+#   auto20route auto20r1 with AutoPlay's routecut: each scout cuts the largest piece the route-aware arc labels safe in any
+#              gust or safe on this trail, judged on its own trail and its line's leaves (a careful player who uses shelter)
 #   offauto    one tree off, twenty days        offrecoff   one tree and recruits off, twenty days
 #   v2         a copy of a real version-2 save (Saved/SaveGames/TreeTestV2.sav.orig) loads and plays a day (test 8)
 #   shots      screenshots: move card, stripped bough, faint trails
@@ -45,6 +49,8 @@ case "$SCEN" in
 	strip)     CMDS="$FRESH,Leaf.Delay 3 Leaf.TreeReport before,Leaf.Delay 4 Leaf.Strip 40,Leaf.Delay 5 Leaf.TreeReport stripped,Leaf.Delay 7 Leaf.Move,Leaf.Delay 10 Leaf.TreeReport moved"; T=${2:-30} ;;
 	auto20)    CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
 	auto20safe) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report safecut quit"; T=${2:-2400} ;;
+	auto20r1)  CMDS="Leaf.Tune cut bRouteRisk 1,$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
+	auto20route) CMDS="Leaf.Tune cut bRouteRisk 1,$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report routecut quit"; T=${2:-2400} ;;
 	auto20hold) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report hold${HOLD:-240} ${HOLDGRIP:-} quit"; T=${2:-3000} ;;
 	recoffhold) CMDS="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 0,Leaf.StartDay 1,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy report hold${HOLD:-240} quit"; T=${2:-3000} ;;
 	moves)     CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 7 3 skip buy report give100 quit"; T=${2:-900} ;;

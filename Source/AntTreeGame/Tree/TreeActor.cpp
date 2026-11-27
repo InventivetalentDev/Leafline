@@ -1063,7 +1063,7 @@ void ATreeActor::BuildPatch(int32 CutLeaf, const FPatchRules& Rules, TArray<int3
 	const FTreeLeaf& Cut = Leaves.Get(CutLeaf);
 	if (!Skeleton.Branches.IsValidIndex(Cut.Branch)) return;
 	OutLeaves.Add(CutLeaf);
-	int32 Pieces = Leaves.PiecesLeft(CutLeaf, Rules.Template, Rules.UsePerCut);
+	int32 Pieces = Rules.CutLeafPieces >= 0 ? Rules.CutLeafPieces : Leaves.PiecesLeft(CutLeaf, Rules.Template, Rules.UsePerCut);
 	const int32 MaxLeaves = FMath::Max(Rules.MaxLeaves, 1);
 	if (OutLeaves.Num() >= MaxLeaves || Pieces >= Rules.MaxPieces) return;
 

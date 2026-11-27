@@ -208,6 +208,10 @@ public:
 	void SetBird(ABirdSystem* InBird) { Bird = InBird; }
 	/** The patch around a leaf at a template size (cached by leaf and size). False if the leaf is invalid. */
 	bool GetPatchPreview(int32 Leaf, float Template, FPatchPreview& Out) const;
+	/** The leaves a line from a cut on CutLeaf at Template would work, as AddLine builds its patch (before the approaches
+	 *  that may leave some out). bCutLeafBitten false: the cut leaf counts its pieces as after the scout's own bite (R1
+	 *  judges a cut before it is made). */
+	void BuildLinePatch(int32 CutLeaf, float Template, bool bCutLeafBitten, TArray<int32>& Out) const;
 	/** Deliveries of the last few seconds (scouts and recruits), oldest first. */
 	const TArray<FDeliveryPop>& GetRecentDeliveries() const { return Deliveries; }
 	/** Pieces lost to the wind today, by recruits. */

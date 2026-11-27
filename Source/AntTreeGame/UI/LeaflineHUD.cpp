@@ -968,8 +968,15 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	const AWindSystem* Wind = AWindSystem::Get(this);
 	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
 	const float GripMul = GI ? GI->GetGripMultiplier() : 1.f;
+	// R1 (Leaf.Tune cut bRouteRisk): judged on the scout's trail home and its line's leaves instead (World/RouteRisk.h).
+	const bool bRoute = Ant->IsRouteRiskOn() && Ant->GetCuttingLeaf() != INDEX_NONE;
+	auto RouteColor = [&](const RouteRisk::FJudgement& J)
+	{
+		return J.Label == RouteRisk::ELabel::TooBig ? Style.CutDanger : (J.Label == RouteRisk::ELabel::ThisTrail ? Style.Warning : Style.CutSafe);
+	};
 	auto RiskColor = [&](float S, float& OutRatio)
 	{
+		if (bRoute) return RouteColor(Ant->JudgeRoute(Ant->GetCuttingLeaf(), S, true));
 		OutRatio = Wind ? Wind->PredictRiskRatio(Ant->DiameterForSize(S), GripMul) : 0.f;
 		const float Risky = Wind ? Wind->Tuning.RiskyRatio : 0.6f;
 		if (OutRatio >= 1.f) return Style.CutDanger;
@@ -998,7 +1005,8 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		DrawLine(CX + X * (VeinR - Tick), CY + Y * (VeinR - Tick),
 			CX + X * (VeinR + Tick), CY + Y * (VeinR + Tick), Mark, 2.f * Scale);
 	}
-	const FLinearColor Now = RiskColor(Size, Ratio);
+	const RouteRisk::FJudgement Judged = bRoute ? Ant->JudgeRoute(Ant->GetCuttingLeaf(), Size) : RouteRisk::FJudgement();
+	const FLinearColor Now = bRoute ? RouteColor(Judged) : RiskColor(Size, Ratio);
 	// The piece's weight, and under it the leaf's value multiplier when above \u00D71.0 (weight times it arrives as "+N").
 	const FString Weight = FString::Printf(TEXT("%.1f"), Ant->MassForSize(Size));
 	const ATreeActor* CutTree = ATreeActor::Get(this);
@@ -1021,8 +1029,8 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		DrawTextCentered(Mul, CX, Top + NumH + G, Style.Rich, SecondaryText(Scale), Font);
 	}
 	// The label judges the size being cut as the arc grows (good, getting big, too big), not the ant or the leaf.
-	const TCHAR* Label = Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
-		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts"));
+	const FString Label = bRoute ? RouteRisk::LabelText(Judged) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
+		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
 	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
 }
 

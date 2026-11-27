@@ -1,0 +1,150 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Colony/ColonyTypes.h"
+
+class AAntPawn;
+class ALineSystem;
+class ATrailNetwork;
+class ATreeActor;
+class AWindSystem;
+
+/**
+ * R1, "the arc judges your trail" (FCleanCutTuning::bRouteRisk, Leaf.Tune cut bRouteRisk, off by default).
+ *
+ * The cut arc's ratio R is the piece's force over hold in a full gust on fully exposed bark (exposure 1). A piece on any
+ * stretch feels at most strength x exposure x R, so what decides whether a full gust can take it on the way home is the
+ * highest exposure the laden ants meet: on the trail from the cut to the nest, and on the recruits' short walks to the
+ * leaves their line will work (where a recruit stands still to cut). Route ratio = R x that highest exposure:
+ *   1. R < 1:                        safe in any gust (green)
+ *   2. R >= 1, route ratio < 1:      safe on this trail (amber: the trail's shelter is doing the work)
+ *   3. route ratio >= 1:             too big for this trail (red), naming where the gust takes it
+ *
+ * Exposure here is AWindSystem::GetExposure with a margin for the wind's wander (DirectionWanderDeg either way of the day's
+ * base direction): the facing of the bark turned toward the wind by up to that angle, and open air unless the bark upwind
+ * shelters the point along the base direction and across the whole wander (five rays). A point in a shelter knot counts
+ * 0, but only that point: every laid point is judged (the trail's 10 cm spacing), and between two points the bark's turn
+ * is judged every 10 degrees, so a knot never stands in for the bark around it. Reads only: nothing here changes the wind,
+ * the trails, the ants or any random stream.
+ */
+namespace RouteRisk
+{
+	enum class ELabel : uint8 { None = 0, AnyGust = 1, ThisTrail = 2, TooBig = 3 };
+	/** Where the worst exposure on the way home is (the line under the arc). */
+	enum class EWhere : uint8 { None, Ground, Trunk, Branch, Twig, Leaves };
+
+	struct FPoint
+	{
+		float E = 0.f;       // exposure with the wander margin (0 in a knot)
+		float Facing = 0.f;  // its facing part (the highest across the wander)
+		float Open = 1.f;    // its open part (ShelterFactor or 1)
+		bool bKnot = false;
+	};
+
+	/** Exposure at P (bark normal N) for today's wind, with the wander margin. */
+	FPoint Exposure(const AWindSystem& Wind, const ATreeActor* Tree, const FVector& P, const FVector& N);
+	/** The highest exposure where the bark turns from NA to NB between two judged points (0 if either is in a knot or the
+	 *  turn is under 10 degrees: the points themselves are judged on their own). */
+	float Between(const AWindSystem& Wind, const FPoint& A, const FVector& NA, const FPoint& B, const FVector& NB);
+	/** The highest exposure along Route[First..Last] (points and the turns between them). OutWorst: the point's index. */
+	float RouteMax(const AWindSystem& Wind, const ATreeActor* Tree, const TArray<FTrailPoint>& Route, int32 First, int32 Last,
+		int32* OutWorst = nullptr);
+
+	/**
+	 * One trail's exposure, point by point, as it is laid: E[i] is the higher of point i and the turn from point i-1, Max[i]
+	 * the highest of E[0..i] (the running maximum) and Arg[i] where it is. Brought up to date by Update (new points only);
+	 * starts again when the wind's day direction, the tree or its knots change.
+	 */
+	struct FPathExposure
+	{
+		TArray<float> E;
+		TArray<float> Max;
+		TArray<int32> Arg;
+		FPoint Last;
+		FVector LastNormal = FVector::UpVector;
+		FVector FirstPos = FVector::ZeroVector;
+		float Yaw = -1000.f;
+		float Wander = -1.f;
+		int32 TreeShape = INDEX_NONE;
+		int32 KnotCount = -1;
+		TWeakObjectPtr<const ATreeActor> Tree;
+		int32 Num() const { return E.Num(); }
+		void Update(const TArray<FTrailPoint>& Points, const AWindSystem& Wind, const ATreeActor* Tree);
+	};
+
+	/** The trail network's path Path, brought up to date (laid points not yet judged are judged now). Null if invalid. */
+	const FPathExposure* GetPath(const ATrailNetwork& Trails, int32 Path, const AWindSystem& Wind, const ATreeActor* Tree);
+
+	struct FJudgement
+	{
+		bool bValid = false;
+		int32 Leaf = INDEX_NONE;
+		float Size = 0.f;
+		/** The arc's ratio: full gust, exposure 1, without gripping. */
+		float Ratio = 0.f;
+		/** The way home: the path the route starts on (FindHomeRouteStart; the scout's own unless another trail in reach is
+		 *  nearer the nest), up to the point it starts from, and the cut spot. TrailPath INDEX_NONE: no trail (counts as 1). */
+		int32 TrailPath = INDEX_NONE;
+		int32 TrailEnd = INDEX_NONE;
+		float TrailMax = 0.f;
+		int32 TrailWorst = INDEX_NONE;   // index on TrailPath, INDEX_NONE: the cut spot
+		FVector TrailWorstPos = FVector::ZeroVector;
+		/** The leaves the line would work (as ALineSystem::AddLine builds the patch) and the recruits' walks to them. */
+		int32 PatchLeaves = 0;
+		float LeafMax = 0.f;
+		int32 LeafWorst = INDEX_NONE;
+		FVector LeafWorstPos = FVector::ZeroVector;
+		/** Ratio x max(TrailMax, LeafMax). */
+		float RouteRatio = 0.f;
+		ELabel Label = ELabel::None;
+		EWhere Where = EWhere::None;
+		/** The worst stretch of the trail home (TrailPath points, inclusive) where exposure x Ratio >= 1, around TrailWorst;
+		 *  INDEX_NONE when the trail is not what makes the piece too big. */
+		int32 TintFirst = INDEX_NONE;
+		int32 TintLast = INDEX_NONE;
+	};
+
+	/** What a scout keeps for the cut it is making: the leaves' walks from where it stands, and judgements by size. */
+	struct FCutCache
+	{
+		struct FLeafWalk
+		{
+			bool bOk = false;
+			float Max = 0.f;
+			FVector WorstPos = FVector::ZeroVector;
+		};
+		TWeakObjectPtr<const ATreeActor> Tree;
+		FVector From = FVector(1e30);
+		int32 FromBranch = INDEX_NONE;
+		float Yaw = -1000.f;
+		int32 TreeShape = INDEX_NONE;
+		TMap<int32, FLeafWalk> Leaves;
+		/** Judgements by leaf and size in hundredths (the arc's steps), for a second. */
+		TMap<int64, FJudgement> BySize;
+		double BySizeTime = -1.0;
+		int32 BySizePoints = -1;
+		void Reset() { Leaves.Reset(); BySize.Reset(); BySizeTime = -1.0; BySizePoints = -1; }
+	};
+
+	/**
+	 * How the arc judges a piece of Size cut from Leaf by Scout where it stands now. The cut leaf's own pieces are counted as
+	 * after the scout's bite (as the line's patch will be). bQuantised: Size is rounded to hundredths and the result cached
+	 * for a second (the arc's colour steps); the label uses the exact size.
+	 */
+	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised = false);
+
+	/** The label line under the arc ("Safe in any gust", ...); proposal wording, see docs/ui-text.md. */
+	FString LabelText(const FJudgement& J);
+	/** Short names for the log. */
+	const TCHAR* LabelName(ELabel Label);
+	const TCHAR* WhereName(EWhere Where);
+	/** One log line describing a judgement (the cut, AutoPlay's route cuts). */
+	FString Describe(const FJudgement& J);
+
+	/**
+	 * A line was laid from a judged cut: the exposure along the line's real route and the recruits' approaches, against the
+	 * judgement (logged; a Warning when the line meets more than a label 1 or 2 allowed).
+	 */
+	void CheckLine(const AWindSystem& Wind, const ATreeActor* Tree, int32 LineNumber, const FJudgement& J,
+		const TArray<FTrailPoint>& Route, const TArray<TArray<FTrailPoint>>& Approaches);
+}
