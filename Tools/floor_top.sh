@@ -3,11 +3,11 @@
 # comparisons of the floor's placement). Usage: ROOT=<tree> Tools/floor_top.sh <label> [seed]
 # Files: Saved/RefShots/<label>-<view>.png
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: floor_top.sh <label> [seed]}
 SEED=${2:-15161}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 LOG=$ROOT/Saved/Logs/FloorTop.log
@@ -32,7 +32,9 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" floortop.XXXX)
 sleep 1
-(cd /mnt/c && timeout 400 "$MAIN/Scripts/unreal-lock.sh" floor-top -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorTop.log "$CMDS" "-LeafSlot=RefShot" >/dev/null 2>&1)
+# The space after RefShot is needed: RunGame.bat splits an unquoted -LeafSlot=X at "=" (and the game then uses the owner's slot).
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 400 "$HERE/Scripts/unreal-lock.sh" floor-top -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorTop.log "$CMDS" "-LeafSlot=RefShot " >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" | sort); do
 	[ $i -ge ${#VIEWS[@]} ] && break
