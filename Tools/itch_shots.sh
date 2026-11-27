@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The itch page screenshots, taken from the PACKAGED build (Build/Windows in the main checkout), so the page shows exactly
-# what players download.
+# The itch page screenshots, taken from the PACKAGED build (Build/Windows of ROOT, default this script's checkout;
+# packages land in the main checkout, so from a worktree pass ROOT=D:/UnrealProjects/AntTreeGame), so the page shows
+# exactly what players download.
 #
 #   Tools/itch_shots.sh [label]          one run of Tools/itch_plans/main.txt -> Saved/ItchShots/<label>/<nn>-<name>.png
 #   BIRD=1 Tools/itch_shots.sh [label]   also a second run of Tools/itch_plans/bird.txt (only if the bird ships)
@@ -13,20 +14,21 @@
 # The run: AntTreeGame.exe -windowed -ResX=1920 -ResY=1080 -RenderOffscreen -nosplash (never takes the focus), save slot
 # ItchShots (never the owner's colony), through Scripts/unreal-lock.sh. It waits while an AntTreeGame.exe is running (the
 # owner playing), and backs up the packaged game's Saved/SaveGames and Saved/Config first and restores them after, also on
-# failure. The shots get their metadata stripped (Tools/strip_image_metadata.py) and a contact sheet sheet.jpg (Pillow).
+# failure. The shots get their metadata stripped (Tools/strip_image_metadata.py) and a contact sheet sheet.jpg (Pillow,
+# through uv run --with pillow).
 set -u
-ROOT=/mnt/d/UnrealProjects/AntTreeGame          # the packaged build and the lock live in the main checkout
-HERE=$(cd "$(dirname "$0")/.." && pwd)          # this tree: plans and tools
-EXE='D:\UnrealProjects\AntTreeGame\Build\Windows\AntTreeGame.exe'
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this tree (plans and tools), as C:/... or D:/...
+ROOT=$(cygpath -m "${ROOT:-$HERE}")                     # the packaged build and the output
+EXE=$(cygpath -w "$ROOT/Build/Windows/AntTreeGame.exe")
 SAVED=$ROOT/Build/Windows/AntTreeGame/Saved
 SHOTDIR=$SAVED/Screenshots
 LOG=$SAVED/Logs/ItchShots.log
 LABEL=${1:-$(date +%Y%m%d-%H%M)}
-OUT=$ROOT/Saved/ItchShots/$LABEL                  # always the main checkout, whichever tree runs the script
+OUT=$ROOT/Saved/ItchShots/$LABEL                  # beside the build it shows
 PLAN=${PLAN:-$HERE/Tools/itch_plans/main.txt}
 
 [ -e "$ROOT/Build/Windows/AntTreeGame.exe" ] || { echo "no packaged build in $ROOT/Build/Windows" >&2; exit 2; }
-command -v tasklist.exe >/dev/null || { echo "tasklist.exe not reachable from WSL" >&2; exit 2; }
+command -v tasklist.exe >/dev/null || { echo "tasklist.exe not reachable from this shell" >&2; exit 2; }
 mkdir -p "$OUT" "$SHOTDIR"
 
 # Never run while someone plays the packaged (or any) AntTreeGame.exe.
@@ -74,7 +76,8 @@ run_plan() {
 	sleep 1
 	wait_free
 	local start=$SECONDS
-	(cd /mnt/c && timeout $((last + 400)) "$ROOT/Scripts/unreal-lock.sh" itch-shots -- cmd.exe /c "$EXE" -windowed -ResX=1920 -ResY=1080 \
+	# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+	(MSYS_NO_PATHCONV=1 timeout $((last + 400)) "$HERE/Scripts/unreal-lock.sh" itch-shots -- cmd.exe /c "$EXE" -windowed -ResX=1920 -ResY=1080 \
 		-ForceRes -RenderOffscreen -nosplash -LeafSlot=ItchShots -log=ItchShots.log "-ExecCmds=r.SetRes 1920x1080w,$cmds" >/dev/null 2>&1)
 	echo "$(basename "$plan"): game run took $((SECONDS - start)) s (${#views[@]} shots planned)"
 	local i=0 f
@@ -92,8 +95,8 @@ run_plan() {
 run_plan "$PLAN"
 [ "${BIRD:-0}" = 1 ] && run_plan "$HERE/Tools/itch_plans/bird.txt"
 
-python3 "$HERE/Tools/strip_image_metadata.py" "$OUT" >/dev/null || echo "WARNING: metadata strip reported a problem"
-python3 - "$OUT" <<'EOF'
+py -3 "$HERE/Tools/strip_image_metadata.py" "$OUT" >/dev/null || echo "WARNING: metadata strip reported a problem"
+uv run -q --with pillow python - "$OUT" <<'EOF'
 import sys, os
 from PIL import Image, ImageDraw
 out = sys.argv[1]
