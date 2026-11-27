@@ -42,6 +42,8 @@ struct FSavedTrail
 
 	UPROPERTY(SaveGame) TArray<FVector> Points;
 	UPROPERTY(SaveGame) TArray<FVector> Normals;
+	/** A line's short-route trail (ATrailNetwork::AddRoutePath), not a walk: left out the next day when short routes are off. */
+	UPROPERTY(SaveGame) bool bRoute = false;
 };
 
 /** One colony stage's tree (one tree per stage). Index 0 is the first tree. */

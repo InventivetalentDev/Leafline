@@ -385,7 +385,7 @@ void ADayDirector::StartDay(int32 InDay, int32 SeedOverride)
 			bGrew = true;
 		}
 		// Yesterday's routes stay one more day, faint and ridable; a move drops them (SetTree).
-		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails());
+		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails(), Tuning.bShortLines);
 		else Trails->ClearAll();
 		if (Wind)
 		{

@@ -1455,7 +1455,11 @@ void AAntPawn::StartReturn()
 		FShortRouteRules Rules;
 		Rules.Reach = Dir->Tuning.ShortcutReach;
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
-		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+		FShortRouteStats S;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
+		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (search %.1f ms, %d rounds: %d tested, %d known before, %d laid, %d refused%s%s)"), *GetName(),
+			S.Length / 100.0, S.SearchMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
+			S.bFallback ? TEXT(", loops-only fallback") : TEXT(""));
 	}
 	else
 	{
