@@ -5,16 +5,21 @@
 #   Scripts/unreal-lock.sh --status
 #
 # At most UNREAL_LOCK_SLOTS Unreal processes (build, cook, headless run, game, editor) run on this PC at a time
-# (default 2, since 14 Nov; it was 1). Slot 1 is the directory /mnt/d/UnrealProjects/wt/locks/unreal
-# (FOREST_LOCK_DIR overrides it), slot N the same path with "-N" appended: whoever creates a slot's directory
-# holds that slot, its file "owner" says who. Copies of this script with one slot only ever take slot 1. This script waits for it, writes the
-# owner, runs the command, and releases in a trap, also when the command fails or is interrupted.
+# (default 2, since 14 Nov; it was 1). Slot 1 is the directory D:/UnrealProjects/wt/locks/unreal (/mnt/d/... from WSL;
+# FOREST_LOCK_DIR overrides it), slot N the same path with "-N" appended: whoever creates a slot's directory holds that
+# slot, its file "owner" says who. Every checkout and worktree shares these slots. Copies of this script with one slot
+# only ever take slot 1. This script waits for it, writes the owner, runs the command, and releases in a trap, also when
+# the command fails or is interrupted. It runs in Git Bash (the usual shell since 27 Nov) and in WSL; both see the same
+# directory, and each checks holders from the other as far as it can (Windows PIDs through tasklist.exe).
 # Details, exit codes and examples: docs/tools.md.
 
 set -u
 
 PROG=unreal-lock
-BASE_DIR="${FOREST_LOCK_DIR:-/mnt/d/UnrealProjects/wt/locks/unreal}"
+# WSL has a Linux boot id; Git Bash (MSYS2) has none. Both name the same directory on D:.
+if [[ -r /proc/sys/kernel/random/boot_id ]]; then PLATFORM=wsl; DEFAULT_DIR=/mnt/d/UnrealProjects/wt/locks/unreal
+else PLATFORM=msys; DEFAULT_DIR=D:/UnrealProjects/wt/locks/unreal; fi
+BASE_DIR="${FOREST_LOCK_DIR:-$DEFAULT_DIR}"
 BASE_DIR="${BASE_DIR%/}"
 SLOTS="${UNREAL_LOCK_SLOTS:-2}"
 [[ $SLOTS =~ ^[1-9]$ ]] || SLOTS=1
@@ -25,9 +30,11 @@ LOG="${FOREST_LOCK_LOG:-$BASE_DIR.log}"
 set_slot() { if (( $1 == 1 )); then LOCK_DIR="$BASE_DIR"; else LOCK_DIR="$BASE_DIR-$1"; fi; OWNER="$LOCK_DIR/owner"; }
 POLL="${FOREST_LOCK_POLL:-10}"        # seconds between tries while waiting
 REPORT="${FOREST_LOCK_REPORT:-180}"   # seconds between "still waiting" lines
-# Windows programs the lock is about. Stopping this script stops the command's WSL side, but a Windows process it
-# started (an editor, a build) keeps running, so after a signal the lock is held until the ones that weren't
-# running when the lock was taken have exited. Empty: don't check. UBT and UAT run as dotnet.exe, which is left out
+# Windows programs the lock is about. Stopping this script stops the command. In Git Bash that ends the command's
+# whole Windows process tree (Git for Windows' kill does that: cmd.exe and the game or build it started), but a program
+# started detached (start "", or whose parent has already exited) keeps running, and from WSL every Windows process
+# the command started does. So after a signal the lock is held until the watched processes that weren't running when
+# the lock was taken have exited. Empty: don't check. UBT and UAT run as dotnet.exe, which is left out
 # because other tools (editors' C# servers) run it too; their compilers (cl.exe, link.exe) are in.
 WATCH="${FOREST_LOCK_WATCH-UnrealEditor.exe UnrealEditor-Cmd.exe UnrealBuildTool.exe AutomationTool.exe ShaderCompileWorker.exe UnrealPak.exe cl.exe link.exe AntTreeGame.exe AntTreeGame-Cmd.exe AntTreeGame-Win64-Shipping.exe ForestDrivingGame.exe ForestDrivingGame-Cmd.exe ForestDrivingGame-Win64-Shipping.exe}"
 
@@ -51,8 +58,8 @@ Options:
 
 Exit code: the command's own; 128+N if this script got signal N; 75 lock held (no wait or
 timeout); 76 lock stale (see --break-stale); 64 usage. --status: 0 free, 1 held, 2 stale.
-Environment: FOREST_LOCK_DIR (lock directory), FOREST_LOCK_POLL, FOREST_LOCK_REPORT (seconds),
-FOREST_LOCK_WATCH (Windows images to wait for after a signal).
+Environment: FOREST_LOCK_DIR (lock directory, default D:/UnrealProjects/wt/locks/unreal), FOREST_LOCK_POLL,
+FOREST_LOCK_REPORT (seconds), FOREST_LOCK_WATCH (Windows images to wait for after a signal), UNREAL_LOCK_SLOTS.
 See docs/tools.md.
 EOF
 }
@@ -62,11 +69,26 @@ EOF
 # field <name> <content>: the value of a "name: value" line.
 field() { printf '%s\n' "$2" | sed -n "s/^$1: //p" | head -n 1; }
 
-BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
-PIDNS=$(readlink /proc/self/ns/pid 2>/dev/null || echo unknown)
+# Who can check whose PID. The owner file records the holder's PID with its "pidns": in WSL the Linux PID namespace
+# (plus "boot", the WSL boot id), in Git Bash "msys:<root>", the MSYS installation, whose processes share one table of
+# Git Bash PIDs (they are not Windows PIDs). Git Bash also records "winpid", the holder's Windows PID, which any
+# environment can check with tasklist.exe. No "boot" line from Git Bash: older WSL copies of this script then see such
+# a holder as unknown (waited on, never broken) instead of as taken before their boot.
+if [[ $PLATFORM == wsl ]]; then
+    BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
+    PIDNS=$(readlink /proc/self/ns/pid 2>/dev/null || echo unknown)
+    WINBOOT=""
+    MY_WINPID=""
+else
+    BOOT_ID=""
+    PIDNS="msys:$(cygpath -m / 2>/dev/null || echo unknown)"
+    # When Windows started (seconds since 1970; MSYS reads it from Windows): no holder from before then still runs.
+    WINBOOT=$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)
+    MY_WINPID=$(cat "/proc/$$/winpid" 2>/dev/null)
+fi
 
-# pid_start <pid>: the process's start time in clock ticks since boot (field 22 of /proc/PID/stat),
-# so a PID number reused by a new process isn't taken for the holder.
+# pid_start <pid>: the process's start time in clock ticks since boot (field 22 of /proc/PID/stat; Git Bash has it
+# for its own processes too), so a PID number reused by a new process isn't taken for the holder.
 pid_start() {
     local stat
     stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
@@ -80,30 +102,78 @@ pid_start() {
 OWNER_CONTENT=""
 read_owner() { OWNER_CONTENT=$(cat "$OWNER" 2>/dev/null) || OWNER_CONTENT=""; }
 
+# win_image <windows pid>: sets WIN_IMAGE to the image name of that running Windows process. Returns 0 if it runs,
+# 1 if none does, 2 if that can't be told (no tasklist.exe, or it failed).
+win_image() {
+    local out
+    WIN_IMAGE=""
+    command -v tasklist.exe >/dev/null 2>&1 || return 2
+    # MSYS_NO_PATHCONV: Git Bash would otherwise turn /FI into a path. WSL ignores it.
+    out=$(MSYS_NO_PATHCONV=1 timeout 30 tasklist.exe /FI "PID eq $1" /FO CSV /NH 2>/dev/null) || return 2
+    out=${out//$'\r'/}
+    WIN_IMAGE=$(printf '%s\n' "$out" | awk -F'","' -v p="$1" '{ img = $1; sub(/^"/, "", img) } $2 == p { print img; exit }')
+    [[ -n $WIN_IMAGE ]] && return 0
+    [[ $out != *'"'* ]] && return 1     # only tasklist's "INFO: No tasks are running ..." line
+    return 2
+}
+
+# check_winpid <winpid> <why stale>: judge a holder by its Windows process (sets HSTATE / HWHY). A Windows PID is
+# reused soon, so only a running bash.exe counts as the holder; when the PID belongs to another program, it's stale.
+check_winpid() {
+    win_image "$1"
+    case $? in
+        0) if [[ ${WIN_IMAGE,,} == bash.exe ]]; then
+               HSTATE=alive; HWHY="its Windows process (PID $1, $WIN_IMAGE) is running"
+           else
+               HSTATE=stale; HWHY="$2 (Windows PID $1 now belongs to $WIN_IMAGE)"
+           fi ;;
+        1) HSTATE=stale; HWHY="$2 (Windows PID $1 is gone)" ;;
+        *) HSTATE=unknown; HWHY="its Windows process (PID $1) can't be checked (tasklist.exe failed)" ;;
+    esac
+}
+
 # check_holder: sets HSTATE (alive | stale | unknown) and HWHY from OWNER_CONTENT.
 check_holder() {
-    local pid boot ns start now_start
+    local pid boot ns start winpid epoch now_start
     pid=$(field pid "$OWNER_CONTENT")
     boot=$(field boot "$OWNER_CONTENT")
     ns=$(field pidns "$OWNER_CONTENT")
     start=$(field pidstart "$OWNER_CONTENT")
+    winpid=$(field winpid "$OWNER_CONTENT")
+    epoch=$(field epoch "$OWNER_CONTENT")
     if [[ ! $pid =~ ^[0-9]+$ ]]; then
         HSTATE=unknown; HWHY="no PID recorded (taken by hand?), so it can't be checked"; return
     fi
-    if [[ -z $boot || -z $ns ]]; then
-        HSTATE=unknown; HWHY="PID $pid recorded without its WSL instance, so it can't be checked"; return
+    if [[ -z $ns ]]; then
+        HSTATE=unknown; HWHY="PID $pid recorded without its environment, so it can't be checked"; return
     fi
-    if [[ $boot != "$BOOT_ID" ]]; then
-        HSTATE=stale; HWHY="taken before WSL last restarted (PID $pid is long gone)"; return
+    # Git Bash knows when Windows started: nothing taken before that can still run, whoever took it.
+    if [[ $WINBOOT =~ ^[0-9]+$ && $epoch =~ ^[0-9]+$ ]] && (( epoch + 60 < WINBOOT )); then
+        HSTATE=stale; HWHY="taken before Windows last started (PID $pid is long gone)"; return
     fi
-    if [[ $ns != "$PIDNS" ]]; then
-        HSTATE=unknown; HWHY="taken in another WSL distro or PID namespace; PID $pid can't be checked from here"; return
-    fi
-    if ! now_start=$(pid_start "$pid"); then
-        HSTATE=stale; HWHY="its process (PID $pid) is no longer running"; return
-    fi
-    if [[ -n $start && $now_start != "$start" ]]; then
-        HSTATE=stale; HWHY="its process (PID $pid) is no longer running (the number belongs to a newer process)"; return
+    if [[ $PLATFORM == wsl && -n $boot ]]; then
+        # A WSL holder seen from WSL.
+        if [[ $boot != "$BOOT_ID" ]]; then
+            HSTATE=stale; HWHY="taken before WSL last restarted (PID $pid is long gone)"; return
+        fi
+        if [[ $ns != "$PIDNS" ]]; then
+            HSTATE=unknown; HWHY="taken in another WSL distro or PID namespace; PID $pid can't be checked from here"; return
+        fi
+    elif [[ $PLATFORM == msys && $ns == "$PIDNS" ]]; then
+        # A Git Bash holder of this MSYS installation: its PID is in our process table, unless it runs in another
+        # Windows logon session (which has a table of its own). So "gone" is checked with Windows too.
+        if ! now_start=$(pid_start "$pid") || [[ -n $start && $now_start != "$start" ]]; then
+            local why="its process (PID $pid) is no longer running"
+            [[ -n $now_start ]] && why+=" (the number belongs to a newer process)"
+            if [[ $winpid =~ ^[0-9]+$ ]]; then check_winpid "$winpid" "$why"
+            else HSTATE=stale; HWHY=$why; fi
+            return
+        fi
+    elif [[ $winpid =~ ^[0-9]+$ ]]; then
+        # A Git Bash holder of another MSYS installation, or seen from WSL: its Git Bash PID means nothing here.
+        check_winpid "$winpid" "its process (Git Bash PID $pid) is no longer running"; return
+    else
+        HSTATE=unknown; HWHY="taken in another environment ($ns); PID $pid can't be checked from here"; return
     fi
     HSTATE=alive; HWHY="its process (PID $pid) is running"
 }
@@ -264,8 +334,9 @@ write_owner() {
         printf 'pid: %s\n' "$$"
         printf 'pidstart: %s\n' "$(pid_start $$)"
         printf 'pidns: %s\n' "$PIDNS"
-        printf 'boot: %s\n' "$BOOT_ID"
-        printf 'host: %s %s\n' "$(hostname 2>/dev/null)" "${WSL_DISTRO_NAME:-}"
+        [[ -n $BOOT_ID ]] && printf 'boot: %s\n' "$BOOT_ID"
+        [[ -n $MY_WINPID ]] && printf 'winpid: %s\n' "$MY_WINPID"
+        printf 'host: %s %s\n' "$(hostname 2>/dev/null)" "${WSL_DISTRO_NAME:-Git Bash}"
         printf 'token: %s\n' "$TOKEN"
         [[ -n ${1:-} ]] && printf 'note: %s\n' "$1"
         printf 'via: Scripts/unreal-lock.sh (releases by itself; see docs/tools.md)\n'
@@ -296,7 +367,7 @@ try_take() {
 # windows_watched: "PID Image" of every running Windows process whose image is in WATCH (nothing without tasklist.exe).
 windows_watched() {
     [[ -n $WATCH ]] && command -v tasklist.exe >/dev/null 2>&1 || return 0
-    timeout 30 tasklist.exe /FO CSV /NH 2>/dev/null | tr -d '\r' | awk -F'","' -v watch="$WATCH" '
+    MSYS_NO_PATHCONV=1 timeout 30 tasklist.exe /FO CSV /NH 2>/dev/null | tr -d '\r' | awk -F'","' -v watch="$WATCH" '
         BEGIN { n = split(tolower(watch), w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 }
         { img = $1; sub(/^"/, "", img); if (tolower(img) in want) print $2, img }'
 }
@@ -416,7 +487,7 @@ done
 CHILD=0
 
 if (( SIGNALED )); then
-    # The command's WSL side is gone, but a Windows program it started keeps running when its WSL side is stopped:
+    # The command is gone, but a Windows program it started keeps running when the command is stopped:
     # hold the lock until the watched processes that started after the lock was taken have exited.
     last=0
     while :; do
