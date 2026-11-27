@@ -371,12 +371,39 @@ void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 	if (MaterialInUse) Mesh->SetMaterial(Section, MaterialInUse);
 }
 
-bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath) const
+bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath,
+	float MinLeft) const
 {
 	const int32 R = FMath::CeilToInt(Reach / CellSize);
 	const FIntVector C = Cell(P);
 	double BestScore = -TNumericLimits<double>::Max();
 	const double Reach2 = (double)Reach * Reach;
+	// MinLeft: first each path's point nearest P (any point, the last too); a path with less than MinLeft after it is out.
+	TMap<int32, TPair<double, int32>> Nearest;
+	if (MinLeft > 0.f)
+	{
+		for (int32 X = -R; X <= R; ++X)
+			for (int32 Y = -R; Y <= R; ++Y)
+				for (int32 Z = -R; Z <= R; ++Z)
+				{
+					const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
+					if (!List) continue;
+					for (const FIntPoint& Ref : *List)
+					{
+						const double D2 = FVector::DistSquared(Paths[Ref.X].Points[Ref.Y].Pos, P);
+						if (Ref.X == ExcludePath || D2 > Reach2) continue;
+						TPair<double, int32>& N = Nearest.FindOrAdd(Ref.X, TPair<double, int32>(TNumericLimits<double>::Max(), INDEX_NONE));
+						if (D2 < N.Key) N = TPair<double, int32>(D2, Ref.Y);
+					}
+				}
+	}
+	auto Eligible = [&](int32 Path)
+	{
+		if (MinLeft <= 0.f) return true;
+		const TPair<double, int32>* N = Nearest.Find(Path);
+		const TArray<float>& Along = Paths[Path].Dist;
+		return N && Along.IsValidIndex(N->Value) && Along.Last() - Along[N->Value] >= MinLeft;
+	};
 	for (int32 X = -R; X <= R; ++X)
 		for (int32 Y = -R; Y <= R; ++Y)
 			for (int32 Z = -R; Z <= R; ++Z)
@@ -387,7 +414,7 @@ bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& 
 				{
 					const TArray<FTrailPoint>& Pts = Paths[Ref.X].Points;
 					const double D2 = FVector::DistSquared(Pts[Ref.Y].Pos, P);
-					if (Ref.X == ExcludePath || D2 > Reach2 || Ref.Y + 1 >= Pts.Num()) continue;
+					if (Ref.X == ExcludePath || D2 > Reach2 || Ref.Y + 1 >= Pts.Num() || !Eligible(Ref.X)) continue;
 					const FVector Out = (Pts[FMath::Min(Ref.Y + 2, Pts.Num() - 1)].Pos - Pts[FMath::Max(Ref.Y - 1, 0)].Pos).GetSafeNormal();
 					const double Score = FVector::DotProduct(Out, PreferredDir) - FMath::Sqrt(D2) / Reach * 0.5 + Ref.X * 0.01;
 					if (Score > BestScore)
@@ -442,6 +469,78 @@ bool ATrailNetwork::FindRouteStart(const FVector& P, const FVector& Normal, int3
 	OutPath = Path;
 	OutIndex = Index;
 	return Path != INDEX_NONE;
+}
+
+void ATrailNetwork::FindForks(int32 Path, int32 ExcludePath, float Radius, TArray<uint8>& OutForks) const
+{
+	OutForks.Reset();
+	if (!Paths.IsValidIndex(Path)) return;
+	const TArray<FTrailPoint>& Pts = Paths[Path].Points;
+	const int32 Num = Pts.Num();
+	OutForks.Init(0, Num);
+	const double Far = 1.6 * Radius;
+	const int32 R = FMath::CeilToInt(Far / CellSize);
+	// For each point, the other paths within Far and how near each comes.
+	TArray<TArray<TPair<int32, float>>> Near;
+	Near.SetNum(Num);
+	for (int32 i = 0; i < Num; ++i)
+	{
+		const FIntVector C = Cell(Pts[i].Pos);
+		for (int32 X = -R; X <= R; ++X)
+			for (int32 Y = -R; Y <= R; ++Y)
+				for (int32 Z = -R; Z <= R; ++Z)
+				{
+					const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
+					if (!List) continue;
+					for (const FIntPoint& Ref : *List)
+					{
+						if (Ref.X == Path || Ref.X == ExcludePath) continue;
+						const float D = (float)FVector::Dist(Paths[Ref.X].Points[Ref.Y].Pos, Pts[i].Pos);
+						if (D > Far) continue;
+						TPair<int32, float>* Have = Near[i].FindByPredicate([&Ref](const TPair<int32, float>& E) { return E.Key == Ref.X; });
+						if (Have) Have->Value = FMath::Min(Have->Value, D);
+						else Near[i].Add({ Ref.X, D });
+					}
+				}
+	}
+	auto Dist = [&Near](int32 i, int32 Other)
+	{
+		const TPair<int32, float>* E = Near[i].FindByPredicate([Other](const TPair<int32, float>& X) { return X.Key == Other; });
+		return E ? E->Value : TNumericLimits<float>::Max();
+	};
+	TSet<int32> Others;
+	for (const TArray<TPair<int32, float>>& N : Near)
+		for (const TPair<int32, float>& E : N) Others.Add(E.Key);
+	const TArray<float>& Along = Paths[Path].Dist;
+	auto Gap = [&Along](int32 A, int32 B) { return Along.IsValidIndex(A) && Along.IsValidIndex(B) ? FMath::Abs(Along[B] - Along[A]) : 0.f; };
+	constexpr float Window = 300.f;
+	for (const int32 Q : Others)
+	{
+		for (int32 i = 0; i + 1 < Num; ++i)
+		{
+			const float D0 = Dist(i, Q), D1 = Dist(i + 1, Q);
+			if (D0 <= Radius && D1 > Radius)
+			{
+				// Leaves after i: a fork if it gets clear away before coming back.
+				for (int32 j = i + 1; j < Num && Gap(i, j) <= Window; ++j)
+				{
+					const float Dj = Dist(j, Q);
+					if (Dj <= Radius) break;
+					if (Dj > Far) { OutForks[i] = 1; break; }
+				}
+			}
+			else if (D0 > Radius && D1 <= Radius)
+			{
+				// Joins at i + 1: a fork if it came from clear away.
+				for (int32 j = i; j >= 0 && Gap(j, i + 1) <= Window; --j)
+				{
+					const float Dj = Dist(j, Q);
+					if (Dj <= Radius) break;
+					if (Dj > Far) { OutForks[i + 1] = 1; break; }
+				}
+			}
+		}
+	}
 }
 
 void ATrailNetwork::BuildReturnRoute(const FVector& P, const FVector& Normal, int32 OwnPath, float Reach,
