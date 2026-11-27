@@ -307,13 +307,21 @@ void AAntCamera::Tick(float DeltaTime)
 	// 3. Spring-follow the look-at point, and keep it out of the tree when it cuts a corner.
 	// Look at a point above the ant along the camera's own lazy up, not the ant's: circling a twig turns the ant's up
 	// all the way round several times a second, and a look-at point riding on it made the camera jump.
-	const FVector Goal = AntPos + CamUp * Tuning.TargetHeight;
 	double Omega = Tuning.FollowFrequency;
 	if (GlideRemaining > 0.f)
 	{
 		GlideRemaining -= Dt;
 		Omega = Tuning.GlideFrequency;
 	}
+	// A trail ride at speed (FAntMoveTuning::bRideRamp): the spring trails the ant by 2v / omega, so the look-at point
+	// leads the ant by the lag of the speed above RideSpeed (RideLeadComp), eased; zero without the ramp.
+	{
+		const double W = FMath::Max(bCinematic ? Omega * 0.4 : Omega, 0.1);
+		const float Extra = M->GetRideBoost() > 0.f ? FMath::Max(M->GetRideSpeedNow() - M->Tuning.RideSpeed, 0.f) : 0.f;
+		const FVector LeadWant = M->GetBodyForward() * (2.0 / W * Extra * Tuning.RideLeadComp);
+		RideLead = FMath::VInterpTo(RideLead, LeadWant, (float)Dt, 4.f);
+	}
+	const FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
 	SpringDamp(Focus, FocusVelocity, Goal, bCinematic ? Omega * 0.4 : Omega, Dt);
 
 	const FTreeField* Field = Tree.IsValid() ? &Tree->GetField() : nullptr;
@@ -347,7 +355,10 @@ void AAntCamera::Tick(float DeltaTime)
 	FVector NudgeLookAt = FVector::ZeroVector;
 	ABirdSystem* NudgeBird = ABirdSystem::Get(this);
 	const float NudgeW = NudgeBird ? NudgeBird->GetCameraNudge(Target.Get(), (float)Dt, bPlayerLook, NudgeLookAt) : 0.f;
-	const double BoomLen = Tuning.BoomLength * (1.0 + (NudgeBird ? FMath::Max(NudgeBird->Tuning.NudgeBoomScale - 1.f, 0.f) : 0.f) * NudgeW);
+	// A trail ride at speed pulls the boom back a little (RideBoomScale at the top speed).
+	RideBoomEase = FMath::FInterpTo(RideBoomEase, M->GetRideBoost(), (float)Dt, Tuning.RideBoomRate);
+	const double BoomLen = Tuning.BoomLength * (1.0 + (NudgeBird ? FMath::Max(NudgeBird->Tuning.NudgeBoomScale - 1.f, 0.f) : 0.f) * NudgeW)
+		* (1.0 + (Tuning.RideBoomScale - 1.0) * RideBoomEase);
 	double Want = BoomLen;
 	float& OccludedTime = SpareFloat;
 	bool bThickOcclusion = false;
@@ -457,6 +468,38 @@ void AAntCamera::Tick(float DeltaTime)
 		}
 	}
 	SetActorLocationAndRotation(CamPos, FRotationMatrix::MakeFromXZ(LookDir, CamUp).ToQuat());
+	// Framing during a trail ride: how near the ant comes to the frame's edge (1 = on it, at 16:9), summed per ride.
+	if (M->GetState() == EAntState::Riding)
+	{
+		const FVector ToAnt = AntPos - CamPos;
+		const double Ahead = FVector::DotProduct(ToAnt, GetActorForwardVector());
+		const double TanH = FMath::Tan(FMath::DegreesToRadians(GetFieldOfView() * 0.5));
+		const double EdgeH = Ahead > 1.0 ? FMath::Abs(FVector::DotProduct(ToAnt, GetActorRightVector())) / (Ahead * TanH) : 9.0;
+		const double EdgeV = Ahead > 1.0 ? FMath::Abs(FVector::DotProduct(ToAnt, GetActorUpVector())) / (Ahead * TanH * 9.0 / 16.0) : 9.0;
+		const float Edge = (float)FMath::Max(EdgeH, EdgeV);
+		if (!bRideFramed)
+		{
+			bRideFramed = true;
+			RideEdgeMax = RideEdgeSum = 0.f;
+			RideEdgeFrames = 0;
+		}
+		RideEdgeMax = FMath::Max(RideEdgeMax, Edge);
+		RideEdgeSum += Edge;
+		++RideEdgeFrames;
+		RideLogTimer -= (float)Dt;
+		if (UAntMovementComponent::IsRideLogOn() && RideLogTimer <= 0.f)
+		{
+			RideLogTimer = 0.25f;
+			UE_LOG(LogLeafline, Log, TEXT("Ride camera: boom %.0f cm (want %.0f), ant %.2f of the way to the frame's edge, %.0f cm from the look-at point, lead %.0f cm"),
+				CurrentBoom, BoomLen, Edge, FVector::Dist(AntPos, Focus), RideLead.Size());
+		}
+	}
+	else if (bRideFramed)
+	{
+		bRideFramed = false;
+		UE_LOG(LogLeafline, Log, TEXT("Ride camera: the ant came %.2f of the way to the frame's edge at most (mean %.2f; 1 = on the edge, at 16:9)"),
+			RideEdgeMax, RideEdgeFrames > 0 ? RideEdgeSum / RideEdgeFrames : 0.f);
+	}
 	// The cutaway aims at the ant's body, not at the look-at point: that one sits above the ant and lags behind it on a
 	// spring, so the see-through hole in the bark was often beside the ant (owner note).
 	{

@@ -173,4 +173,7 @@ private:
 	float StaminaShown = 1.f;
 	float StaminaAlpha = 0.f;
 	float SpareFloat = 0.f;
+
+	// The large ride prompt (FDayTuning::bBigRidePrompt): the ant it is showing for, until that ant leaves the nest or rides.
+	TWeakObjectPtr<const AAntPawn> BigRideAnt;
 };
