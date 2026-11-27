@@ -8,6 +8,32 @@
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class FTreeField;
+
+/** How BuildShortRoute takes the wandering out of a walk (FDayTuning::bShortLines, ShortcutReach, ShortcutDetour). */
+struct FShortRouteRules
+{
+	/** Longest straight step over bark the walk did not cover (cm). */
+	float Reach = 150.f;
+	/** A straight step is only tried where the walk between its two ends is at least this many times as long (and 25 cm
+	 *  longer): it cuts out detours, never the player's own curves. */
+	float Detour = 2.f;
+	/** Most straight steps tested for one route (a very tangled walk then keeps some of its wandering). */
+	int32 MaxTests = 6000;
+};
+
+/** What BuildShortRoute did, for the log. */
+struct FShortRouteStats
+{
+	double Walked = 0.0;          // the source path from the nest to where the route leaves it, as walked, plus the last step (cm)
+	double Length = 0.0;          // the route (cm)
+	int32 Shortcuts = 0;          // straight steps taken over bark the walk did not cover
+	double LongestShortcut = 0.0; // cm
+	int32 Tests = 0;              // straight steps tested
+	int32 Rejected = 0;           // steps that passed the test but failed when laid point by point (route searched again)
+	bool bCapped = false;         // MaxTests reached
+	double Ms = 0.0;
+};
 
 /**
  * Every worker's recorded path for the day, drawn as thin ribbons. A new path only adds ribbon where it is not already
@@ -97,6 +123,27 @@ public:
 	void BuildReturnRoute(const FVector& P, const FVector& Normal, int32 OwnPath, float Reach,
 		TFunctionRef<bool(const FVector&, const FVector&)> CanCross, TArray<FTrailPoint>& OutRoute) const;
 
+	/**
+	 * Short routes (P2, FDayTuning::bShortLines): the same start as BuildReturnRoute, then the shortest way to the nest over
+	 * that path's own points, where a step is either along the walk (either way: bark it walked) or a straight step of up
+	 * to Rules.Reach between two points of it whose walk between them is a detour (Rules.Detour). A straight step must
+	 * pass CanCross and stay within 10 cm of the bark at every 10 cm with the surface facing the same way as at its ends,
+	 * so no step changes the side of a trunk or bough or hops to other bark: loops and side trips go, the side the
+	 * player took stays. Straight steps are laid as points every 10 cm on the walking field at the trail's height (Field).
+	 * OutRoute[0] is at the nest, the last point is P.
+	 */
+	void BuildShortRoute(const FVector& P, const FVector& Normal, int32 OwnPath, float Reach,
+		TFunctionRef<bool(const FVector&, const FVector&)> CanCross, const FTreeField& Field, const FShortRouteRules& Rules,
+		TArray<FTrailPoint>& OutRoute, FShortRouteStats* OutStats = nullptr) const;
+
+	/**
+	 * A line's route as a path of its own (P2): the merge test leaves it undrawn wherever a trail is already drawn, so
+	 * only its straight steps add ribbon. Ridden, followed home and saved as one of yesterday's routes like any other path;
+	 * left out of DrawnLength. Returns its index.
+	 */
+	int32 AddRoutePath(const TArray<FTrailPoint>& Route);
+	bool IsRoutePath(int32 Path) const { return Paths.IsValidIndex(Path) && Paths[Path].bRoute; }
+
 	/** Total drawn trail length (cm). */
 	float DrawnLength() const;
 
@@ -122,10 +169,15 @@ private:
 		TSet<int32> GlowDirtyChunks;
 		int32 DirtyFromChunk = INDEX_NONE; // only the growing tail is rebuilt
 		bool bYesterday = false;         // loaded from the save: faint, drawn lower, ignored by today's merge test
+		bool bRoute = false;             // a line's short route (AddRoutePath), not a worker's walk
 		TArray<FTrailPoint> Shown;       // display only: the points lifted onto junction skirts (filled as chunks are built)
 	};
 
 	FIntVector Cell(const FVector& P) const;
+	/** BuildReturnRoute's start: OwnPath's last point, or the trail point within Reach of P (any path, facing the same way
+	 *  as Normal, passing CanCross) nearest the nest along its own path. False if neither exists. */
+	bool FindRouteStart(const FVector& P, const FVector& Normal, int32 OwnPath, float Reach,
+		TFunctionRef<bool(const FVector&, const FVector&)> CanCross, int32& OutPath, int32& OutIndex) const;
 	/** Ribbon geometry for points [Chunk*ChunkSize, (Chunk+1)*ChunkSize] of a path, in its own mesh section. */
 	void RebuildChunk(int32 Path, int32 Chunk);
 

@@ -71,20 +71,22 @@ public:
 	bool bInvertPitch = false;
 
 	// Pause menu: page 0 is Resume / Controls / Options / Credits / Quit, page 1 the options (sensitivity, invert,
-	// volume, graphics, back), page 2 the credits (scrolling text and Back), page 3 the controls (bindings and Back).
+	// volume, graphics, edge warnings, back), page 2 the credits (scrolling text and Back), page 3 the controls (bindings and Back).
 	static constexpr int32 PauseRowResume = 0;
 	static constexpr int32 PauseRowControls = 1;
 	static constexpr int32 PauseRowOptions = 2;
 	static constexpr int32 PauseRowCredits = 3;
 	static constexpr int32 PauseRowQuit = 4;
 	static constexpr int32 NumPauseRows = 5;
-	static constexpr int32 NumOptionRows = 5;
+	static constexpr int32 NumOptionRows = 6;
 	static constexpr int32 CreditsPage = 2;
 	static constexpr int32 ControlsPage = 3;
 	int32 GetPausePage() const { return PausePage; }
 	int32 GetPauseRow() const { return PauseRow; }
 	/** The value shown on an options row ("0.25", "On", "80%", "High"). */
 	FString GetOptionValueText(int32 Row) const;
+	/** The Options row "Edge warnings" (P3, UI/EdgeVignette.*): strength of the screen-edge wind and bird warnings, 0..1. */
+	float GetEdgeWarnings() const { return EdgeWarnings; }
 	/** Debug (Leaf.PauseMenu): pause and show a page and row of the pause menu; on the credits page the row is the scroll, the controls page ignores it. */
 	void DebugShowPauseMenu(int32 Page, int32 Row);
 	/**
@@ -147,6 +149,7 @@ private:
 	int32 PauseRow = 0;
 	int32 PrevNavX = 0;
 	float MasterVolume = 1.f;
+	float EdgeWarnings = 1.f;
 	int32 HoverItem = INDEX_NONE;
 	FVector2D LastCursor = FVector2D(-1.0, -1.0);
 	bool bCreditsFromTitle = false; // the credits were opened from the title screen: Back unpauses to it

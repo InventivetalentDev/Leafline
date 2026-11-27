@@ -12,6 +12,7 @@
 #include "Kismet/KismetMaterialLibrary.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "World/WindCues.h"
+#include "World/ExposureBands.h"
 
 AWindSystem::AWindSystem()
 {
@@ -254,6 +255,29 @@ float AWindSystem::GetHold(float GripMultiplier, bool bGripping) const
 float AWindSystem::PredictRiskRatio(float FragmentDiameterCm, float GripMultiplier) const
 {
 	return GetPeakForce() * (Tuning.BodyArea + FragmentArea(FragmentDiameterCm)) / GetHold(GripMultiplier, false);
+}
+
+FVector AWindSystem::EmptyPushVelocity(const FVector& Normal, float Exposure, float GripMultiplier, float* OutRatio) const
+{
+	// P3: the gust's share above EmptyPushFrom, so calm air and most of the warning push nothing.
+	const float From = FMath::Clamp(Tuning.EmptyPushFrom, 0.f, 0.95f);
+	const float GustPart = FMath::Clamp((Strength - From) / (1.f - From), 0.f, 1.f);
+	// The empty ant's force over hold, as in the blow-off test (no piece, not gripping).
+	const float Ratio = GustPart * GetPeakForce() * Exposure * Tuning.BodyArea / GetHold(GripMultiplier, false);
+	if (OutRatio) *OutRatio = Ratio;
+	if (!Tuning.bEmptyPush || Ratio <= 0.f) return FVector::ZeroVector;
+	// Nothing on sheltered bark (the HUD's green).
+	const float Soft = FMath::Max(Tuning.EmptyPushShelterSoft, 0.001f);
+	const float Shelter = FMath::SmoothStep(LeafExposure::ShelteredBelow - Soft, LeafExposure::ShelteredBelow + Soft, Exposure);
+	// The wind along the bark. Square on (the windward middle of a trunk) it presses the ant to the bark, and the direction
+	// along it flips across that point, so the push fades in with the share running along the bark.
+	const FVector N = Normal.GetSafeNormal();
+	const FVector Along = Direction - N * FVector::DotProduct(Direction, N);
+	const double AlongLen = Along.Size();
+	if (AlongLen < 1e-4) return FVector::ZeroVector;
+	const float AlongFade = FMath::SmoothStep(0.f, FMath::Max(Tuning.EmptyPushAlongFull, 0.01f), (float)AlongLen);
+	const float Speed = FMath::Min(Tuning.EmptyPushSpeed * Ratio, Tuning.EmptyPushMax) * Shelter * AlongFade;
+	return Speed > 0.f ? Along / AlongLen * Speed : FVector::ZeroVector;
 }
 
 void AWindSystem::UpdateStreaks(float Dt)

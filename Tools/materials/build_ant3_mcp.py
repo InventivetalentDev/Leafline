@@ -181,7 +181,7 @@ def wire(src=None, log=None):
         if not src:
             return {'error': 'set WPO_SOURCE', 'log': log}
     X = -2600
-    lp = add('PreSkinnedLocalPosition', X, 1400)
+    lp = add('PreSkinnedPosition', X, 1400)
     uv0 = add('TextureCoordinate', X, 1500, {'CoordinateIndex': 0})
     uv1 = add('TextureCoordinate', X, 1600, {'CoordinateIndex': 1})
     pe = []
@@ -202,7 +202,7 @@ def wire(src=None, log=None):
     con(uv1, '', node, 'UV1')
     for e, nm in zip(pe, PARAMS):
         con(e, '', node, nm)     # '' = the parameter's first output, RGB (float3)
-    con(node, '', xf, 'Input')
+    con(node, '', xf, '')  # the Transform's one input is unnamed
     con(src[0], src[1], sm, 'A')
     con(xf, '', sm, 'B')
     # Connecting a new expression to an output replaces the old link; the gait chain now feeds Add.A.

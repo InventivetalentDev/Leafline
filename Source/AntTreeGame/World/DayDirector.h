@@ -94,6 +94,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day")
 	FLookTuning Look;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut")
+	FCleanCutTuning CleanCut;
+
 	/** Push Look to the level's sun, sky light, atmosphere and fog. */
 	void ApplyLook();
 
@@ -117,10 +120,19 @@ public:
 	void OnAntReachedNest(AAntPawn* Ant);
 	/** A piece reached the nest (scout or recruit): today's stats, the colony's haul, milestones. */
 	void CreditHaul(float Mass, bool bByRecruit);
-	/** A leaf was bitten (scout or recruit): today's cut heights (logged at day end). */
-	void NoteCut(int32 Leaf);
-	/** Switch the camera between ants that are out or returning. */
+	/** A leaf was bitten (scout or recruit): today's cut heights and clean cuts. */
+	void NoteCut(int32 Leaf, bool bClean, bool bByRecruit);
+	bool ShouldTeachCleanCut() const { return CleanCut.bCleanCut && ScoutCutsForHint < 2; }
+	/** Switch the camera between ants that are out or returning (FDayTuning::bShiftToReturning: a returning one is taken
+	 *  over; while the bird hunts an unattended scout, straight to that one). */
 	void CycleWorker();
+	/** The scout the bird is diving at while nobody controls it, or while the camera only follows it walking home (the shift
+	 *  prompt), or INDEX_NONE. Needs bShiftToReturning. */
+	int32 GetBirdPromptWorker() const;
+	/** The ant was taken over on its way home and carries nothing: Q sends it on home empty (bShiftToReturning). */
+	bool CanSendOnEmpty(const AAntPawn* Ant) const;
+	/** A scout put its piece down (the bird's bait): a line its piece was on the way home for counts that piece as lost. */
+	void OnScoutDroppedPiece(AAntPawn* Ant);
 	/** Leave the recap screen for the next day. */
 	void ConfirmRecap() { MenuConfirm(); }
 
@@ -210,7 +222,15 @@ private:
 		// Blown off and walking home over the ground: where it last made headway, and when (world seconds).
 		FVector ProgressPos = FVector::ZeroVector;
 		double ProgressTime = -1.0;
+		/** Taken over on its way home this trip (bShiftToReturning): Q may send it on without a piece. */
+		bool bTakenOver = false;
 	};
+	/** Control worker Index (the cycle key); bShiftToReturning takes a returning one over. */
+	void ShiftTo(int32 Index, bool bFromPrompt);
+	/** Stop a returning scout's walk home where it stands and make it Out again (bShiftToReturning). */
+	void TakeOver(int32 Index);
+	/** The worker the shift prompt was last logged for (INDEX_NONE: none showing). */
+	int32 BirdPromptLogged = INDEX_NONE;
 	/** A blown-off scout that stalls on its walk home (against a root) is counted home, so the day can end. */
 	void RescueStalledScouts();
 
@@ -270,6 +290,7 @@ private:
 	double CutZSum = 0.0;
 	int32 CutCount = 0;
 	float CutZMin = 0.f;
+	int32 ScoutCutsForHint = 0;
 	/** Seed and stage of the tree currently grown (one tree on); -1 when it must be grown. */
 	int32 GrownTreeSeed = -1;
 	int32 GrownStage = -1;
