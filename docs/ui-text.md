@@ -119,6 +119,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
 | The four gust prompts above, shown to any ant in a gust | shown only while the controlled ant carries a piece or is cutting one | Playtest (15 Nov): "Gust popup comes even though I don't carry a leaf = no reason to grip". Without a piece the wind panel's warning stays; "Gripping. Release {Grip} when the gust passes" still shows if you grip anyway. |
+| (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
 | "Heading home on the trail.   {Cycle}: switch ant" | keep | |
 | "Release to finish the cut" | keep | |
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
@@ -225,6 +226,7 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 |---|---|---|---|
 | Pause | "Paused", "Resume", "Controls", "Options", "Credits", "Quit", the two prompt lines | keep | |
 | Options | "Mouse sensitivity", "Invert look", "Volume", "Graphics", "Back", the prompt lines | keep | |
+| Options (new, 27 Nov, P3) | "Edge warnings", values "Off", "25%" to "100%" | new | The strength of the screen-edge darkening for gusts and the bird's dive. "Edge warnings" fits the value column; "Screen-edge warnings" is clearer if the row has room. |
 | Options values (`LeaflinePlayerController.cpp`) | "0.50", "On"/"Off", "80%", "Low"/"Medium"/"High"/"Epic" | keep | "Epic" is the engine's name for the top level. "Ultra" is an option if the owner prefers. |
 | Controls | "follow a trail (hold)" | "ride a trail (hold)" | One verb (the title screen has the same list). |
 | Controls | "grip in a gust or a dive (hold)" | "grip in a gust or a bird dive (hold)" | "A dive" alone is unclear. |

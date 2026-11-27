@@ -20,6 +20,7 @@
 #include "Game/LeaflinePlayerController.h"
 #include "Colony/LineSystem.h"
 #include "Ant/AntCamera.h"
+#include "World/BirdSystem.h"
 
 namespace
 {
@@ -470,6 +471,22 @@ AAntPawn* ADayDirector::SpawnWorker(int32 Index)
 void ADayDirector::PossessNext()
 {
 	APlayerController* PC = Player.Get();
+	// Shift to any ant: an ant the player left standing on the tree (to take over another) is picked up again before a new
+	// worker leaves the nest, so sending the taken-over one on returns to the climb that was under way.
+	if (Tuning.bShiftToReturning)
+	{
+		for (int32 i = 0; i < Roster.Num(); ++i)
+		{
+			AAntPawn* Idle = Roster[i].Pawn.Get();
+			if (Roster[i].State == EWorkerState::Out && Idle && !Idle->IsPlayerControlled() && !Idle->IsVanishing())
+			{
+				Current = i;
+				if (PC) PC->Possess(Idle);
+				UE_LOG(LogLeafline, Log, TEXT("Back to worker %d, still out where it was left"), i);
+				return;
+			}
+		}
+	}
 	for (int32 i = 0; i < Roster.Num(); ++i)
 	{
 		if (Roster[i].State != EWorkerState::Waiting) continue;
@@ -514,6 +531,7 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 	if (Phase != EDayPhase::Shift || !Ant) return;
 	const int32 i = FindWorker(Ant);
 	if (i == INDEX_NONE || Roster[i].State != EWorkerState::Out || Ant->IsCutting()) return;
+	const bool bSendOnEmpty = CanSendOnEmpty(Ant);
 	if (Ant->Cut.bSendHomeNeedsFragment && !Ant->IsCarrying())
 	{
 		// An empty worker can always end its trip at the nest, so a day without cuts can still finish.
@@ -524,8 +542,12 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 			OnAntReachedNest(Ant);
 			return;
 		}
-		UE_LOG(LogLeafline, Log, TEXT("Send home ignored: worker %d carries nothing (walk to the nest and press it there)"), i);
-		return;
+		// Taken over on its way home (bShiftToReturning) and its piece put down for the bird: it goes on home empty.
+		if (!bSendOnEmpty)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Send home ignored: worker %d carries nothing (walk to the nest and press it there)"), i);
+			return;
+		}
 	}
 	Roster[i].State = EWorkerState::Returning;
 	Ant->StartReturn();
@@ -536,7 +558,15 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 		Lines->AddDrivenAnt(Ant);
 	}
 	LeafSound::Play(this, TEXT("send_home"), 0.6f);
-	UE_LOG(LogLeafline, Log, TEXT("Worker %d sent home carrying %.1f"), i, Ant->GetCarriedMass());
+	if (Roster[i].bTakenOver)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d sent on home %s from where it was taken over"), i,
+			Ant->IsCarrying() ? *FString::Printf(TEXT("carrying %.1f"), Ant->GetCarriedMass()) : TEXT("empty-handed"));
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d sent home carrying %.1f"), i, Ant->GetCarriedMass());
+	}
 	// Stay with it for a moment as it turns for home, so it is clear the worker is on its way; then the next comes out.
 	PendingPossess = 1.4f;
 	PendingFrom = Ant;
@@ -550,8 +580,8 @@ void ADayDirector::OnBlownOff(AAntPawn* Ant)
 	if (Was != EWorkerState::Out && Was != EWorkerState::Returning) return;
 	Roster[i].State = EWorkerState::BlownOff;
 	Stats.BlownOff += 1;
-	// A scout sent home with a piece started a line; that piece is now lost to the wind.
-	if (Lines && Was == EWorkerState::Returning) Lines->OnScoutPieceResolved(i, false, 0.f);
+	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way).
+	if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
 	if (Lines) Lines->AddDrivenAnt(Ant);
 	UE_LOG(LogLeafline, Log, TEXT("Worker %d blown off (was %s); it walks home empty-handed"), i, *UEnum::GetValueAsString(Was));
 	// Let the player watch the fall for a moment before the next worker comes out.
@@ -946,18 +976,102 @@ void ADayDirector::CycleWorker()
 		return;
 	}
 	if (Phase != EDayPhase::Shift || Roster.Num() == 0 || !Player.IsValid()) return;
+	// The bird is diving at a scout nobody controls: the key goes straight to that scout (the prompt says so).
+	const int32 Hunted = GetBirdPromptWorker();
+	if (Hunted != INDEX_NONE)
+	{
+		ShiftTo(Hunted, true);
+		return;
+	}
 	for (int32 Step = 1; Step <= Roster.Num(); ++Step)
 	{
 		const int32 i = (FMath::Max(Current, 0) + Step) % Roster.Num();
 		const FWorker& W = Roster[i];
 		if ((W.State == EWorkerState::Out || W.State == EWorkerState::Returning) && W.Pawn.IsValid() && i != Current)
 		{
-			Current = i;
-			Player->Possess(W.Pawn.Get());
-			UE_LOG(LogLeafline, Log, TEXT("Camera switched to worker %d"), i);
+			ShiftTo(i, false);
 			return;
 		}
 	}
+}
+
+void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
+{
+	if (!Roster.IsValidIndex(Index) || !Player.IsValid()) return;
+	AAntPawn* Ant = Roster[Index].Pawn.Get();
+	if (!Ant || Ant->IsVanishing()) return;
+	const bool bTakeOver = Tuning.bShiftToReturning && Roster[Index].State == EWorkerState::Returning;
+	Current = Index;
+	// Shift to any ant: a pending hand-off (after a send-home) must not pull control away from the ant just shifted to,
+	// which can be the one that was sent home.
+	if (Tuning.bShiftToReturning) PendingPossess = 0.f;
+	if (Player->GetPawn() != Ant) Player->Possess(Ant);
+	if (bTakeOver) TakeOver(Index);
+	if (bFromPrompt)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Shifted to worker %d, which the bird is diving at (the prompt's key)"), Index);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Camera switched to worker %d"), Index);
+	}
+}
+
+void ADayDirector::TakeOver(int32 Index)
+{
+	FWorker& W = Roster[Index];
+	AAntPawn* Ant = W.Pawn.Get();
+	UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	if (!M) return;
+	// Its trail from here on starts at the nest along the way it was walking home, so what it records next joins up
+	// (a ride outward along it, or a later send-home from where it stands, never jumps back to where it was sent home).
+	// The points lie on existing trails, so they are not drawn twice or counted in the trail laid.
+	const TArray<FTrailPoint>& Route = M->GetFollowPoints();
+	if (Trails && M->GetState() == EAntState::Returning && Route.Num() >= 2)
+	{
+		const int32 Upto = FMath::Clamp(M->GetFollowIndex() - 1, 0, Route.Num() - 1);
+		const int32 Path = Trails->StartPath(Route[0].Pos, Route[0].Normal);
+		for (int32 k = 1; k <= Upto; ++k) Trails->AddPoint(Path, Route[k].Pos, Route[k].Normal);
+		Trails->AddPoint(Path, M->GetSurfacePosition(), M->GetSurfaceNormal());
+		Ant->SetWorker(Index, Path);
+	}
+	// Back on the frame clock under the player's input (the line system drops it from its driven ants at its next step).
+	Ant->SetSimDriven(false);
+	if (M->GetState() == EAntState::Returning) M->StopFollow();
+	M->ConsumeFollowFinished();
+	W.State = EWorkerState::Out;
+	W.bTakenOver = true;
+	UE_LOG(LogLeafline, Log, TEXT("Worker %d taken over on its way home at %s (%s): it stands until moved or sent on"), Index,
+		*M->GetSurfacePosition().ToCompactString(), Ant->IsCarrying() ? *FString::Printf(TEXT("carrying %.1f"), Ant->GetCarriedMass()) : TEXT("empty"));
+}
+
+int32 ADayDirector::GetBirdPromptWorker() const
+{
+	if (!Tuning.bShiftToReturning || Phase != EDayPhase::Shift) return INDEX_NONE;
+	const ABirdSystem* Bird = ABirdSystem::Get(this);
+	const AAntPawn* Target = Bird ? Bird->GetDiveTarget() : nullptr;
+	if (!Target || Target->IsRecruit() || Target->IsVanishing()) return INDEX_NONE;
+	const int32 i = FindWorker(Target);
+	if (i == INDEX_NONE || (Roster[i].State != EWorkerState::Out && Roster[i].State != EWorkerState::Returning)) return INDEX_NONE;
+	// The camera may be following a scout that walks home by itself (the end of the shifts with bFastForwardHome off): that
+	// one is unattended too until the key takes it over.
+	if (Target->IsPlayerControlled() && Roster[i].State != EWorkerState::Returning) return INDEX_NONE;
+	return i;
+}
+
+bool ADayDirector::CanSendOnEmpty(const AAntPawn* Ant) const
+{
+	if (!Tuning.bShiftToReturning || !Ant || Ant->IsCarrying()) return false;
+	const int32 i = FindWorker(Ant);
+	return i != INDEX_NONE && Roster[i].bTakenOver && Roster[i].State == EWorkerState::Out;
+}
+
+void ADayDirector::OnScoutDroppedPiece(AAntPawn* Ant)
+{
+	const int32 i = FindWorker(Ant);
+	if (i == INDEX_NONE || !Roster[i].bTakenOver || !Lines) return;
+	// Sent home with it first, so a line was laid then and was waiting for this piece: it will not arrive now.
+	Lines->OnScoutPieceResolved(i, false, 0.f);
 }
 
 void ADayDirector::ShowTitle()
@@ -1080,6 +1194,17 @@ void ADayDirector::Tick(float DeltaTime)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("No ant under control with scouts waiting: the next one comes out"));
 		PossessNext();
+	}
+	// The shift prompt (bShiftToReturning): logged once per dive at an unattended scout, for checks from the log.
+	const int32 Hunted = GetBirdPromptWorker();
+	if (Hunted != BirdPromptLogged)
+	{
+		if (Hunted != INDEX_NONE)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Shift prompt: the bird is after worker %d (%s); the cycle key shifts to it"),
+				Hunted, Roster[Hunted].State == EWorkerState::Returning ? TEXT("walking home on its own") : TEXT("standing where it was left"));
+		}
+		BirdPromptLogged = Hunted;
 	}
 	UpdateDayFlow();
 	UpdateHarvestCamera(DeltaTime);

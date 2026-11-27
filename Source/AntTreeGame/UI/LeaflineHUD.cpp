@@ -2,6 +2,7 @@
 #include "AntTreeGame.h" // LogLeafline (a non-unity compile of this file needs it)
 #include "UI/PromptIcons.h"
 #include "UI/Credits.h"
+#include "UI/EdgeVignette.h"
 #include "Misc/App.h"
 #include "Debug/LeafDebug.h"
 #include "Engine/Texture2D.h"
@@ -133,6 +134,23 @@ namespace
 	/** Leaf.HudIcons: the icon versions of the wind panel and the carry read-out (off: the text HUD exactly as before). */
 	bool GHudIcons = true;
 
+	/** P3: the grip prompt for an empty ant while a gust pushes it: on above FWindTuning::EmptyPushPrompt (cm/s of drift),
+	 *  off under half of it, so it does not flicker as the drift eases. */
+	bool GEmptyPushPromptOn = false;
+	bool EmptyPushPrompt(const AAntPawn* Ant, const AWindSystem* Wind, EAntState S)
+	{
+		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+		if (!M || !Wind || Ant->IsCarrying() || Ant->IsCutting() || S != EAntState::Walking)
+		{
+			GEmptyPushPromptOn = false;
+			return false;
+		}
+		const float Drift = (float)M->GetWindPush().Size();
+		const float On = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
+		GEmptyPushPromptOn = GEmptyPushPromptOn ? Drift > 0.5f * On : Drift > On;
+		return GEmptyPushPromptOn;
+	}
+
 	FAutoConsoleCommand CmdHudIcons(
 		TEXT("Leaf.HudIcons"),
 		TEXT("Leaf.HudIcons [0|1]: animated icons in the wind panel and the carry read-out (1, default) or the text HUD as before (0); no argument toggles."),
@@ -246,6 +264,11 @@ void ALeaflineHUD::DrawHUD()
 		DrawDeliveryPops(Lines, Scale);
 		if (Lines && (Lines->IsActive() || D->IsHomeOnlyHarvest())) DrawHarvest(D, Lines, Scale);
 		return;
+	}
+	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel.
+	{
+		const ALeaflinePlayerController* VPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
+		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f);
 	}
 	if (D) DrawDayInfo(D, Scale);
 	if (D) DrawColonyCounter(D, Scale, Dt);
@@ -1264,7 +1287,10 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
 		const bool bCanDrop = Bird && Bird->CanDrop(Ant);
+		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it.
+		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		if (S == EAntState::Falling) Prompt = TEXT("Blown off! The piece is lost");
+		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		else if (Bird && Bird->IsDivingAt(Ant) && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
@@ -1279,6 +1305,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				: (Wind->GetPhase() == EWindPhase::Warning ? TEXT("Gust coming: hold {Grip} to grip, or move to the sheltered side")
 				                                           : TEXT("Gust! Hold {Grip} to grip"));
 		}
+		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
+		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
 		else if (S == EAntState::Returning) Prompt = TEXT("Heading home on the trail.   {Cycle}: switch ant");
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
@@ -1288,6 +1316,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (D && S == EAntState::Walking && M && D->IsNearNest(M->GetSurfacePosition()) && D->GetWorkerState(Ant->GetWorkerIndex()) == EWorkerState::Out && Ant->GetPathIndex() != INDEX_NONE && D->GetTrails() && D->GetTrails()->GetPoints(Ant->GetPathIndex()).Num() > 30)
 			Prompt = TEXT("{Send}: end this worker's trip");
 		else if (S == EAntState::Riding) Prompt = TEXT("Riding the trail.   Move to step off");
+		else if (D && S == EAntState::Walking && D->CanSendOnEmpty(Ant)) Prompt = TEXT("{Send}: send it on home");
 		else if (Ant->IsTrailInReach()) Prompt = TEXT("Hold {Follow}: ride the trail");
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)
@@ -1666,7 +1695,7 @@ void ALeaflineHUD::DrawPause(float Scale)
 	}
 
 	const float RW = 800.f * Scale, X = CX - RW * 0.5f;
-	const TCHAR* Labels[ALeaflinePlayerController::NumOptionRows] = { TEXT("Mouse sensitivity"), TEXT("Invert look"), TEXT("Volume"), TEXT("Graphics"), TEXT("Back") };
+	const TCHAR* Labels[ALeaflinePlayerController::NumOptionRows] = { TEXT("Mouse sensitivity"), TEXT("Invert look"), TEXT("Volume"), TEXT("Graphics"), TEXT("Edge warnings"), TEXT("Back") };
 	for (int32 r = 0; r < ALeaflinePlayerController::NumOptionRows; ++r)
 	{
 		const bool bBack = r == ALeaflinePlayerController::NumOptionRows - 1;
