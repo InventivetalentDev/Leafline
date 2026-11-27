@@ -540,6 +540,16 @@ void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, cons
 		MakeScreenBasis(N, Axis, F, R, 0);
 	}
 	if (Trust <= 0.f || F.IsNearlyZero() || R.IsNearlyZero()) return;
+	if (Tuning.bJunctionGate)
+	{
+		// Only as far as the carried direction disagrees with the reading: one that is already right stays as it is.
+		const FVector HeldWish = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+		const FVector ReadWish = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
+		if (HeldWish.IsNearlyZero() || ReadWish.IsNearlyZero()) return;
+		const float Off = (float)FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(HeldWish, ReadWish), -1.0, 1.0)));
+		Trust *= FMath::SmoothStep(Tuning.JunctionGateFromDeg, FMath::Max(Tuning.JunctionGateFullDeg, Tuning.JunctionGateFromDeg + 1.f), Off);
+		if (Trust <= 0.f) return;
+	}
 	const double Alpha = (1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Dt)) * Trust;
 	auto TurnToward = [&](FVector& V, const FVector& Goal)
 	{

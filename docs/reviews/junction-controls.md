@@ -1,0 +1,186 @@
+# Junction controls (P8): measurements and fix
+
+P8 of `docs/briefs/gameoff-weekend.md`. iCeeker (15 Nov): "forced along ways the player doesn't want; controls feel
+terrible at trunk-to-branch transitions". Their run was before the exact screen-direction mapping went on by default
+(affbf91, 15 Nov 21:20), so this measures what is left with it on, then fixes the worst cases behind a switch.
+
+## Summary
+
+Measured on `main` of 27 Nov afternoon (P1, P2, P3, P5, P7 merged; P3's wind push on, as shipped), the exact mapping on,
+144 scripted walks a variant (`Saved/Logs/JunctionTest-final.log`):
+
+| | junction walks (96) | open-bark walks (28) |
+|---|---|---|
+| Baseline: time over 45 deg | 112.6 s (1.17 s a walk; 59 walks over 0.25 s) | 3.2 s (0.11 s a walk; 1 walk) |
+| Baseline: time over 90 deg | 61.8 s | 3.2 s |
+| `bJunctionSteer`: over 45 deg | **77.4 s (-31 %)**; 49 walks over 0.25 s | 4.0 s; the steer acted in **0** of 28 walks |
+| `bJunctionSteer`: over 90 deg | **40.6 s (-34 %)** | 3.4 s |
+| `bExactBehind`: over 45 / 90 deg | 115.9 s / 61.0 s (no gain) | 3.3 s / 3.2 s |
+
+Over the 90 junction walks whose start matched between the two runs (press within 20 deg, see Noise), the steer cuts
+time over 45 deg by 35 % and over 90 deg by 40 %; 35 walks got better by more than 0.25 s, 9 worse. Its open-bark
+differences are run-to-run noise: it never acted there (see Noise).
+
+What is left with the exact mapping, worst first:
+
+1. **Reversed from the press, in a grazing view along a limb** (not a junction effect). Walking along a limb's flank or
+   top with the camera behind and low (0 to 8 deg above the bark, or just below its plane, seen through the wood), the
+   exact mapping hands over to the old rule (fit under 0.5, or bark facing away), and the old rule sends the ant the
+   other way: 141 to 180 deg off from the first frame, for as long as the stick is held (the three worst walks, 3.8 to
+   5.0 s). The input view's own W label points backwards (shot 5). A fresh press is as wrong at that moment and only
+   comes right once the view improves. 8 of 96 junction walks start more than 45 deg off.
+2. **Reversal through the crotch** (junction-specific, the biggest junction effect). Walking down the trunk onto a
+   limb's top, or along a limb's top back onto the trunk: the held direction is carried through the crotch's curve (up to
+   about 140 deg on steep limbs) and comes out pointing back, so the ant goes up the limb instead of past it, or up the
+   trunk instead of down: 165 to 180 deg off for 2.5 to 3.4 s, until the stick is let go. A fresh press right after the
+   crossing would be right (9 to 40 deg off, under 15 within half a second). The steer fixes most of these.
+3. **Into a limb's underside from below, camera ahead** (junction-specific). After the crossing the ant runs out along
+   the underside while the stick points elsewhere, 2.4 to 3.0 s, mostly seen through the wood. The steer helps with the
+   camera at the side (2.4 to 1.1 s) but not with it ahead.
+4. **Circling thin wood** (open bark, by design). Holding a direction across a thin trunk (82 cm, high up) walks round it;
+   behind it the motion on screen reverses (3.2 s, the only open-bark walk over 0.25 s). The control trace already
+   notes this as by design.
+
+The camera's own turn after a crossing (its up eases from the bark's normal toward world up on thin wood, at most
+45 deg/s) adds to these but is not their cause: in the stretches over 45 deg the camera turned at 0 to 45 deg/s, while
+the held direction had drifted 60 to 180 deg from a fresh reading.
+
+## Findings, ranked worst first
+
+Baseline time over 45 deg (worst angle), then with `bJunctionSteer`. "View": the camera's direction round the bark from
+the way to the junction, and its height above the bark at the press. Limbs: 24 (58 cm, pitch 32), 18 (122 cm, pitch
+38) and 9 (195 cm, pitch 31) leave the trunk; 49 (30 cm, pitch 71) and 103 (30 cm) leave limbs (the trunk has no limb
+under 54 cm with room to walk).
+
+| # | Walk | View | Baseline | Steer | Mechanism |
+|---|---|---|---|---|---|
+| 1 | r120 offflank cam0 | -3 deg, 1 deg above | 5.03 s (180) | 3.56 s (180) | 1, grazing; shot 5 |
+| 2 | r60 offflank cam0 | -9 deg, 2 deg below | 3.83 s (163) | 3.83 s (172) | 1, grazing |
+| 3 | r60 off cam0 | 0 deg, 6 deg below | 3.81 s (180) | 1.89 s (140) | 1, through the wood; shot 6 |
+| 4 | r30 below cam2 | 176 deg, 3 deg below | 3.46 s (125) | 3.45 s (126) | 1 |
+| 5 | r120 above cam2 | 180 deg, 34 deg | 3.41 s (180) | 2.43 s (179) | 2 |
+| 6 | r60 barkside cam0 | 1 deg, 32 deg | 3.20 s (177) | 3.47 s (171) | 4, open bark |
+| 7 | r200 above cam2 | 180 deg, 34 deg | 3.10 s (165) | 0.28 s (95) | 2 |
+| 8 | r60 below cam2 | 179 deg, 8 deg | 3.02 s (179) | 2.59 s (87) | 3 |
+| 9 | r120 oblique cam2 | 180 deg, 34 deg | 3.01 s (173) | 2.53 s (118) | 3 |
+| 10 | r30 above cam0 | -5 deg, 5 deg below | 2.91 s (147) | 2.90 s (146) | 1 |
+| 11 | r30 above cam1 | 86 deg, 10 deg | 2.72 s (180) | 0.34 s (113) | 2 |
+| 12 | r60 off cam3 | -74 deg, 24 deg | 2.69 s (121) | 0.00 s | 2 |
+| 13 | r120 below cam2 | 180 deg, 30 deg | 2.68 s (180) | 2.71 s (168) | 3; shot 4 |
+| 14 | r60 off cam2 | -179 deg, 70 deg | 2.68 s (174) | 0.14 s (127) | 2 |
+| 15 | r30 above cam2 | 142 deg, 59 deg | 2.62 s (180) | 0.15 s (132) | 2; shot 3 |
+| 16 | r60 above cam2 | -179 deg, 67 deg | 2.51 s (180) | 0.00 s | 2; shot 1 |
+| 17 | r60 oblique cam2 | 178 deg, 13 deg | 2.50 s (112) | 2.24 s (99) | 3 |
+| 18 | r120 below cam3 | -91 deg, 32 deg | 2.43 s (94) | 1.10 s (145) | 3 |
+| 19 | r120 below cam1 | 91 deg, 32 deg | 2.43 s (91) | 1.11 s (136) | 3 |
+| 20 | r120 side cam2 | 179 deg, 40 deg | 2.41 s (179) | 1.69 s (180) | 2 and 3 |
+
+Seconds over 45 deg by approach and limb, baseline [steer], sum of the four cameras:
+
+| Approach | 30 cm | 58 cm | 122 cm | 195 cm |
+|---|---|---|---|---|
+| below | 5.85 [4.72] | 5.09 [4.37] | 7.54 [4.92] | 0.00 [0.00] |
+| oblique | 2.27 [2.73] | 4.60 [4.81] | 4.68 [3.79] | 0.00 [0.00] |
+| side | 4.47 [7.78] | 3.00 [3.77] | 4.58 [4.62] | 0.30 [0.43] |
+| above | 10.11 [3.39] | 6.05 [3.44] | 6.57 [6.45] | 8.98 [2.31] |
+| off | 2.54 [1.22] | 11.08 [2.24] | 2.90 [1.73] | 0.61 [1.00] |
+| offflank | 6.55 [2.87] | 4.27 [5.01] | 6.73 [4.92] | 3.79 [0.84] |
+| barkbelow (open) | no clear spot | 0.00 [0.00] | 0.00 [0.00] | 0.00 [0.00] |
+| barkside (open) | no clear spot | 3.20 [3.47] | 0.00 [0.00] | 0.00 [0.00] |
+| limbout (open) | 0.00 [0.51] | no clear spot | no clear spot | no clear spot |
+
+"No clear spot": no walk of that kind stayed 50 cm outside every junction zone (12 of 144 a variant).
+
+Walks where the steer acted and made it worse by more than 0.25 s from the same start: r120 above cam3 (1.23 to 2.37 s),
+r120 oblique cam3 (0 to 1.26), r120 side cam0 (0 to 1.49, at most 48 deg), r60 above cam3 (0 to 1.51), r60 oblique cam3
+(0.14 to 1.38), r60 offflank cam1 (0.44 to 1.18), r60 side cam0 (0.61 to 2.22), r200 off cam3 (0 to 0.86). In most of
+them the carried direction was already right and following the live reading moved it off; `bJunctionGate` (below) is
+the answer to that.
+
+### Screenshots
+
+Taken with the input view on (W/A/S/D labels, the stick and the rule at the left) and P3's wind cues on (the blue
+streaks), 1280x720. The worktree's `Saved` is a junction to `C:\wtbuild\t3-3c6facc0-44ccc4fc28efcdcc\Saved`.
+
+1. r60 above cam2 (down the trunk onto the 58 cm limb, camera ahead looking back): the start,
+   `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-1-r60-above-cam2-start-0.5s.png`; 1.6 s in with the switch off, on the limb and heading back out of the
+   frame while the stick is down, `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-1-r60-above-cam2-off-1.6s.png`; with it on, still moving down the screen,
+   `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-1-r60-above-cam2-steer-1.6s.png`.
+2. r60 off cam1 (limb to trunk, camera from the side), 1.8 s: off `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-2-r60-off-cam1-off-1.8s.png`, on
+   `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-2-r60-off-cam1-steer-1.8s.png`.
+3. r30 above cam2 (onto a steep 30 cm bough), 1.3 s: off `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-3-r30-above-cam2-off-1.3s.png`, on
+   `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-3-r30-above-cam2-steer-1.3s.png`.
+4. r120 below cam2 (into the underside, camera ahead; not fixed), 2.6 s: off `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-4-r120-below-cam2-off-2.6s.png`,
+   on `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-4-r120-below-cam2-steer-2.6s.png`.
+5. r120 offflank cam0 (grazing view along the flank; the stick is up and the input view's W sits below the ant),
+   `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-5-r120-offflank-cam0-off-2.0s.png`.
+6. r60 off cam0 (camera just below the limb's top, seen through the wood), `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-6-r60-off-cam0-off-1.5s.png`.
+
+The run's other shots are `final-1.png` to `final-24.png` in the same folder (their order is in the log's
+`Junction shot` lines).
+
+<!-- CALM -->
+
+
+## Method
+
+**Harness.** `Leaf.JunctionTest`, `Leaf.JunctionSweep` and `Leaf.JunctionList` (`Source/AntTreeGame/Debug/JunctionCommands.cpp`,
+listed in `docs/tech.md`), run standalone by `Tools/junction_test.sh` in the save slot `JunctionTest` (fresh colony,
+day 1, one tree per stage on: "the old giant", seed 675856; bird off). Each run:
+
+1. Picks the limb leaving the trunk whose radius where it leaves the bark is nearest the one asked for (30, 60, 120,
+   200 cm: limbs 24/23-class at about 259 m, 18 at 185 m, 9 at 85 m; the start must lie on the expected bark and the
+   straight line to the junction must meet no third branch, else the next limb is taken).
+2. Puts the ant on the bark: for the approaches onto the limb, on the trunk outside the junction's fillet zone (at
+   least 150 cm before the limb's footprint) below it, 45 degrees below-side, beside it or above it; for the approaches
+   off the limb, on its top or 60 degrees round on its flank, at least 250 cm out. Open-bark controls: the same walks
+   on the trunk's far side (no junction there), and along the limb toward its tip.
+3. Aims the camera 0, 90, 180 or 270 degrees round the bark normal from the way to the junction ("cam0" behind the ant,
+   "cam2" ahead of it looking back), at the default pitch (-25), waits 3.6 s for the camera to settle.
+4. Holds one stick direction: the way the bark toward the junction shows on screen at the ant, from a centred stick
+   (so the held directions are read fresh, with the exact mapping). It holds it for the walk to the junction plus
+   2.5 s.
+5. Every frame, measures the angle on screen between the stick's direction and the ant's movement (its velocity
+   projected at the ant). Every stretch over 45 degrees is logged with its length, its worst angle, where it happened
+   and the camera's turn rate; the run logs time over 45 and over 90 degrees, when the ant crossed onto the other
+   branch, and two diagnostics: how far the **held** direction lies off the stick on screen, and how far a **fresh
+   press** of the same stick (the live camera) would lie off it.
+
+The metric is the brief's: the ant's movement more than 45 degrees off the stick's screen direction, and for how long.
+It counts the first 0.1 s of acceleration too (speed over 30 cm/s), which is under 5 degrees in every run.
+
+## The switches
+
+**`bJunctionSteer`** (`Leaf.Tune move bJunctionSteer True`, default `False`; `FAntMoveTuning`, `docs/tech.md` Movement).
+Nothing changes on the approach. When the ant crosses between a branch and its parent or child (junctions of branches at
+least 20 cm thick at the base, so not twigs), for 1 s (`JunctionAfterSeconds`) the held stick direction turns toward the
+live camera's exact reading of the stick (`JunctionFollowRate` 10/s), weighted by how well the bark is seen (the exact
+mapping's fit, the same hand-over as `ExactMinFit`/`ExactFullFit`; with `bJunctionExactBehind` also on bark seen through
+the wood). It acts once per junction and re-arms only when the ant is outside every junction zone of its branch (the
+fillet zones), so it cannot pull the ant back and forth across a crotch. Away from junctions the held directions are only
+carried, exactly as before; the sweep logs the steer's weight for every walk to show it stayed 0 on the open-bark walks.
+
+Why this shape: in the traces, the carried direction is right up to the crossing and comes out 110 to 180 degrees off
+after it, while a fresh press of the same stick, read from the live camera, would be right within about half a second of
+the crossing (9 to 40 degrees, then under 15). A first version steered in the whole zone, read against the camera frozen
+at the zone's edge (so the camera's own turn would not steer): it fixed the reversals but broke approaches that were right
+(a 200 cm limb's flank from the side with the camera behind: 0 to 3.6 s over 45 degrees) and pulled the ant back and forth
+across some crotches. It is gone.
+
+**`bExactBehind`** (`Leaf.Tune move bExactBehind True`, default `False`): the exact mapping also on bark seen through the
+wood, everywhere. It is not part of the junction fix: it changes open bark too, so it is for the owner to judge (see the
+questions at the end).
+
+## What the owner should try
+
+The switch is live: no restart. In a dev build press F3 for the input view (the W/A/S/D paths and the rule in charge).
+
+1. Open the console and type `Leaf.Tune move bJunctionSteer True`; `False` turns it back off.
+2. Walk down the trunk onto a steep limb (from above, camera behind you), walk along a limb back to the trunk (once with
+   the camera behind you, once looking back at the ant from the trunk side), and walk into a limb's flank from the
+   side. Hold the stick through the junction, then do the same with the switch off.
+3. To get to the measured spots: `Leaf.JunctionTest <radius> <case> <cam> place` puts the ant and the camera exactly
+   where a measured walk starts and stops there, so you hold the stick yourself (`Leaf.JunctionTest 60 above 0 place`,
+   then hold S). Without `place` it walks by itself.
+4. Judge: does the ant keep going the way the stick points on screen through the junction, and is anything on plain bark
+   (the trunk away from limbs, the middle of a limb) different? It should not be.
