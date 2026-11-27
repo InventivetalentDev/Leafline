@@ -124,6 +124,9 @@ struct FDayTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float PathSpacing = 10.f;
 	/** How close the ant must be to a trail to ride it (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RideReach = 60.f;
+	/** The first time a later scout (not the day's first) stands at the nest with a trail in reach, the ride prompt
+	 *  shows large, once per save (P6, 28 Nov). False: the ride prompt always shows at its usual size. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bBigRidePrompt = true;
 	/** Ground distance from the nest that counts as home (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestRadius = 220.f;
 	/** Sun pitch (degrees below horizon) for the first and last shift of a day. */

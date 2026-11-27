@@ -104,6 +104,14 @@ struct FAntCameraTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float LookUpMinBoom = 60.f;
 	/** Rate at which the yaw drifts behind the ant while it moves (1/s). 0 = free orbit only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float AutoAlignRate = 0.f;
+	/** A trail ride at speed (FAntMoveTuning::bRideRamp): the boom is this many times longer at the top speed, eased in
+	 *  and out at RideBoomRate (1/s). 1: no pull-back. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBoomScale = 1.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBoomRate = 1.5f;
+	/** The follow spring trails an ant moving at v by 2v / FollowFrequency (150 cm at 600 cm/s, 275 at 1,100): the share of
+	 *  the ride's extra speed over RideSpeed whose lag the look-at point takes out by leading the ant, so a fast ride sits
+	 *  in the frame as a 600 cm/s ride did. 0: no lead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideLeadComp = 1.f;
 };
 
 /**
@@ -199,4 +207,13 @@ private:
 	bool bOverviewPlaced = false;
 	FVector OverviewLoc = FVector::ZeroVector;
 	FVector OverviewLook = FVector::ZeroVector;
+	/** Trail ride at speed: the boom's pull-back (0..1, eased) and the look-at point's lead (eased). */
+	float RideBoomEase = 0.f;
+	FVector RideLead = FVector::ZeroVector;
+	float RideLogTimer = 0.f;
+	/** During a ride: how close the ant came to the frame's edge (1 = on it), logged when the ride ends. */
+	bool bRideFramed = false;
+	float RideEdgeMax = 0.f;
+	float RideEdgeSum = 0.f;
+	int32 RideEdgeFrames = 0;
 };

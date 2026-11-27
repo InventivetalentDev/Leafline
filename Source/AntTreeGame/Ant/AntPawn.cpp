@@ -759,8 +759,9 @@ void AAntPawn::UpdateRiding(float Dt)
 		ADayDirector* D = GetDirector();
 		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
 		{
-			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding);
-			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d"), *GetName(), Path, Index, Trails->GetPoints(Path).Num());
+			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
+				Movement->IsRideRampOn() ? TEXT(" (speeding up)") : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -944,6 +945,17 @@ void AAntPawn::UpdateRecording()
 	const FVector P = Movement->GetSurfacePosition();
 	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
 	{
+		// A fast ride (up to RideTopSpeed, P6) covers more than one spacing a frame: fill in points projected onto the bark,
+		// so the trail it lays is as dense as before. Ramped rides only, and only for a gap a ride makes (not a teleport).
+		const double Gap = FVector::Dist(P, LastRecordPos);
+		const int32 Fill = State == EAntState::Riding && Movement->IsRideRampOn() && Gap < Spacing * 10.0 && Trails->GetPoints(PathIndex).Num() > 0
+			? FMath::FloorToInt(Gap / Spacing) - 1 : 0;
+		const ATreeActor* Tree = Fill > 0 ? GetTree() : nullptr;
+		for (int32 k = 1; Tree && k <= Fill; ++k)
+		{
+			FVector Q = FMath::Lerp(LastRecordPos, P, double(k) / (Fill + 1)), N;
+			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) Trails->AddPoint(PathIndex, Q, N);
+		}
 		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
 		LastRecordPos = P;
 	}

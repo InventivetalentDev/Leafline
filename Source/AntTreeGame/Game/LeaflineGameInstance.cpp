@@ -287,6 +287,18 @@ void ULeaflineGameInstance::MarkEndCardSeen()
 	SaveNow();
 }
 
+bool ULeaflineGameInstance::HasSeenRidePrompt() const
+{
+	return !Colony || Colony->bRidePromptSeen;
+}
+
+void ULeaflineGameInstance::MarkRidePromptSeen()
+{
+	if (!Colony || Colony->bRidePromptSeen) return;
+	Colony->bRidePromptSeen = true;
+	UE_LOG(LogLeafline, Log, TEXT("Large ride prompt shown (once per save; written at day end)"));
+}
+
 void ULeaflineGameInstance::ApplyUpgradesToAnt(AAntPawn* Ant)
 {
 	if (!IsValid(Ant) || !IsValid(Ant->GetAntMovement())) return;
