@@ -120,7 +120,7 @@ struct FCleanCutTuning
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCleanCut = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCleanCut = true;
 	/** Timing window half-widths in fragment size, at Mandibles levels 0 and 6. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
 	float BaseHalfWidth = 0.018f;
