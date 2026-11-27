@@ -2,12 +2,12 @@
 # One standalone run: the ant with recruits (acceptance test 3) and the wind map (test 2), on seed 517192 in the RefShot
 # slot, pool 4, three lines. Usage: ROOT=<tree> Tools/ant_shots.sh <label> [extra args]. Files Saved/RefShots/<label>-<view>.png
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: ant_shots.sh <label> [extra args]}
 EXTRA=${2:-}
 SEED=${SEED:-517192}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 LOG=$ROOT/Saved/Logs/AntShots.log
@@ -30,7 +30,8 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" antshots.XXXX)
 sleep 1
-(cd /mnt/c && timeout 400 "$MAIN/Scripts/unreal-lock.sh" ant-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" AntShots.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 400 "$HERE/Scripts/unreal-lock.sh" ant-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" AntShots.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" | sort); do
 	[ $i -ge ${#VIEWS[@]} ] && break

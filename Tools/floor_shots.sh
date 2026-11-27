@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # One standalone run that takes the ant-look and forest-floor screenshots of docs/briefs/ant-and-ground.md (acceptance
 # tests 1 and 2 partly) on seed 15161, in the RefShot slot. Runs this tree's binaries (ROOT) through the Unreal lock.
-# Usage: ROOT=/mnt/d/UnrealProjects/leafline-floor Tools/floor_shots.sh <label> [extra game args]
+# Usage: ROOT=D:/UnrealProjects/leafline-floor Tools/floor_shots.sh <label> [extra game args]
 # Files: Saved/RefShots/<label>-<view>.png, taken in the order of VIEWS below.
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: floor_shots.sh <label> [extra args]}
 EXTRA=${2:-}
 SEED=${SEED:-15161}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 LOG=$ROOT/Saved/Logs/FloorShots.log
@@ -38,7 +38,8 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" floorshots.XXXX)
 sleep 1
-(cd /mnt/c && timeout 500 "$MAIN/Scripts/unreal-lock.sh" floor-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorShots.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 500 "$HERE/Scripts/unreal-lock.sh" floor-shots -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" FloorShots.log "$CMDS" "-LeafSlot=RefShot $EXTRA" >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" | sort); do
 	[ $i -ge ${#VIEWS[@]} ] && break
