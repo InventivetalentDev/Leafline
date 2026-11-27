@@ -185,6 +185,60 @@ struct FWindTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cues") float CueGripTug = 1.f;
 	/** The gripping body sinks this far into the bark (cm): the feet dig in, which reads at game distance. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cues") float CueGripSink = 1.2f;
+
+	// Wind you can feel without a piece (P3, docs/briefs/gameoff-weekend.md). The controlled ant, empty and walking on
+	// exposed bark in a gust, is carried along the bark the way the wind runs over it: a drift added to its walk
+	// (UAntMovementComponent::SetWindPush, a separate term), so it is slowed walking into the wind and pushed sideways
+	// otherwise. Drift = EmptyPushSpeed x force over hold (as in the blow-off test: gust part x PeakForce x exposure x
+	// BodyArea / hold) x how much of the wind runs along the bark, at most EmptyPushMax; nothing on sheltered bark.
+	// Gripping stops it. It never blows the ant off (an empty ant's force over hold stays under 0.5 with these numbers).
+	/** The switch: Leaf.Tune wind bEmptyPush True|False. On since its acceptance test (27 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") bool bEmptyPush = true;
+	/** Drift (cm/s) per unit of force over hold. Day 1, full gust, a red spot (exposure 0.75): about 65 cm/s. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushSpeed = 400.f;
+	/** At most this drift (cm/s; walking is 200). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushMax = 130.f;
+	/** The push starts once the wind's strength passes this (the warning tops out at 0.35 of the gust), so calm air and
+	 *  most of the warning push nothing: gust part = (strength - this) / (1 - this). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushFrom = 0.3f;
+	/** Sheltered bark (exposure under LeafExposure::ShelteredBelow, the HUD's green) pushes nothing; soft edge of this
+	 *  half width round that line. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushShelterSoft = 0.05f;
+	/** Facing the wind square on, it presses the ant to the bark instead of along it: the push fades in as the share of
+	 *  the wind running along the bark rises from 0 to this (the sine of the angle off square on). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushAlongFull = 0.3f;
+	/** How fast the drift follows the wind (1/s): it builds and eases off over about 1 / this seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushRate = 4.f;
+	/** The grip prompt shows for an empty ant while its drift is over this (cm/s), and goes under half of it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushPrompt = 20.f;
+
+	// Screen-edge warnings (P3, UI/EdgeVignette.*): drawn on the HUD canvas for the controlled ant, both scaled to nothing
+	// in shelter, times the Options row "Edge warnings". Leaf.Vignette 0|1 sets bVignette.
+	/** The switch for both warnings (Leaf.Vignette). On since its acceptance test (27 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") bool bVignette = true;
+	/** Wind: darkness at the screen's edge on the side the wind comes from, at the gust (0..1, as seen: 0.6 makes the edge
+	 *  40 % as bright; UI/EdgeVignette converts it to the canvas's linear alpha). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindAlpha = 0.6f;
+	/** How far it reaches in at the gust, as a share of the screen's height (half of it at the start of the warning). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindDepth = 0.3f;
+	/** Share of the gust's darkness reached at the end of the warning (it builds over the warning, then to 1 as the gust
+	 *  rises, and fades as it falls). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWarnShare = 0.65f;
+	/** Dark streaks running in from that edge along the wind, at the gust (fewer while it builds), their darkness and speed
+	 *  (crossings of the band per second). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") int32 VignetteStreaks = 18;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteStreakAlpha = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteStreakSpeed = 1.4f;
+	/** Wind along the view (toward or away from the camera): every edge gets this share, as a faint frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteAlongShare = 0.35f;
+	/** Bird: darkness of the wing shadow that sweeps across the top edge when the bird dives at the controlled ant. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdAlpha = 0.75f;
+	/** The sweep's duration (s) from the dive's start; it comes from the side the bird is on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdSweep = 1.1f;
+	/** A soft dark band along the top edge that builds to this darkness at the pass and fades after it, and its depth as a
+	 *  share of the screen's height. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdBand = 0.45f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdDepth = 0.25f;
 };
 
 /**
@@ -241,6 +295,9 @@ public:
 	float GetHold(float GripMultiplier, bool bGripping) const;
 	/** Force over hold for a fragment at full gust and full exposure, without gripping (what an unattended ant faces). */
 	float PredictRiskRatio(float FragmentDiameterCm, float GripMultiplier) const;
+	/** P3: the drift the wind gives an empty ant on bark with normal N and this exposure (cm/s, along the bark; zero in
+	 *  calm, on sheltered bark and with bEmptyPush off). OutRatio: the empty ant's force over hold now. */
+	FVector EmptyPushVelocity(const FVector& Normal, float Exposure, float GripMultiplier, float* OutRatio = nullptr) const;
 
 	static AWindSystem* Get(const UObject* WorldContext);
 

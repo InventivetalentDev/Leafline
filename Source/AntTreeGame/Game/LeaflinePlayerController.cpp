@@ -560,6 +560,7 @@ FString ALeaflinePlayerController::GetOptionValueText(int32 Row) const
 		static const TCHAR* Names[4] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic") };
 		return Names[QualityLevel()];
 	}
+	case 4: return EdgeWarnings <= 0.f ? FString(TEXT("Off")) : FString::Printf(TEXT("%d%%"), FMath::RoundToInt(EdgeWarnings * 100.f));
 	default: return FString();
 	}
 }
@@ -589,6 +590,10 @@ void ALeaflinePlayerController::ChangeOption(int32 Row, int32 Dir)
 			S->ApplySettings(false);
 		}
 		break;
+	case 4:
+		// Screen-edge warnings (P3, UI/EdgeVignette.*): off, 25 % ... 100 %.
+		EdgeWarnings = FMath::Clamp(FMath::RoundToFloat((EdgeWarnings + 0.25f * Dir) * 4.f) / 4.f, 0.f, 1.f);
+		break;
 	default:
 		return;
 	}
@@ -605,6 +610,7 @@ void ALeaflinePlayerController::LoadOptions()
 	if (GConfig->GetFloat(OptionsSection, TEXT("MouseSensitivity"), F, GGameUserSettingsIni)) MouseSensitivity = FMath::Clamp(F, 0.05f, 1.f);
 	if (GConfig->GetBool(OptionsSection, TEXT("InvertPitch"), B, GGameUserSettingsIni)) bInvertPitch = B;
 	if (GConfig->GetFloat(OptionsSection, TEXT("Volume"), F, GGameUserSettingsIni)) MasterVolume = FMath::Clamp(F, 0.f, 1.f);
+	if (GConfig->GetFloat(OptionsSection, TEXT("EdgeWarnings"), F, GGameUserSettingsIni)) EdgeWarnings = FMath::Clamp(F, 0.f, 1.f);
 	if (UWorld* World = GetWorld())
 	{
 		if (FAudioDeviceHandle Device = World->GetAudioDevice()) Device->SetTransientPrimaryVolume(MasterVolume);
@@ -618,6 +624,7 @@ void ALeaflinePlayerController::SaveOptions() const
 		GConfig->SetFloat(OptionsSection, TEXT("MouseSensitivity"), MouseSensitivity, GGameUserSettingsIni);
 		GConfig->SetBool(OptionsSection, TEXT("InvertPitch"), bInvertPitch, GGameUserSettingsIni);
 		GConfig->SetFloat(OptionsSection, TEXT("Volume"), MasterVolume, GGameUserSettingsIni);
+		GConfig->SetFloat(OptionsSection, TEXT("EdgeWarnings"), EdgeWarnings, GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 	if (UGameUserSettings* S = GEngine ? GEngine->GetGameUserSettings() : nullptr) S->SaveSettings();

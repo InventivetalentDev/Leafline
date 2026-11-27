@@ -331,13 +331,13 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTune(
 		TEXT("Leaf.Tune"),
-		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
+		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut|idle> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || Args.Num() < 1)
 			{
-				TuneMessage(TEXT("Leaf.Tune <cam|move|input> [Field] [Value] (needs a running game)"));
+				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut|idle> [Field] [Value] (needs a running game)"));
 				return;
 			}
 			const FString Which = Args[0].ToLower();
@@ -353,11 +353,20 @@ namespace
 				}
 			};
 			ADayDirector* LookOwner = nullptr;
+			AAntPawn* IdleOwner = nullptr;
 			if (Which == TEXT("cam")) UseTuning(PC->GetAntCamera());
 			else if (Which == TEXT("day")) UseTuning(ADayDirector::Get(World));
 			else if (Which == TEXT("line")) UseTuning(ALineSystem::Get(World));
 			else if (Which == TEXT("wind")) UseTuning(AWindSystem::Get(World));
 			else if (Which == TEXT("bird")) UseTuning(ABirdSystem::Get(World));
+			else if (Which == TEXT("cut"))
+			{
+				if (ADayDirector* Director = ADayDirector::Get(World))
+				{
+					Type = FCleanCutTuning::StaticStruct();
+					Data = &Director->CleanCut;
+				}
+			}
 			else if (Which == TEXT("look"))
 			{
 				LookOwner = ADayDirector::Get(World);
@@ -368,6 +377,13 @@ namespace
 				}
 			}
 			else if (Which == TEXT("move")) UseTuning(PC->GetAnt() ? PC->GetAnt()->GetAntMovement() : nullptr);
+			else if (Which == TEXT("idle") && PC->GetAnt())
+			{
+				// The idle ant (P7): the controlled ant's, then copied to every ant (AAntPawn::ShareIdleTuning).
+				IdleOwner = PC->GetAnt();
+				Type = FAntIdleTuning::StaticStruct();
+				Data = &IdleOwner->Idle;
+			}
 			else if (Which == TEXT("input"))
 			{
 				Type = ALeaflinePlayerController::StaticClass();
@@ -375,7 +391,7 @@ namespace
 			}
 			if (!Type || !Data)
 			{
-				TuneMessage(FString::Printf(TEXT("Leaf.Tune: nothing to tune for '%s' (use cam, move or input)"), *Args[0]));
+				TuneMessage(FString::Printf(TEXT("Leaf.Tune: nothing to tune for '%s'"), *Args[0]));
 				return;
 			}
 			auto Print = [&](const FProperty* P)
@@ -403,6 +419,7 @@ namespace
 				// ';' stands for ',' so colours can be given in -ExecCmds, which splits on commas: (R=1;G=0.8;B=0.6;A=1)
 				P->ImportText_Direct(*Args[2].Replace(TEXT(";"), TEXT(",")), P->ContainerPtrToValuePtr<void>(Data), nullptr, PPF_None);
 				if (LookOwner) LookOwner->ApplyLook();
+				if (IdleOwner) AAntPawn::ShareIdleTuning(IdleOwner);
 			}
 			Print(P);
 		}));

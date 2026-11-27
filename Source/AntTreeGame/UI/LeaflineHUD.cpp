@@ -2,6 +2,7 @@
 #include "AntTreeGame.h" // LogLeafline (a non-unity compile of this file needs it)
 #include "UI/PromptIcons.h"
 #include "UI/Credits.h"
+#include "UI/EdgeVignette.h"
 #include "Misc/App.h"
 #include "Debug/LeafDebug.h"
 #include "Engine/Texture2D.h"
@@ -133,6 +134,23 @@ namespace
 	/** Leaf.HudIcons: the icon versions of the wind panel and the carry read-out (off: the text HUD exactly as before). */
 	bool GHudIcons = true;
 
+	/** P3: the grip prompt for an empty ant while a gust pushes it: on above FWindTuning::EmptyPushPrompt (cm/s of drift),
+	 *  off under half of it, so it does not flicker as the drift eases. */
+	bool GEmptyPushPromptOn = false;
+	bool EmptyPushPrompt(const AAntPawn* Ant, const AWindSystem* Wind, EAntState S)
+	{
+		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+		if (!M || !Wind || Ant->IsCarrying() || Ant->IsCutting() || S != EAntState::Walking)
+		{
+			GEmptyPushPromptOn = false;
+			return false;
+		}
+		const float Drift = (float)M->GetWindPush().Size();
+		const float On = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
+		GEmptyPushPromptOn = GEmptyPushPromptOn ? Drift > 0.5f * On : Drift > On;
+		return GEmptyPushPromptOn;
+	}
+
 	FAutoConsoleCommand CmdHudIcons(
 		TEXT("Leaf.HudIcons"),
 		TEXT("Leaf.HudIcons [0|1]: animated icons in the wind panel and the carry read-out (1, default) or the text HUD as before (0); no argument toggles."),
@@ -246,6 +264,11 @@ void ALeaflineHUD::DrawHUD()
 		DrawDeliveryPops(Lines, Scale);
 		if (Lines && (Lines->IsActive() || D->IsHomeOnlyHarvest())) DrawHarvest(D, Lines, Scale);
 		return;
+	}
+	// Screen-edge warnings for the wind and the bird (P3, UI/EdgeVignette.*), under every panel.
+	{
+		const ALeaflinePlayerController* VPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
+		LeafVignette::Draw(Canvas, VPC, Ant, D, VPC ? VPC->GetEdgeWarnings() : 1.f);
 	}
 	if (D) DrawDayInfo(D, Scale);
 	if (D) DrawColonyCounter(D, Scale, Dt);
@@ -872,10 +895,10 @@ void ALeaflineHUD::DrawCarry(const AAntPawn* Ant, float Scale)
 	const float X = (Style.Edge + Style.Padding) * Scale, Y = (Style.Edge + Style.Padding + 84.f) * Scale;
 	const FString CarryText = Ant->IsCarrying() ? FString::Printf(TEXT("Carrying %.1f"), Ant->GetCarriedMass()) : FString(TEXT("Carrying nothing"));
 	DrawTextAt(CarryText, X, Y, TextColor, SecondaryText(Scale), GEngine->GetMediumFont());
-	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedRichness()))
+	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
 	{
 		const float MX = X + MeasureText(CarryText, GEngine->GetMediumFont(), SecondaryText(Scale)).X + 6.f * Scale;
-		DrawTextAt(MultiplierText(Ant->GetCarriedRichness()), MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
+		DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
 	}
 	const float W = 440.f * Scale, H = Style.Bar * Scale, BY = Y + Style.Row * Scale;
 	DrawRect(Style.Track, X, BY, W, H);
@@ -909,6 +932,20 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		const float A = Size * i / Steps, B = Size * (i + 1) / Steps;
 		DrawArc(CX, CY, R, A, FMath::Max(B, A + 0.002f), RiskColor(B, Ratio), Style.Bar * Scale);
 	}
+	FCutVeinWindows Veins;
+	Ant->GetCutVeinWindows(Veins);
+	const float VeinR = R + (Style.Bar * 0.5f + 5.f) * Scale;
+	for (const FCutVeinWindow& Vein : Veins)
+	{
+		const bool bInWindow = Vein.Contains(Size);
+		const FLinearColor Mark = bInWindow ? FLinearColor::White : Style.Rich;
+		DrawArc(CX, CY, VeinR, Vein.Start, Vein.End, Mark, (bInWindow ? 4.f : 2.f) * Scale);
+		const float Angle = 2.f * PI * Vein.Center - 0.5f * PI;
+		const float X = FMath::Cos(Angle), Y = FMath::Sin(Angle);
+		const float Tick = 4.f * Scale;
+		DrawLine(CX + X * (VeinR - Tick), CY + Y * (VeinR - Tick),
+			CX + X * (VeinR + Tick), CY + Y * (VeinR + Tick), Mark, 2.f * Scale);
+	}
 	const FLinearColor Now = RiskColor(Size, Ratio);
 	// The piece's weight, and under it the leaf's value multiplier when above \u00D71.0 (weight times it arrives as "+N").
 	const FString Weight = FString::Printf(TEXT("%.1f"), Ant->MassForSize(Size));
@@ -939,7 +976,9 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 
 void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 {
-	const int32 Index = Ant->GetCuttingLeaf();
+	const float Flash = Ant->GetCutFlashAlpha();
+	const bool bFlashing = !Ant->IsCutting() && Flash > 0.f;
+	const int32 Index = bFlashing ? Ant->GetCutFlash().Leaf : Ant->GetCuttingLeaf();
 	if (Index == INDEX_NONE) return;
 	const ATreeActor* Tree = ATreeActor::Get(this);
 	const APlayerController* PC = GetOwningPlayerController();
@@ -947,14 +986,23 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 	const FTreeLeaf& L = Tree->GetLeaves().Get(Index);
 	FVector2f C(0.f, 0.f);
 	float R = 0.f;
-	Tree->GetLeaves().PlanBite(Index, Ant->DiameterForSize(Ant->GetCutSize()), C, R);
+	if (bFlashing)
+	{
+		C = Ant->GetCutFlash().Center;
+		R = Ant->GetCutFlash().Radius;
+	}
+	else
+	{
+		Tree->GetLeaves().PlanBite(Index, Ant->DiameterForSize(Ant->GetCutSize()), C, R);
+	}
 	const FVector CamPos = PC->PlayerCameraManager->GetCameraLocation();
 	const FVector CamFwd = PC->PlayerCameraManager->GetCameraRotation().Vector();
 	const FVector Lift = L.Normal * (FVector::DotProduct(L.Normal, CamPos - L.Origin) >= 0.0 ? 0.5 : -0.5);
 
 	// Pale and pulsing with the sawing, like a fresh cut catching the light.
 	const float Pulse = 0.7f + 0.3f * FMath::Sin(GetWorld() ? GetWorld()->GetRealTimeSeconds() * 28.f : 0.f);
-	const FLinearColor Color(1.f, 0.96f, 0.75f, Pulse);
+	const FLinearColor Color = bFlashing ? FLinearColor(1.f, 0.96f, 0.62f, Flash) : FLinearColor(1.f, 0.96f, 0.75f, Pulse);
+	const float Thickness = (bFlashing ? 2.5f + 2.5f * Flash : 2.5f) * Scale;
 	constexpr int32 Steps = 48;
 	FVector2D Prev(0.0, 0.0);
 	bool bPrev = false;
@@ -971,7 +1019,7 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 		{
 			const FVector P = Canvas->Project(W);
 			S = FVector2D(P.X, P.Y);
-			if (bPrev) DrawLine(Prev.X, Prev.Y, S.X, S.Y, Color, 2.5f * Scale);
+			if (bPrev) DrawLine(Prev.X, Prev.Y, S.X, S.Y, Color, Thickness);
 		}
 		Prev = S;
 		bPrev = bVisible;
@@ -1200,7 +1248,10 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const bool bGustSoon = Wind && (Wind->GetPhase() == EWindPhase::Warning || Wind->IsGustActive());
 		const ABirdSystem* Bird = D && D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
 		const bool bCanDrop = Bird && Bird->CanDrop(Ant);
+		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it.
+		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		if (S == EAntState::Falling) Prompt = TEXT("Blown off! The piece is lost");
+		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		else if (Bird && Bird->IsDivingAt(Ant) && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
@@ -1215,14 +1266,18 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				: (Wind->GetPhase() == EWindPhase::Warning ? TEXT("Gust coming: hold {Grip} to grip, or move to the sheltered side")
 				                                           : TEXT("Gust! Hold {Grip} to grip"));
 		}
+		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
+		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
 		else if (S == EAntState::Returning) Prompt = TEXT("Heading home on the trail.   {Cycle}: switch ant");
-		else if (Ant->IsCutting()) Prompt = TEXT("Release to finish the cut");
+		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
+			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
 		else if (D && S == EAntState::Walking && M && D->IsNearNest(M->GetSurfacePosition()) && D->GetWorkerState(Ant->GetWorkerIndex()) == EWorkerState::Out && Ant->GetPathIndex() != INDEX_NONE && D->GetTrails() && D->GetTrails()->GetPoints(Ant->GetPathIndex()).Num() > 30)
 			Prompt = TEXT("{Send}: end this worker's trip");
 		else if (S == EAntState::Riding) Prompt = TEXT("Riding the trail.   Move to step off");
+		else if (D && S == EAntState::Walking && D->CanSendOnEmpty(Ant)) Prompt = TEXT("{Send}: send it on home");
 		else if (Ant->IsTrailInReach()) Prompt = TEXT("Hold {Follow}: ride the trail");
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)
@@ -1257,6 +1312,7 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	const bool bBirdRow = Bird && Bird->IsBirdOn() && Bird->IsActiveToday();
 	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
+	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
@@ -1600,7 +1656,7 @@ void ALeaflineHUD::DrawPause(float Scale)
 	}
 
 	const float RW = 800.f * Scale, X = CX - RW * 0.5f;
-	const TCHAR* Labels[ALeaflinePlayerController::NumOptionRows] = { TEXT("Mouse sensitivity"), TEXT("Invert look"), TEXT("Volume"), TEXT("Graphics"), TEXT("Back") };
+	const TCHAR* Labels[ALeaflinePlayerController::NumOptionRows] = { TEXT("Mouse sensitivity"), TEXT("Invert look"), TEXT("Volume"), TEXT("Graphics"), TEXT("Edge warnings"), TEXT("Back") };
 	for (int32 r = 0; r < ALeaflinePlayerController::NumOptionRows; ++r)
 	{
 		const bool bBack = r == ALeaflinePlayerController::NumOptionRows - 1;
@@ -1965,9 +2021,9 @@ void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
 		DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * (0.6f + 0.4f * Size01), Style.Leaf, FMath::Sin(Now * 2.f * PI * 0.7f) * 8.f);
 		const FString Weight = FString::Printf(TEXT("%.1f"), Ant->GetCarriedMass());
 		DrawTextAt(Weight, TextX, Y, TextColor, SecondaryText(Scale), Font);
-		if (ShowsMultiplier(Ant->GetCarriedRichness()))
+		if (ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
 		{
-			DrawTextAt(MultiplierText(Ant->GetCarriedRichness()), TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale, Y + 2.f * Scale,
+			DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale, Y + 2.f * Scale,
 				Style.Rich, MultiplierTextScale(Scale), Font);
 		}
 	}

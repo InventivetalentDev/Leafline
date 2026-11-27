@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests for Scripts/unreal-lock.sh (docs/tools.md). Run from Git Bash (or WSL): Scripts/unreal-lock-test.sh
-# Uses a lock under this tree's Saved/locktest (git-ignored), never the real one, and only harmless commands
-# (sleep, true, false; cmd.exe running ping for the Windows part). Takes about a minute. It removes nothing:
-# leftovers are moved into Saved/locktest/trash.
+# Uses a lock under this tree's Saved/locktest (git-ignored; LOCKTEST_DIR picks another directory), never the real
+# one, and only harmless commands (sleep, true, false; cmd.exe running ping for the Windows part). Takes about a
+# minute and a half. It removes nothing: leftovers are moved into Saved/locktest/trash.
 cd "$(dirname "$0")/.." || exit 1
-T=$PWD/Saved/locktest; mkdir -p "$T/trash" "$T/fakebin"
+T=${LOCKTEST_DIR:-$PWD/Saved/locktest}; mkdir -p "$T/trash" "$T/fakebin" && T=$(cd "$T" && pwd) || exit 1   # POSIX: it goes into PATH
 printf '#!/bin/sh\nsleep 3; echo slowhost\n' > "$T/fakebin/hostname"; chmod +x "$T/fakebin/hostname"
 export UNREAL_LOCK_SLOTS=1 FOREST_LOCK_DIR=$T/unreal FOREST_LOCK_POLL=1 FOREST_LOCK_REPORT=3 FOREST_LOCK_WATCH=
 L=$PWD/Scripts/unreal-lock.sh; D=$FOREST_LOCK_DIR
@@ -25,6 +25,10 @@ fi
 # PPID first, after an optional status letter, and the program's path last).
 if command -v pgrep >/dev/null; then kids() { pgrep -P "$1" "$2"; }
 else kids() { ps -a | awk -v p="$1" -v n="$2" '{ o = ($1 ~ /^[0-9]+$/) ? 0 : 1 } $(2 + o) == p && $NF ~ ("(^|/)" n "(\\.exe)?$") { print $(1 + o) }'; }; fi
+sleeps_under() { local b; for b in $(kids "$1" bash); do kids "$b" sleep; done; kids "$1" sleep; }
+# waitfor <command...>: run it every 0.1 s until it prints something, and print that (at most 150 tries). The checks
+# wait for events, not fixed times: on a busy machine (Unreal running) the wrapper takes seconds to start its command.
+waitfor() { local i out; for (( i = 0; i < 150; i++ )); do out=$("$@" 2>/dev/null); [[ -n $out ]] && { printf '%s\n' "$out"; return 0; }; sleep 0.1; done; return 1; }
 
 echo "== exit codes"
 $L t -- true 2>/dev/null; ok $? 0 "true"; ok $(free) free "released after true"
@@ -36,36 +40,39 @@ out=$(cd /tmp && echo piped | $L "a b" -- bash -c 'printf "%s|" "$@"; cat; pwd' 
 /tmp" "args, stdin and cwd pass through"
 
 echo "== competing"
-( $L A -- bash -c 'echo A-start; sleep 3; echo A-end' 2>/dev/null ) > "$T/order" &
-sleep 0.7
+# A holds until A.go appears, not for a fixed time: on a busy machine each call of the wrapper takes a second or two.
+rm -f "$T/A.go"
+( $L A -- bash -c 'echo A-start; for i in $(seq 300); do [ -e "$1" ] && break; sleep 0.1; done; echo A-end' _ "$T/A.go" 2>/dev/null ) > "$T/order" &
+for i in $(seq 150); do grep -q '^holder: A$' "$D/owner" 2>/dev/null && break; sleep 0.1; done
 $L --no-wait C -- true 2>/dev/null; ok $? 75 "--no-wait while held"
 $L --status >/dev/null; ok $? 1 "--status while held"
 $L --timeout 0.02 C -- true 2>/dev/null; ok $? 75 "--timeout runs out"
+( sleep 3; : > "$T/A.go" ) &      # A ends while B waits
 $L B -- echo B-ran 2>/dev/null >> "$T/order"; ok $? 0 "B waited and ran"
 wait; ok "$(tr '\n' ' ' < "$T/order")" "A-start A-end B-ran " "B ran only after A ended"
 ok $(free) free "free after both"
 
 echo "== signals"
-$L s -- sleep 30 2>/dev/null & W=$!; sleep 1.5; C=$(kids $W sleep); kill -TERM $W; wait $W; ok $? 143 "TERM to wrapper"
+$L s -- sleep 30 2>/dev/null & W=$!; C=$(waitfor kids $W sleep); kill -TERM $W; wait $W; ok $? 143 "TERM to wrapper"
 kill -0 "$C" 2>/dev/null; ok $? 1 "child stopped"; ok $(free) free "released after TERM"
 set -m   # a script's background jobs ignore SIGINT (and bash can't trap a signal ignored at entry); job control avoids that
-$L s -- sleep 30 2>/dev/null & W=$!; sleep 1.5; kill -INT $W; wait $W; ok $? 130 "INT to wrapper"; ok $(free) free "released after INT"
+$L s -- sleep 30 2>/dev/null & W=$!; waitfor kids $W sleep >/dev/null; kill -INT $W; wait $W; ok $? 130 "INT to wrapper"; ok $(free) free "released after INT"
 set +m
-$L s -- sleep 30 2>/dev/null & W=$!; sleep 1.5; kill -KILL $(kids $W sleep); wait $W; ok $? 137 "child killed"; ok $(free) free "released after child killed"
-$L s -- bash -c 'trap "" TERM; sleep 30' 2>/dev/null & W=$!; sleep 1.5
-LEFT=$(for b in $(kids $W bash); do kids $b sleep; done; kids $W sleep)   # the sleep outlives its bash: stopped below
+$L s -- sleep 30 2>/dev/null & W=$!; kill -KILL $(waitfor kids $W sleep); wait $W; ok $? 137 "child killed"; ok $(free) free "released after child killed"
+$L s -- bash -c 'trap "" TERM; sleep 30' 2>/dev/null & W=$!
+LEFT=$(waitfor sleeps_under $W)   # the sleep outlives its bash: stopped below
 kill -TERM $W; sleep 1; ok $(free) held "child ignoring TERM: still held"
 kill -TERM $W; wait $W; ok $? 143 "second TERM kills it"; ok $(free) free "released"
 [[ -n $LEFT ]] && kill $LEFT 2>/dev/null
 
 echo "== signal between mkdir and owner (slow hostname)"
 PATH=$T/fakebin:$PATH $L slow -- true 2>/dev/null & W=$!
-sleep 1; ok $(free) held "taken, owner not written yet"; kill -TERM $W; wait $W; ok $? 143 "TERM during owner write"; ok $(free) free "dir and temp owner removed"
+waitfor ls -d "$D" >/dev/null; ok $(free) held "taken, owner not written yet"; kill -TERM $W; wait $W; ok $? 143 "TERM during owner write"; ok $(free) free "dir and temp owner removed"
 
 echo "== stale"
-$L k -- sleep 4 2>/dev/null & W=$!; sleep 1.5; kill -KILL $W; wait $W 2>/dev/null; sleep 3
+$L k -- sleep 4 2>/dev/null & W=$!; waitfor grep '^holder: k$' "$D/owner" >/dev/null; kill -KILL $W; wait $W 2>/dev/null; sleep 3
 $L --status >/dev/null; ok $? 2 "--status: stale"
-$L k2 -- true 2>/dev/null; ok $? 76 "waiting on a stale lock fails"
+$L --timeout 1 k2 -- true 2>/dev/null; ok $? 76 "waiting on a stale lock fails"
 $L --break-stale k3 -- true 2>/dev/null; ok $? 0 "--break-stale takes it"; ok $(free) free "free after"
 mkowner "holder: x
 pid: $$
@@ -132,6 +139,62 @@ epoch: 1000"; $L --status >/dev/null; ok $? 2 "taken in WSL before Windows start
     grep -q "^boot:" "$T/owner.seen"; ok $? 1 "and no boot line (older WSL copies then wait instead of breaking)"
 fi
 
+echo "== a holder that releases while it is being checked is not stale (27 Nov)"
+# A holder removes its owner file and then exits. Read before that and checked after it, it used to look gone without
+# releasing: waiters exited 76 and --status said STALE while the slot was free or already someone else's.
+end=$(( $(date +%s) + 15 )); rounds=0; bad=0
+( while (( $(date +%s) < end )); do $L h -- sleep 0.3 2>/dev/null; done ) & H=$!
+while (( $(date +%s) < end )); do
+    rounds=$((rounds+1))
+    $L --status >/dev/null 2>&1; [[ $? == 2 ]] && bad=$((bad+1))
+    FOREST_LOCK_POLL=0.3 $L --timeout 0.03 w -- true 2>/dev/null; [[ $? == 76 ]] && bad=$((bad+1))
+done
+wait $H; ok $bad 0 "a holder taking and releasing over and over: stale verdicts in $rounds rounds of --status and waiting"; trash
+if (( ! WSL )) && command -v tasklist.exe >/dev/null; then
+    # Step by step. The holder stands in for one in another Git Bash session: its Git Bash PID isn't in our table, so
+    # it is judged by its Windows PID, a running bash.exe. The waiter's tasklist.exe (gatebin) holds its answer until
+    # the holder has released and exited and the slot has been taken again.
+    mkdir -p "$T/gatebin"; rm -f "$T/gate".*
+    printf '#!/bin/sh\n: > "%s"\ni=0; while [ ! -e "%s" ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done\nexec "%s" "$@"\n' \
+        "$T/gate.called" "$T/gate.go" "$(command -v tasklist.exe)" > "$T/gatebin/tasklist.exe"
+    chmod +x "$T/gatebin/tasklist.exe"
+    bash -c 'sleep 60; :' & H=$!; sleep 1
+    mkowner "holder: other-session
+pid: 999999
+pidns: $NS
+winpid: $(cat /proc/$H/winpid)
+epoch: $(date +%s)
+token: race-1"
+    $L --status >/dev/null; ok $? 1 "other session's holder, its bash.exe runs: held"
+    PATH=$T/gatebin:$PATH $L B -- echo B-ran > "$T/race.out" 2> "$T/race.err" & B=$!
+    for i in $(seq 150); do [[ -e $T/gate.called ]] && break; sleep 0.1; done
+    ok "$([[ -e $T/gate.called ]] && echo yes)" yes "the waiter checks the holder's Windows process"
+    trash; kill $(kids $H sleep) $H 2>/dev/null; wait $H 2>/dev/null    # the holder releases and exits
+    mkowner "holder: next
+pid: $$
+pidstart: $(awk '{print $22}' /proc/$$/stat)
+$HERE_ID
+token: race-2"                                                          # and someone else takes the slot
+    : > "$T/gate.go"; sleep 3
+    kill -0 $B 2>/dev/null; ok $? 0 "  the holder is gone, but the slot was taken again: the waiter keeps waiting"
+    trash; wait $B; ok $? 0 "  and takes the slot once it is free"; ok "$(cat "$T/race.out")" B-ran "  and runs"
+    grep -q STALE "$T/race.err"; ok $? 1 "  never calling it stale"
+    mv "$T/race.err" "$T/trash/race.err.$n"
+fi
+
+echo "== a holder in a Git Bash that another program started (as T3, Claude Code and PowerShell start them)"
+if (( ! WSL )) && command -v cmd.exe >/dev/null; then
+    printf '@set "FOREST_LOCK_DIR=%s"\r\n@set UNREAL_LOCK_SLOTS=1\r\n@"%s" "%s" other -- sleep 8\r\n' \
+        "$(cygpath -m "$D")" "$(cygpath -w /usr/bin/bash.exe)" "$(cygpath -m "$L")" > "$T/other.bat"
+    MSYS_NO_PATHCONV=1 cmd.exe /c "$(cygpath -w "$T/other.bat")" >/dev/null 2>&1 & O=$!
+    for i in $(seq 150); do grep -q '^holder: other$' "$D/owner" 2>/dev/null && break; sleep 0.1; done
+    ok "$(sed -n 's/^holder: //p' "$D/owner" 2>/dev/null)" other "taken by a Git Bash started from cmd.exe"
+    $L --status >/dev/null; ok $? 1 "  held, not stale"
+    $L --no-wait y -- true 2>/dev/null; ok $? 75 "  --no-wait: held (75), not stale (76)"
+    $L B -- echo B-ran 2>/dev/null > "$T/other.out"; ok $? 0 "  a waiter waits for it"; ok "$(cat "$T/other.out")" B-ran "  and then runs"
+    wait $O; ok $(free) free "free after"
+fi
+
 echo "== release safety"
 $L r -- bash -c 'printf "holder: intruder\ntoken: other\n" > "$FOREST_LOCK_DIR/owner"' 2>/dev/null; ok "$(cat "$D/owner" | head -1)" "holder: intruder" "someone else's owner isn't removed"; trash
 $L r -- bash -c 'mv "$FOREST_LOCK_DIR/owner" "$FOREST_LOCK_DIR/../trash/moved"' 2>/dev/null; ok $(free) held "removed owner: directory left alone"; trash
@@ -146,6 +209,9 @@ echo "== Windows: a Windows process left running by a stopped command holds the 
 if command -v tasklist.exe >/dev/null && command -v cmd.exe >/dev/null; then
     # MSYS_NO_PATHCONV: Git Bash would turn /c and /FI into paths. WSL ignores it.
     winping() { MSYS_NO_PATHCONV=1 tasklist.exe /FI "IMAGENAME eq PING.EXE" /NH | tr -d '\r' | grep -ci '^ping'; }
+    # Wait for events rather than fixed times: on a busy machine the wrapper and cmd.exe take seconds to start.
+    pingup() { local i; for i in $(seq 40); do (( $(winping) > 0 )) && return 0; sleep 0.2; done; return 1; }
+    noted() { local i; for i in $(seq 100); do grep -q '^note: .*PING.EXE' "$D/owner" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
     if (( WSL )); then
         # From WSL, stopping cmd.exe leaves its Windows children running.
         RUNPING='cmd.exe /c ping -n $1 127.0.0.1'
@@ -153,16 +219,16 @@ if command -v tasklist.exe >/dev/null && command -v cmd.exe >/dev/null; then
         # Git Bash's kill ends cmd.exe's whole Windows process tree (checked below); ping started detached survives.
         RUNPING='cmd.exe /c start "" /b ping -n $1 127.0.0.1; exec sleep 60'
         (FOREST_LOCK_WATCH=PING.EXE MSYS_NO_PATHCONV=1 exec $L w -- cmd.exe /c ping -n 8 127.0.0.1 >/dev/null 2>&1) & W=$!
-        sleep 3; kill -TERM $W; wait $W; ok $? 143 "Git Bash: TERM stops cmd.exe"
+        pingup; kill -TERM $W; wait $W; ok $? 143 "Git Bash: TERM stops cmd.exe"
         ok $(winping) 0 "  and the ping it started"; ok $(free) free "  so the lock is released at once"
     fi
     (FOREST_LOCK_WATCH=PING.EXE MSYS_NO_PATHCONV=1 exec $L w -- bash -c "$RUNPING" _ 8 >/dev/null 2>&1) & W=$!
-    sleep 3; kill -TERM $W; sleep 2
+    pingup; kill -TERM $W; noted
     ok $(free) held "after TERM, held while ping runs"
     grep -q '^note: .*PING.EXE' "$D/owner"; ok $? 0 "owner notes what it waits for"
     wait $W; ok $? 143 "wrapper exits 143 once ping is done"; ok $(winping) 0 "ping ended"; ok $(free) free "released"
     (FOREST_LOCK_WATCH=PING.EXE MSYS_NO_PATHCONV=1 exec $L w -- bash -c "$RUNPING" _ 10 >/dev/null 2>&1) & W=$!
-    sleep 3; kill -TERM $W; sleep 2; kill -TERM $W; wait $W
+    pingup; kill -TERM $W; noted; kill -TERM $W; wait $W
     ok $? 143 "a second TERM gives up waiting"; ok $(free) free "released"
     grep -q 'released after a second signal while still running on Windows' "$FOREST_LOCK_DIR.log"; ok $? 0 "logged"
     sleep 6

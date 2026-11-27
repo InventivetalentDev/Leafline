@@ -354,6 +354,289 @@ namespace
 				L->GetPoolSize(), L->NumOut(), L->NumIdle(), L->TripsLeft(), L->GetRecruitLosses(), L->GetFallbackCount(), L->GetSpeedFactor());
 		}));
 
+	/** Arc length of the point on a branch's centreline nearest P. */
+	float NearestArc(const FTreeBranch& B, const FVector& P)
+	{
+		double BestD2 = TNumericLimits<double>::Max();
+		float BestS = 0.f;
+		for (int32 i = 0; i + 1 < B.Samples.Num(); ++i)
+		{
+			const FVector A = B.Samples[i], AB = B.Samples[i + 1] - A;
+			const double L2 = AB.SizeSquared();
+			const double T = L2 > 1e-6 ? FMath::Clamp(FVector::DotProduct(P - A, AB) / L2, 0.0, 1.0) : 0.0;
+			const double D2 = FVector::DistSquared(P, A + AB * T);
+			if (D2 < BestD2)
+			{
+				BestD2 = D2;
+				BestS = FMath::Lerp(B.SampleDist[i], B.SampleDist[i + 1], (float)T);
+			}
+		}
+		return BestS;
+	}
+
+	/**
+	 * Short routes test (P2): a test walk to a leaf (BuildTestWalk) with wandering added, the kind a player does: a loop
+	 * on the trunk that comes back to where it began, a trip a quarter of the way round the trunk and back 80 cm higher,
+	 * an overshoot 7 m up the trunk past the limb and back down 70 cm to the side, and a dead end 4 m out along the limb
+	 * past the bough it needs, back 70 cm round the limb. Every return but the loop's runs farther than 35 cm from the
+	 * way out, so only short routes cut them. OutParts: metres added by each (loop, round, past, out).
+	 */
+	bool BuildWanderWalk(const ATreeActor* Tree, const TArray<FTrailPoint>& W, int32 Leaf, TArray<FTrailPoint>& Out, FVector4& OutParts)
+	{
+		const FTreeField& F = Tree->GetField();
+		const FTreeSkeleton& S = Tree->GetSkeleton();
+		const FTreeLeaf& TL = Tree->GetLeaves().Get(Leaf);
+		TArray<int32> Chain;
+		for (int32 b = TL.Branch; S.Branches.IsValidIndex(b); b = S.Branches[b].Parent) Chain.Insert(b, 0);
+		if (Chain.Num() < 2 || W.Num() < 50) return false;
+		auto Project = [&F](FVector P)
+		{
+			for (int32 k = 0; k < 6; ++k) P -= F.Gradient(P).GetSafeNormal() * F.Distance(P);
+			return P;
+		};
+		// Which branch each walk point is on.
+		TArray<int32> On;
+		for (const FTrailPoint& P : W)
+		{
+			int32 B = INDEX_NONE;
+			F.Distance(P.Pos, &B);
+			On.Add(B);
+		}
+		const int32 TStart = On.IndexOfByKey(Chain[0]);
+		const int32 Idx1 = On.IndexOfByKey(Chain[1]);
+		if (TStart == INDEX_NONE || Idx1 == INDEX_NONE || Idx1 - TStart < 40) return false;
+		const int32 TEnd = Idx1 - 1;
+		int32 Idx2 = INDEX_NONE;
+		if (Chain.Num() >= 3)
+		{
+			for (int32 i = Idx1; i < On.Num(); ++i) if (On[i] == Chain[2]) { Idx2 = i; break; }
+		}
+		const FTreeBranch& Trunk = S.Branches[Chain[0]];
+		const FTreeBranch& Limb = S.Branches[Chain[1]];
+		// A point round branch B at arc Sa, Theta radians round from Ref (radial), 30 cm out (projected afterwards).
+		auto Round = [](const FTreeBranch& B, float Sa, const FVector& Ref, float Theta, float* OutR = nullptr)
+		{
+			const float Len = FMath::Max(B.Length(), 1.f);
+			float R = 0.f;
+			FVector Tan;
+			const FVector C = TreeSkeleton::SampleAt(B, FMath::Clamp(Sa / Len, 0.f, 1.f), &R, &Tan);
+			Tan = Tan.GetSafeNormal();
+			FVector Radial = (Ref - Tan * FVector::DotProduct(Ref, Tan)).GetSafeNormal();
+			if (Radial.IsNearlyZero()) Radial = FVector::CrossProduct(Tan, FVector::RightVector).GetSafeNormal();
+			const FVector Rot = Radial * FMath::Cos(Theta) + FVector::CrossProduct(Tan, Radial) * FMath::Sin(Theta);
+			if (OutR) *OutR = R;
+			return C + Rot * (R + 30.0);
+		};
+		auto RadialAt = [](const FTreeBranch& B, const FVector& P)
+		{
+			const float Sa = NearestArc(B, P);
+			const FVector C = TreeSkeleton::SampleAt(B, FMath::Clamp(Sa / FMath::Max(B.Length(), 1.f), 0.f, 1.f));
+			return (P - C).GetSafeNormal();
+		};
+		// First index at or after From whose walk distance from point At is at least Gap.
+		auto After = [&W](int32 At, int32 From, double Gap) -> int32
+		{
+			double Along = 0.0;
+			for (int32 i = At + 1; i < W.Num(); ++i)
+			{
+				Along += FVector::Dist(W[i - 1].Pos, W[i].Pos);
+				if (i >= From && Along >= Gap) return i;
+			}
+			return INDEX_NONE;
+		};
+		TArray<FVector> Guides;
+		auto Copy = [&](int32 From, int32 To) { for (int32 i = From; i <= To; ++i) Guides.Add(W[i].Pos); };
+		auto Len = [](const TArray<FVector>& G, int32 From)
+		{
+			double L = 0.0;
+			for (int32 i = FMath::Max(From, 1); i < G.Num(); ++i) L += FVector::Dist(G[i - 1], G[i]);
+			return L;
+		};
+		OutParts = FVector4(0, 0, 0, 0);
+		int32 Next = 0;
+		// 1. A loop of 2.5 m radius on the trunk, a third of the way up, back to where it began.
+		const int32 A = TStart + (TEnd - TStart) * 3 / 10;
+		{
+			Copy(Next, A);
+			const int32 Mark = Guides.Num() - 1;
+			const FVector P = W[A].Pos, N = W[A].Normal;
+			const float Sa = NearestArc(Trunk, P);
+			FVector Up;
+			TreeSkeleton::SampleAt(Trunk, Sa / FMath::Max(Trunk.Length(), 1.f), nullptr, &Up);
+			Up = (Up - N * FVector::DotProduct(Up, N)).GetSafeNormal();
+			const FVector Side = FVector::CrossProduct(N, Up).GetSafeNormal();
+			for (int32 k = 1; k <= 24; ++k)
+			{
+				const double T = 2.0 * PI * k / 24.0;
+				Guides.Add(Project(P + N * 30.0 + Side * 250.0 * (1.0 - FMath::Cos(T)) + Up * 250.0 * FMath::Sin(T)));
+			}
+			OutParts.X = Len(Guides, Mark) / 100.0;
+			Next = A + 1;
+		}
+		// 2. A quarter of the way round the trunk (10 m at most), back 80 cm higher.
+		const int32 B = TStart + (TEnd - TStart) * 6 / 10;
+		{
+			Copy(Next, B);
+			const int32 Mark = Guides.Num() - 1;
+			const FVector Ref = RadialAt(Trunk, W[B].Pos);
+			const float Sb = NearestArc(Trunk, W[B].Pos);
+			float R = 0.f;
+			Round(Trunk, Sb, Ref, 0.f, &R);
+			const float ThetaMax = FMath::Min(1000.f / FMath::Max(R, 50.f), 0.5f * PI);
+			const int32 Steps = FMath::Max(4, FMath::CeilToInt(ThetaMax * R / 40.f));
+			for (int32 k = 1; k <= Steps; ++k) Guides.Add(Project(Round(Trunk, Sb, Ref, ThetaMax * k / Steps)));
+			for (int32 k = Steps; k >= 0; --k) Guides.Add(Project(Round(Trunk, Sb + 80.f, Ref, ThetaMax * k / Steps)));
+			int32 Resume = INDEX_NONE;
+			for (int32 i = B + 1; i < TEnd - 20; ++i) if (FVector::Dist(W[i].Pos, Guides.Last()) < 15.0) { Resume = i; break; }
+			if (Resume == INDEX_NONE) Resume = After(B, B + 1, 80.0);
+			OutParts.Y = Len(Guides, Mark) / 100.0;
+			Next = Resume != INDEX_NONE && Resume < TEnd - 10 ? Resume : B + 1;
+		}
+		// 3. Up the trunk 7 m past the limb, across 70 cm, and back down; onto the limb 70 cm out.
+		{
+			Copy(Next, TEnd);
+			const int32 Mark = Guides.Num() - 1;
+			const FVector Ref = RadialAt(Trunk, W[TEnd].Pos);
+			const float St = NearestArc(Trunk, W[TEnd].Pos);
+			float R = 0.f;
+			Round(Trunk, St, Ref, 0.f, &R);
+			const float Off = 70.f / FMath::Max(R + 30.f, 50.f);
+			for (int32 k = 1; k <= 18; ++k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, 0.f)));
+			for (int32 k = 1; k <= 3; ++k) Guides.Add(Project(Round(Trunk, St + 700.f, Ref, Off * k / 3.f)));
+			for (int32 k = 17; k >= 2; --k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, Off)));
+			const int32 Resume = After(TEnd, Idx1, 70.0);
+			OutParts.Z = Len(Guides, Mark) / 100.0;
+			Next = Resume != INDEX_NONE ? Resume : Idx1;
+		}
+		// 4. Out along the limb 4 m past the bough it needs, back 70 cm round the limb; onto the bough 70 cm out.
+		if (Idx2 != INDEX_NONE && Idx2 - 1 > Next)
+		{
+			const int32 L = Idx2 - 1;
+			const float Sl = NearestArc(Limb, W[L].Pos);
+			if (Sl + 450.f < Limb.Length())
+			{
+				Copy(Next, L);
+				const int32 Mark = Guides.Num() - 1;
+				float R = 0.f;
+				FVector Tan;
+				TreeSkeleton::SampleAt(Limb, Sl / FMath::Max(Limb.Length(), 1.f), &R, &Tan);
+				const FVector Top = FVector::UpVector - Tan.GetSafeNormal() * FVector::DotProduct(FVector::UpVector, Tan.GetSafeNormal());
+				const float Off = FMath::Min(70.f / FMath::Max(R + 30.f, 30.f), 1.f);
+				for (int32 k = 1; k <= 14; ++k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, 0.f)));
+				for (int32 k = 14; k >= 1; --k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, Off)));
+				const int32 Resume = After(L, Idx2, 70.0);
+				OutParts.W = Len(Guides, Mark) / 100.0;
+				Next = Resume != INDEX_NONE ? Resume : Idx2;
+			}
+		}
+		Copy(Next, W.Num() - 1);
+		// Where the detours start (for Leaf.Goto and screenshots).
+		auto At = [&W](int32 i) { return W.IsValidIndex(i) ? FString::Printf(TEXT("%.0f %.0f %.0f"), W[i].Pos.X, W[i].Pos.Y, W[i].Pos.Z) : FString(TEXT("-")); };
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander detours start at: loop %s; round the trunk %s; past the limb %s; out along the limb %s"),
+			*At(A), *At(B), *At(TEnd), *At(Idx2 != INDEX_NONE ? Idx2 - 1 : INDEX_NONE));
+		// Subdivide long steps by projecting midpoints, as BuildTestWalk does.
+		Out.Reset();
+		auto Emit = [&](const FVector& P) { Out.Add({ P, F.Gradient(P).GetSafeNormal() }); };
+		Emit(Guides[0]);
+		for (int32 g = 1; g < Guides.Num(); ++g)
+		{
+			const FVector PA = Out.Last().Pos, PB = Guides[g];
+			const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector::Dist(PA, PB) / 12.0));
+			for (int32 k = 1; k <= Steps; ++k) Emit(Project(FMath::Lerp(PA, PB, double(k) / Steps)));
+		}
+		return Out.Num() > W.Num();
+	}
+
+	double WalkLength(const TArray<FTrailPoint>& Pts)
+	{
+		double L = 0.0;
+		for (int32 k = 1; k < Pts.Num(); ++k) L += FVector::Dist(Pts[k - 1].Pos, Pts[k].Pos);
+		return L;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTestWander(
+		TEXT("Leaf.TestWander"),
+		TEXT("Leaf.TestWander [metres] [size] [seed]: short routes test. The next scout lays a wandering walk (a loop, a trip round the trunk, past the limb and back, out along the limb and back) to a leaf whose direct walk is about that long (default 45 m), cuts it and is sent home: the line's log line gives its route walked, loops-only and short."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const float Target = (Args.Num() > 0 ? FCString::Atof(*Args[0]) : 45.f) * 100.f;
+			const float Size = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.5f;
+			const int32 Seed = Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: needs a running day"));
+				return;
+			}
+			const FLeafSet& Leaves = Tree->GetLeaves();
+			const FTreeSkeleton& Sk = Tree->GetSkeleton();
+			const FVector NestLoc = D->GetNest()->GetActorLocation();
+			// Leaves with pieces and a limb and a bough under them, ranked by a rough walk length (nest to trunk, up, out);
+			// the 40 nearest the target (shuffled by the seed among near ties) get a real test walk.
+			TArray<TPair<double, int32>> Ranked;
+			FRandomStream R(Seed);
+			for (int32 i = 0; i < Leaves.Num(); ++i)
+			{
+				const FTreeLeaf& L = Leaves.Get(i);
+				if (!L.CanCut() || Leaves.PiecesLeft(i, Size, 0.38f) < 1) continue;
+				int32 Depth = 0;
+				for (int32 b = L.Branch; Sk.Branches.IsValidIndex(b); b = Sk.Branches[b].Parent) ++Depth;
+				if (Depth < 3) continue;
+				const double Est = FVector::Dist2D(NestLoc, Sk.TrunkBase) + (L.Base.Z - NestLoc.Z) + FVector::Dist2D(L.Base, Sk.TrunkBase);
+				Ranked.Add({ FMath::Abs(Est - Target) + R.FRandRange(0.f, 300.f), i });
+			}
+			Ranked.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+			int32 Best = INDEX_NONE, Tried = 0, Walked = 0;
+			double BestErr = TNumericLimits<double>::Max();
+			TArray<FTrailPoint> Direct;
+			for (int32 k = 0; k < Ranked.Num() && Tried < 40; ++k, ++Tried)
+			{
+				const int32 Leaf = Ranked[k].Value;
+				TArray<FTrailPoint> Walk;
+				if (!BuildTestWalk(Tree, NestLoc, Leaf, Walk)) continue;
+				++Walked;
+				const double Err = FMath::Abs(WalkLength(Walk) - Target);
+				if (Err < BestErr)
+				{
+					BestErr = Err;
+					Best = Leaf;
+					Direct = MoveTemp(Walk);
+				}
+			}
+			if (Best == INDEX_NONE)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: no test walk to a leaf near %.0f m (%d candidates, %d tried)"), Target / 100.f, Ranked.Num(), Tried);
+				return;
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: %d candidate leaves, %d tried, %d walks built; nearest %.0f m off the target"), Ranked.Num(), Tried, Walked, BestErr / 100.0);
+			TArray<FTrailPoint> Wander;
+			FVector4 Parts;
+			if (!BuildWanderWalk(Tree, Direct, Best, Wander, Parts))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: could not add wandering to the walk to leaf %d"), Best);
+				return;
+			}
+			AAntPawn* Ant = D->DebugTakeNextScout();
+			if (!Ant)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: no scout to send"));
+				return;
+			}
+			for (const FTrailPoint& P : Wander) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
+			Ant->GetAntMovement()->TeleportTo(Wander.Last().Pos, Wander.Last().Pos - Wander[Wander.Num() - 2].Pos);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: worker %d to leaf %d (%.1f m up, %.1f m from the nest in a straight line): direct walk %.1f m, wandering walk %.1f m (loop %.1f, round the trunk %.1f, past the limb %.1f, out along the limb %.1f m), %d points"),
+				Ant->GetWorkerIndex(), Best, (Leaves.Get(Best).Base.Z - NestLoc.Z) / 100.0, FVector::Dist(Leaves.Get(Best).Base, NestLoc) / 100.0,
+				WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0,
+				Parts.X, Parts.Y, Parts.Z, Parts.W, Wander.Num());
+			if (!Ant->DebugCutLeaf(Best, Size))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: could not cut leaf %d"), Best);
+				return;
+			}
+			D->SendHome(Ant);
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdTestLines(
 		TEXT("Leaf.TestLines"),
 		TEXT("Leaf.TestLines <count> [size] [exposed|sheltered|any] [seed]: scouts lay lines at once to leaves in the lowest leafy band (tests)."),
