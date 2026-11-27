@@ -57,6 +57,8 @@ namespace RideTest
 		bool bShotAimed = false;
 	};
 	FRun GRun;
+	/** The trail of the last run, for "home" from where no trail is in reach (say, at the end of the last one). */
+	int32 GLastPath = INDEX_NONE;
 
 	AAntPawn* ControlledAnt(UWorld* World)
 	{
@@ -298,6 +300,13 @@ namespace RideTest
 				const double D2 = FVector::DistSquared(Pts[0].Pos, M->GetSurfacePosition());
 				if (D2 < Best) { Best = D2; Path = p; Index = 0; }
 			}
+			const bool bHomeAsked = Args.ContainsByPredicate([](const FString& A) { return A.Equals(TEXT("home"), ESearchCase::IgnoreCase); });
+			if (Path == INDEX_NONE && bHomeAsked && GLastPath != INDEX_NONE && GLastPath < Trails->NumPaths() && Trails->GetPoints(GLastPath).Num() > 1)
+			{
+				Path = GLastPath;
+				Index = 0;
+				Best = 0.0;
+			}
 			if (Path == INDEX_NONE)
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TrailRun: no trail in reach (stand on another worker's trail, at the nest for the whole climb)"));
@@ -312,7 +321,7 @@ namespace RideTest
 		GRun.bActive = true;
 		GRun.World = World;
 		GRun.Ant = Ant;
-		GRun.Path = Path;
+		GRun.Path = GLastPath = Path;
 		GRun.StartIndex = Index;
 		GRun.OverrideBefore = UAntMovementComponent::GetRideRampOverride();
 		// Several runs always start from the trail's start; one run from where the ant stands unless "home" is given.
