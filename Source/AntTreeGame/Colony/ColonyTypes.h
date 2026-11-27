@@ -165,6 +165,13 @@ struct FDayTuning
 	/** When the last scout heads home and no recruits have trips, its walk home plays at the harvest's speed and can be
 	 *  skipped (playtest: "fast-forward for 'worker x heads home'"). Off: it walks home at normal speed, as before. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bFastForwardHome = true;
+	/** Shift to any scout that is out (Game Off P1): the cycle key (Tab / LB) also takes over a scout walking home on its
+	 *  own; its walk stops and the player has the controls, and Q sends it on from where it stands (also without a piece,
+	 *  as it was already on its way home). When the bird dives at a scout nobody controls, a prompt offers the shift and
+	 *  the cycle key goes straight to that scout. Recruits are never controlled. An ant left behind stands still, as
+	 *  before. Off: the cycle key only follows a returning scout with the camera while it walks on, as before. On since its
+	 *  acceptance test passed (Leaf.ShiftTest, 27 Nov; auto20 unchanged). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftToReturning = true;
 	/** Leaf richness against height (FTreeParams::RichnessHeightScale, from the next tree growth; Leaf.Tune day
 	 *  RichnessHeightScale): 0 the linear curve over the crown, as before 15 Nov. 40 (m), the default since the owner's
 	 *  decision of 15 Nov: the lowest leaves

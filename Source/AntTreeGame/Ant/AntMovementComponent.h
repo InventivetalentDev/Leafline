@@ -165,6 +165,8 @@ public:
 	 *  times ReturnScale. */
 	void SetFollowSpeed(float RideOverride, float ReturnScale) { FollowRideOverride = RideOverride; FollowReturnScale = ReturnScale; }
 	int32 GetFollowIndex() const { return FollowIndex; }
+	/** The route being followed (empty when not following). */
+	const TArray<FTrailPoint>& GetFollowPoints() const { return FollowPoints; }
 	int32 GetFollowCount() const { return FollowPoints.Num(); }
 	bool IsFollowFinished() const { return bFollowFinished; }
 	/** Times a follower was pinned and stepped onto its route point (diagnostics). */
