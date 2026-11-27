@@ -20,6 +20,7 @@
 #include "World/WindSystem.h"
 #include "World/ExposureBands.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
 #include "Colony/LineSystem.h"
@@ -307,6 +308,7 @@ void ALeaflineHUD::DrawHUD()
 	}
 	// The first bird day (of the session): what the bird does and what helps, while it is about.
 	bool bBirdHint = false;
+	bool bFliesHint = false;
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift)
 	{
 		const ABirdSystem* Bird = ABirdSystem::Get(this);
@@ -320,9 +322,18 @@ void ALeaflineHUD::DrawHUD()
 				// 15 Nov); the text stays fully opaque.
 				Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
+		// The first fly day (of the session): what the flies do and the answer, while a swarm is on a trail (below the
+		// bird's hint when both show).
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
+		{
+			bFliesHint = true;
+			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
+				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+		}
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
-	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint);
+	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -859,6 +870,13 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			Bottom = bMap ? LY + 3.f * Style.Row * Scale + LineH : LY + MeasureText(MapHint, Font, SecondaryText(Scale)).Y;
 			if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + LineH;
 		}
+		// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
+		TArray<int32> FlyLines;
+		const ALineSystem* Lines = D->GetLineSystem();
+		const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && Lines ? AFlySystem::Get(this) : nullptr;
+		if (Flies && M) Flies->GetSwarmLines(FlyLines);
+		const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f + (bBirdLine ? Style.Row : 0.f)) * Scale;
+		if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 		DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
 		const EWindPhase Ph = Wind->GetPhase();
 		const TCHAR* Label = Ph == EWindPhase::Calm ? TEXT("Wind: calm") : Ph == EWindPhase::Warning ? TEXT("Wind: gust coming")
@@ -921,6 +939,12 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 				// Plain text colour: green, amber and red in this panel mean exposure.
 				DrawTextAt(Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling"), GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale,
 					TextColor, SecondaryText(Scale), Font);
+			}
+			for (int32 k = 0; k < FlyLines.Num(); ++k)
+			{
+				if (!Lines->GetLines().IsValidIndex(FlyLines[k])) continue;
+				const int32 Number = Lines->GetLines()[FlyLines[k]].Number;
+				DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, Lines->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 			}
 		}
 	}
@@ -1398,10 +1422,13 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	};
 	const ABirdSystem* Bird = ABirdSystem::Get(this);
 	const bool bBirdRow = Bird && Bird->IsBirdOn() && Bird->IsActiveToday();
-	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0), 0);
+	const AFlySystem* Flies = AFlySystem::Get(this);
+	const bool bFlyRow = Flies && Flies->IsActiveToday();
+	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0) - (bFlyRow ? Flies->GetRecruitPiecesDropped() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
 	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
+	if (bFlyRow) Rows.Add(FString::Printf(TEXT("Pieces lost to flies: %d"), Flies->GetPiecesDropped()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
 	// The panel fits what is drawn: the same steps as below.
@@ -1602,7 +1629,8 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			const int32 Level = GI ? GI->GetUpgradeLevel(i) : 0;
 			const int32 Cost = GI ? GI->GetUpgradeCost(i) : 0;
 			const bool bAfford = GI && GI->CanAfford(i);
-			const bool bMaxed = Level >= LeaflineUpgrades::MaxLevel;
+			const int32 RowMax = LeaflineUpgrades::GetMaxLevel(i);
+			const bool bMaxed = Level >= RowMax;
 			DrawTextAt(Info->Name, X + Style.Padding * Scale, Y + NameY, bSel ? AccentColor : TextColor, NameText, Font);
 			// Brood adds recruits, not workers: show the pool now and after buying, beside the name.
 			if (i == static_cast<int32>(ELeaflineUpgrade::Brood))
@@ -1618,7 +1646,7 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			// Level pips: bought levels solid (gold once maxed), the rest dark with a faint edge (strokes, so they also
 			// read over a skin image).
 			const float PW = 18.f * Scale, PH = Style.Bar * Scale, PY = Y + 0.5f * (BoxH - PH), T = FMath::Max(1.f, FMath::RoundToFloat(Scale));
-			for (int32 l = 0; l < LeaflineUpgrades::MaxLevel; ++l)
+			for (int32 l = 0; l < RowMax; ++l)
 			{
 				const float PX = X + 610.f * Scale + l * 30.f * Scale;
 				if (l < Level)
@@ -1987,6 +2015,13 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		Bottom = bMap ? LY + 3.f * Style.Row * Scale + LineH : LY + MeasureText(MapHint, Font, SecondaryText(Scale)).Y;
 		if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + FMath::Max(LineH, 14.f * Scale + 0.55f * IconSize);
 	}
+	// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
+	TArray<int32> FlyLines;
+	const ALineSystem* FlyLineSys = ALineSystem::Get(this);
+	const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && FlyLineSys ? AFlySystem::Get(this) : nullptr;
+	if (Flies && M) Flies->GetSwarmLines(FlyLines);
+	const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + (bBirdLine ? FMath::Max(Style.Row * Scale, 14.f * Scale + 0.55f * IconSize) + 4.f * Scale : 0.f);
+	if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 	DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
 
 	const EWindPhase Ph = Wind->GetPhase();
@@ -2086,6 +2121,12 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				DrawIcon(TEXT("Icon_BirdGlide"), IconX + FMath::Cos(Now * 2.f * PI * 0.3f) * 4.f * Scale, BCY + Bob * 3.f * Scale, IconSize * 1.1f, TextColor, Bob * 12.f);
 				DrawTextAt(TEXT("circling"), GX, BY, TextColor, SecondaryText(Scale), Font);
 			}
+		}
+		for (int32 k = 0; k < FlyLines.Num(); ++k)
+		{
+			if (!FlyLineSys->GetLines().IsValidIndex(FlyLines[k])) continue;
+			const int32 Number = FlyLineSys->GetLines()[FlyLines[k]].Number;
+			DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, FlyLineSys->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 		}
 	}
 }

@@ -1,6 +1,7 @@
 #include "World/DayDirector.h"
 #include "AntTreeGame.h"
 #include "Ant/AntPawn.h"
+#include "World/FlySystem.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
@@ -572,12 +573,20 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 	PendingFrom = Ant;
 }
 
-void ADayDirector::OnBlownOff(AAntPawn* Ant)
+void ADayDirector::OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause)
 {
 	const int32 i = FindWorker(Ant);
 	if (i == INDEX_NONE) return;
 	const EWorkerState Was = Roster[i].State;
 	if (Was != EWorkerState::Out && Was != EWorkerState::Returning) return;
+	if (Cause == EBlowOffCause::Flies)
+	{
+		// Flies made it let its piece go: it walks on home empty on its route (the roster entry stays as it is), and the
+		// line laid at its send-home loses that piece. Not a fall: the day's "blown off" count is unchanged.
+		if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d lost its piece to flies (was %s); it walks on home empty-handed"), i, *UEnum::GetValueAsString(Was));
+		return;
+	}
 	Roster[i].State = EWorkerState::BlownOff;
 	Stats.BlownOff += 1;
 	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way).
@@ -960,6 +969,12 @@ AAntPawn* ADayDirector::DebugTakeNextScout()
 
 bool ADayDirector::IsNestRowVisible(int32 Upgrade) const
 {
+	if (Upgrade == static_cast<int32>(ELeaflineUpgrade::Guards))
+	{
+		// Guards (N3 tier 2): only once the colony has met the flies, with flies and guards on.
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		return Flies && Flies->AreGuardsOn() && Flies->HasColonyMetFlies();
+	}
 	return Upgrade != static_cast<int32>(ELeaflineUpgrade::Brood) || AreRecruitsOn();
 }
 

@@ -134,7 +134,8 @@ struct FAntIdleTuning
 enum class EBlowOffCause : uint8
 {
 	Wind,
-	Bird // the bird's wing gust (World/BirdSystem.*)
+	Bird, // the bird's wing gust (World/BirdSystem.*)
+	Flies // pestered by a swarm (World/FlySystem.*): the piece drops, the ant does not fall and walks on home
 };
 
 /** A worker ant. The same class is used for the controlled ant and unattended ones. */
@@ -262,8 +263,12 @@ public:
 	void DepositAndVanish(const FVector& Entrance);
 	bool IsVanishing() const { return VanishTime >= 0.f; }
 
-	/** Wind (or the bird's wing gust) knocked the ant off: it drops its fragment, falls and walks home. */
+	/** Wind (or the bird's wing gust) knocked the ant off: it drops its fragment, falls and walks home. With the cause
+	 *  Flies the ant only lets its piece go and walks on home empty (same callbacks: the roster, the line's counts). */
 	void BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause = EBlowOffCause::Wind);
+	/** Guards (World/FlySystem.*, tier 2): the piece carried now has a tiny guard ant on it and passes a swarm untouched. */
+	bool IsPieceGuarded() const { return bPieceGuarded && IsCarrying(); }
+	void SetPieceGuarded(bool bGuarded);
 	/** Bait (the bird, tier 2): the piece is put down where the ant stands and the ant is as before its cut (no line). */
 	void DropCarried();
 	bool IsGripping() const;
@@ -302,6 +307,8 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "Ant")
 	TObjectPtr<UProceduralMeshComponent> FragmentMesh;
+	/** Guards (N3 tier 2): the ant mesh at a third size standing on the carried piece (made on first use). */
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GuardMesh;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FragmentMID;
@@ -396,6 +403,10 @@ private:
 	FAntCutRecord LastCut;
 	FCutFlash CutFlash;
 	bool bRecruit = false;
+	/** Guards (tier 2): the carried piece is guarded (cleared with the piece). */
+	bool bPieceGuarded = false;
+	/** Flies: the ant shakes its head as it lets its piece go (seconds since, < 0 none; visual only). */
+	float FliesShakeTime = -1.f;
 	bool bSimDriven = false;
 	bool bAutoCut = false;
 	float AutoCutCleanRoll = 1.f;

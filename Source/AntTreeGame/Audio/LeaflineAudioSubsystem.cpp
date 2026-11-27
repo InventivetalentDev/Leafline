@@ -81,6 +81,11 @@ void ULeaflineAudioLoop::SetPitch(float Pitch)
 	if (IsValid(Component) && FMath::IsFinite(Pitch) && Pitch > 0.f) Component->SetPitchMultiplier(FMath::Clamp(Pitch, 0.125f, 4.f));
 }
 
+void ULeaflineAudioLoop::SetLocation(const FVector& Location)
+{
+	if (IsValid(Component) && !Location.ContainsNaN()) Component->SetWorldLocation(Location);
+}
+
 void ULeaflineAudioLoop::Stop()
 {
 	UAudioComponent* Playing = Component;
@@ -211,7 +216,13 @@ ULeaflineAudioLoop* ULeaflineAudioSubsystem::StartLoop(FName Sound, float Volume
 	return CreateVoice(Sound, Volume, 1.f, true);
 }
 
-ULeaflineAudioLoop* ULeaflineAudioSubsystem::CreateVoice(FName Sound, float Volume, float Pitch, bool bLooping, const FVector* Location)
+ULeaflineAudioLoop* ULeaflineAudioSubsystem::StartLoopAt(FName Sound, const FVector& Location, float Volume, float Inner, float Falloff)
+{
+	return CreateVoice(Sound, Volume, 1.f, true, &Location, FMath::Max(Inner, 1.f), FMath::Max(Falloff, 1.f));
+}
+
+ULeaflineAudioLoop* ULeaflineAudioSubsystem::CreateVoice(FName Sound, float Volume, float Pitch, bool bLooping, const FVector* Location,
+	float Inner, float Falloff)
 {
 	if (bDeinitializing || !FMath::IsFinite(Volume) || !FMath::IsFinite(Pitch) || Pitch <= 0.f) return nullptr;
 	const auto PCM = LoadPCM(Sound);
@@ -252,8 +263,8 @@ ULeaflineAudioLoop* ULeaflineAudioSubsystem::CreateVoice(FName Sound, float Volu
 		Attenuation->Attenuation.bAttenuate = true;
 		Attenuation->Attenuation.bSpatialize = true;
 		Attenuation->Attenuation.AttenuationShape = EAttenuationShape::Sphere;
-		Attenuation->Attenuation.AttenuationShapeExtents = FVector(3000.f, 0.f, 0.f);
-		Attenuation->Attenuation.FalloffDistance = 12000.f;
+		Attenuation->Attenuation.AttenuationShapeExtents = FVector(Inner, 0.f, 0.f);
+		Attenuation->Attenuation.FalloffDistance = Falloff;
 		Component = UGameplayStatics::SpawnSoundAtLocation(this, Wave, *Location, FRotator::ZeroRotator, FMath::Max(0.f, Volume),
 			FMath::Clamp(Pitch, 0.125f, 4.f), 0.f, Attenuation, nullptr, false);
 		if (Component)
