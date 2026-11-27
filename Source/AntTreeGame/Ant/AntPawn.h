@@ -352,6 +352,10 @@ private:
 	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
 	int32 RideLaid = -1;
 	double RideLaidLength = 0.0;
+	/** A ramped ride lays its trail along the ridden one: how far along it (index, fraction) the laying has got. */
+	int32 RideRecIndex = 0;
+	double RideRecFrac = 0.0;
+	bool bRideRecOn = false;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
 	bool bFollowHeld = false;

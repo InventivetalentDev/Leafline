@@ -23,6 +23,9 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 
+/** A ride needs this much trail (cm) ahead of where it would start (P6): at a trail's very end there is nothing to ride. */
+static constexpr float RideMinLeft = 50.f;
+
 namespace
 {
 	constexpr float CleanCutValueMultiplier = 1.15f;
@@ -1193,7 +1196,10 @@ void AAntPawn::UpdateRiding(float Dt)
 		TrailCheckTimer = 0.15f;
 		int32 P, I;
 		ADayDirector* D = GetDirector();
-		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex);
+		// Only a trail with something left to ride counts (RideMinLeft), so a short spur at a fork never hides a longer
+		// trail in reach, nor shows the ride prompt.
+		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex,
+			RideMinLeft);
 		// On another worker's trail (not the one this ant is laying under its feet): walk faster.
 		Movement->SetOnTrail(bTrailInReach && Trails->FindRideStart(Movement->GetSurfacePosition(), 22.f, Movement->GetBodyForward(), P, I, PathIndex));
 	}
@@ -1205,19 +1211,23 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();
-		// Nothing left to ride at a trail's very end (under 50 cm along it): holding F there started and finished a ride
-		// every frame (two state changes a frame in the log).
-		double Left = 0.0;
-		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
-		{
-			const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
-			for (int32 i = Index + 1; i < Pts.Num() && Left < 50.0; ++i) Left += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
-		}
-		if (Left >= 50.0)
+		// Nothing left to ride at a trail's very end (under RideMinLeft along it): holding F there started and finished a
+		// ride every frame (two state changes a frame in the log). The search skips such points before it ranks.
+		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex,
+			RideMinLeft))
 		{
 			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			// A speeding-up ride also eases before forks in the trails: where another trail leaves or joins this one.
+			int32 Forks = 0;
+			if (Movement->IsRampedRide() && Movement->Tuning.bRideEaseForks)
+			{
+				TArray<uint8> ForkMask;
+				Trails->FindForks(Path, PathIndex, 25.f, ForkMask);
+				for (int32 i = 1; i < ForkMask.Num(); ++i) Forks += ForkMask[i] && !ForkMask[i - 1] ? 1 : 0;
+				Movement->SetFollowForks(MoveTemp(ForkMask));
+			}
 			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
-				Movement->IsRideRampOn() ? TEXT(" (speeding up)") : TEXT(""));
+				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks)"), Forks) : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -1447,27 +1457,56 @@ void AAntPawn::UpdateRecording()
 			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
 		RideLaid = -1;
 	}
+	if (State != EAntState::Riding) bRideRecOn = false;
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
+	// A speeding-up ride (P6) covers up to 18 cm a frame at 60 fps and over a metre in a long frame. It lays this scout's
+	// trail along the trail it rides instead: a point every Spacing up to the point followed, projected onto the bark (a
+	// short route's straight steps can run under it), however far the ride got this frame.
+	const bool bRampedRide = State == EAntState::Riding && Movement->IsRampedRide();
+	const ATreeActor* Tree = bRampedRide ? GetTree() : nullptr;
+	if (Tree)
+	{
+		const TArray<FTrailPoint>& FP = Movement->GetFollowPoints();
+		const int32 Dir = Movement->GetFollowDir();
+		const int32 ToIndex = Movement->GetFollowIndex();
+		const double ToFrac = Movement->GetFollowFrac();
+		if (!bRideRecOn)
+		{
+			bRideRecOn = true;
+			RideRecIndex = ToIndex;
+			RideRecFrac = ToFrac;
+		}
+		// Half-spacing steps along the ridden trail; a point is laid wherever one is a full spacing from the last.
+		for (int32 Guard = 0; Guard < 20000 && FP.IsValidIndex(RideRecIndex) && FP.IsValidIndex(RideRecIndex + Dir)
+			&& ((RideRecIndex - ToIndex) * Dir < 0 || (RideRecIndex == ToIndex && RideRecFrac < ToFrac)); ++Guard)
+		{
+			const FVector A = FP[RideRecIndex].Pos, B = FP[RideRecIndex + Dir].Pos;
+			const double Seg = FMath::Max(FVector::Dist(A, B), 0.01);
+			const double EndFrac = RideRecIndex == ToIndex ? ToFrac : 1.0;
+			RideRecFrac = FMath::Min(RideRecFrac + 0.5 * Spacing / Seg, EndFrac);
+			FVector Q = FMath::Lerp(A, B, RideRecFrac), N;
+			if (RideRecFrac >= 1.0)
+			{
+				RideRecIndex += Dir;
+				RideRecFrac = 0.0;
+			}
+			if (FVector::DistSquared(Q, LastRecordPos) < Spacing * Spacing || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
+			Trails->AddPoint(PathIndex, Q, N);
+			if (RideLaid >= 0)
+			{
+				++RideLaid;
+				RideLaidLength += FVector::Dist(Q, LastRecordPos);
+			}
+			LastRecordPos = Q;
+		}
+		return;
+	}
 	const FVector P = Movement->GetSurfacePosition();
 	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
 	{
-		// A fast ride (up to RideTopSpeed, P6) covers more than one spacing a frame: fill in points projected onto the bark,
-		// so the trail it lays is as dense as before. Ramped rides only, and only for a gap a ride makes (not a teleport).
 		const double Gap = FVector::Dist(P, LastRecordPos);
-		const int32 Fill = State == EAntState::Riding && Movement->IsRideRampOn() && Gap < Spacing * 10.0 && Trails->GetPoints(PathIndex).Num() > 0
-			? FMath::FloorToInt(Gap / Spacing) - 1 : 0;
-		const ATreeActor* Tree = Fill > 0 ? GetTree() : nullptr;
-		for (int32 k = 1; Tree && k <= Fill; ++k)
-		{
-			FVector Q = FMath::Lerp(LastRecordPos, P, double(k) / (Fill + 1)), N;
-			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight))
-			{
-				Trails->AddPoint(PathIndex, Q, N);
-				if (RideLaid >= 0) ++RideLaid;
-			}
-		}
 		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
 		if (RideLaid >= 0)
 		{
