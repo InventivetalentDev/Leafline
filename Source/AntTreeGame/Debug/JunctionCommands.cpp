@@ -330,6 +330,9 @@ namespace
 		TArray<FName> VariantFields;
 		TArray<FString> VariantNames;
 		TArray<TArray<FName>> Variants;
+		// The variant switches as they were when the queue started; put back when it stops (done, stopped or replaced),
+		// so a sweep that ends on a variant does not leave its switch on for the rest of the session.
+		TArray<TPair<FName, bool>> SavedFields;
 		float SecondsOverride = 0.f;
 		TArray<float> ShotTimes;
 		// The run in progress.
@@ -391,11 +394,33 @@ namespace
 		else UE_LOG(LogLeafline, Warning, TEXT("Junction: the move tuning has no bool %s"), *Field.ToString());
 	}
 
+	UAntMovementComponent* PlayerMovement(UWorld* World)
+	{
+		ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+		AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
+		return Ant ? Ant->GetAntMovement() : nullptr;
+	}
+
 	void StopJ(const TCHAR* Why)
 	{
 		LeafDebug::AutoMove = LeafDebug::AutoStrafe = 0.f;
 		if (GJ.Handle.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(GJ.Handle);
 		GJ.Handle.Reset();
+		if (GJ.SavedFields.Num() > 0)
+		{
+			UAntMovementComponent* M = PlayerMovement(GJ.World.Get());
+			FString Restored;
+			for (const TPair<FName, bool>& F : GJ.SavedFields)
+			{
+				if (FBoolProperty* P = M ? FindFProperty<FBoolProperty>(FAntMoveTuning::StaticStruct(), F.Key) : nullptr)
+				{
+					P->SetPropertyValue_InContainer(&M->Tuning, F.Value);
+					Restored += FString::Printf(TEXT(" %s=%s"), *F.Key.ToString(), F.Value ? TEXT("True") : TEXT("False"));
+				}
+			}
+			GJ.SavedFields.Reset();
+			if (!Restored.IsEmpty()) UE_LOG(LogLeafline, Log, TEXT("Junction: switches put back:%s"), *Restored);
+		}
 		UE_LOG(LogLeafline, Log, TEXT("Junction: stopped (%s)"), Why);
 	}
 
@@ -728,6 +753,14 @@ namespace
 		if (GJ.Handle.IsValid()) StopJ(TEXT("restarted"));
 		GJ.World = World;
 		GJ.Queue = Queue;
+		GJ.SavedFields.Reset();
+		if (UAntMovementComponent* M = PlayerMovement(World))
+		{
+			for (const FName& F : GJ.VariantFields)
+			{
+				if (const FBoolProperty* P = FindFProperty<FBoolProperty>(FAntMoveTuning::StaticStruct(), F)) GJ.SavedFields.Add(TPair<FName, bool>(F, P->GetPropertyValue_InContainer(&M->Tuning)));
+			}
+		}
 		GJ.Index = -1;
 		GJ.Phase = 0;
 		GJ.Results.Reset();

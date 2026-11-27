@@ -136,9 +136,57 @@ With the push off (`Leaf.Tune wind bEmptyPush False`), two runs of the identical
 against 67.3 s over 90 deg); one walk differed by more than 0.25 s, no start differed. The final A/B below was run with
 the push off for that reason.
 
-That session's game crashed after 47 minutes of offscreen play (`EXCEPTION_ACCESS_VIOLATION` in a render worker during
-scene rendering; only engine modules in the call stack; during a `base` walk, r200 above cam3), so its last 51 walks are
-missing. Reported, not investigated; the shorter sessions did not crash.
+That session's game crashed after 47 minutes of offscreen play, so its last 51 walks are missing (details below). The
+shorter sessions did not crash.
+
+### The renderer crash (calm session, 27 Nov 17:47)
+
+`Saved/Logs/JunctionTest-calm.log` (through the worktree's `Saved` junction:
+`C:\wtbuild\t3-3c6facc0-44ccc4fc28efcdcc\Saved\Logs\JunctionTest-calm.log`), the editor binaries run as a standalone
+game (`-game -RenderOffscreen`, 1280x720), frame 184942, about 47 minutes in. Not investigated; nothing of the game module
+is on the stack.
+
+```
+LogRHI: Error: Breadcrumbs 'Parallel'
+ - Submit Lumen surface cache feedback
+ - Scene
+ - RenderGraphExecute - /ViewFamilies
+ - SceneRender - ViewFamilies
+ - Frame 184942
+LogThreadingWindows: Error: Runnable thread Foreground Worker #1 crashed.
+LogWindows: Error: Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x00000200000005a6
+[Callstack] 0x00007ffedc19b475 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc1a5d2d UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc8129f3 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc813799 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc813612 UnrealEditor-Core.dll
+[Callstack] 0x00007ffeae5dfb5b UnrealEditor-Renderer.dll
+[Callstack] 0x00007ffeae52832d UnrealEditor-Renderer.dll
+[Callstack] 0x00007ffee0565f87 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee0528b3e UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee0531632 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee0545821 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee052d288 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee05502d5 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee04f20f6 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffee0477bf8 UnrealEditor-RenderCore.dll
+[Callstack] 0x00007ffedc183047 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc182da4 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc1aa1ee UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc16e905 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc421854 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc8d0658 UnrealEditor-Core.dll
+[Callstack] 0x00007ffedc8c9f85 UnrealEditor-Core.dll
+[Callstack] 0x00007ff81429dda7 KERNEL32.DLL
+Crash in runnable thread Foreground Worker #1
+```
+
+(The log has no symbols: every frame is `UnknownFunction`.) What was on screen: the walk `r200 above cam3 [base]` (both
+switches off), 7 s after its press. The ant had walked down the trunk (612 cm radius, seed 675856's day 1) from about 93 m
+onto limb 9 (195 cm) and 3 s earlier onto its bough 44 (178 cm), about 89 m up; the camera looked across the way (89 deg round from it,
+32 deg above the bark), with the input view off and P3's push off. A gust had passed about 10 s before. To reproduce
+the scene:
+`Leaf.JunctionTest 200 above 3` on that tree (a fresh colony in `Tools/junction_test.sh`).
 
 ## Final A/B (main with P6, P3's push off)
 
