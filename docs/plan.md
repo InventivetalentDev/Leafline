@@ -330,7 +330,8 @@ Never cut: the feel of movement and camera, the cut-size trade-off, unattended r
 Deadline Tue 1 Dec 22:37 CET. Content freeze Sun 29 Nov 22:00. Every gameplay change has an off switch; on by default only after its test passes.
 
 - [ ] Wave 0: scripts on Git Bash, CLAUDE.md and tools.md for Windows, MCP config, clean tree, baseline.
-  - Baseline (main 26c67cc, 27 Nov): editor build up to date; auto20: (running).
+  - Baseline (main 26c67cc, 27 Nov): editor build up to date. `auto20` (log `Saved/Logs/TreeTest-auto20-base1127.log`, 176 s): 20 days all ended normally, **1497.2 hauled**, end card after **8 days**, **0 rescues**, no Fatal lines, 43 recruit pieces lost to the wind (13 on day 16 and 18 on day 18, both days 0 hauled). Per day: 38.5, 16.5, 64.9, 23.1, 36.6, 66.9, 83.6, 106.2, 45.9, 15.5, 126.7, 67.7, 101.6, 119.4, 177.9, 0, 127.2, 0, 140.6, 138.4. The bird made **0 swoops**: `auto20` skips the shift and the bird acts only in shifts, so bird packages compare with `auto20hold` (below).
+  - Baseline `auto20hold` (hold240, log `Saved/Logs/TreeTest-auto20hold-base1127.log`, 664 s): 20 days ended, **1447.4 hauled**, end card after **8 days**, 0 rescues, no Fatal lines; the bird **20 swoops, 12 pieces knocked off** (7 of them recruits'), 8 missed, none held by gripping, no bait taken.
 - [ ] P1 Shift to any ant (`bShiftToReturning`)
 - [ ] P2 Short routes for recruits (`bShortLines`)
 - [ ] P3 Wind push without a piece and the vignette (`bEmptyPush`, `Leaf.Vignette`)
