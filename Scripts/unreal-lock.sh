@@ -178,6 +178,26 @@ check_holder() {
     HSTATE=alive; HWHY="its process (PID $pid) is running"
 }
 
+# judge: read the owner file and check its holder (sets OWNER_CONTENT, HSTATE, HWHY; OWNER_CONTENT empty: no owner
+# file). A holder that releases removes its owner file and then exits. Read before that and checked after it, the
+# holder would look gone without releasing, although the slot is free or already someone else's. So "stale" stands
+# only if the very same owner file is still there after its process was found gone; otherwise judge what is there now.
+judge() {
+    local judged tries=0
+    read_owner
+    while [[ -n $OWNER_CONTENT ]]; do
+        check_holder
+        [[ $HSTATE == stale ]] || return 0
+        judged=$OWNER_CONTENT
+        read_owner
+        [[ $OWNER_CONTENT == "$judged" ]] && return 0
+        if (( ++tries >= 5 )); then
+            HSTATE=unknown; HWHY="its owner file changed while it was being checked; checking again soon"; return 0
+        fi
+    done
+    HSTATE=unknown; HWHY="no owner file"
+}
+
 # held_seconds: how long the current holder has had the lock.
 held_seconds() {
     local e
@@ -196,9 +216,8 @@ fmt_dur() {
 # describe: sets DESC to one line about the current holder, or "free" (reads the owner file;
 # sets HSTATE / HWHY too). Not called in $(...), so those globals survive.
 describe() {
-    read_owner
+    judge
     if [[ -z $OWNER_CONTENT ]]; then
-        HSTATE=unknown; HWHY="no owner file"
         if [[ -d $LOCK_DIR ]]; then
             DESC="(nobody named), held for $(fmt_dur "$(held_seconds)") with no owner file (being taken right now, or taken by hand without one; if it stays like this, nobody holds it: look inside, then rmdir $LOCK_DIR)"
         else
@@ -211,7 +230,6 @@ describe() {
     if [[ -z $who ]]; then
         who="\"$(printf '%s\n' "$OWNER_CONTENT" | head -n 1)\" (owner file written by hand)"
     fi
-    check_holder
     cmd=$(field command "$OWNER_CONTENT")
     since=$(field started "$OWNER_CONTENT")
     note=$(field note "$OWNER_CONTENT")
@@ -343,25 +361,34 @@ write_owner() {
     } > "$tmp" && mv -f -- "$tmp" "$OWNER"
 }
 
+# try_take: take a free slot and write its owner file; returns 1 if every slot is held. A signal meanwhile is handled
+# once that is done (on_signal only notes it), so the EXIT trap always knows whether we hold a slot: a signal right
+# after mkdir used to leave the slot held with no owner file, waited on by everyone until removed by hand.
+TAKING=0
+PENDING=0
 try_take() {
     local i got=0
+    TAKING=1
     for (( i = 1; i <= SLOTS; i++ )); do
         set_slot $i
         if mkdir -- "$LOCK_DIR" 2>/dev/null; then got=1; break; fi
     done
-    (( got )) || return 1
-    TAKEN=1
-    TAKEN_AT=$(date +%s)
-    write_owner || {
-        say "could not write $OWNER"
-        rm -f -- "${LOCK_DIR:?}/.owner.$$"
-        rmdir -- "${LOCK_DIR:?}" 2>/dev/null
-        TAKEN=0
-        exit 70
-    }
-    WROTE_OWNER=1
-    log_event "taken by $HOLDER (pid $$): $COMMAND_LINE"
-    return 0
+    if (( got )); then
+        TAKEN=1
+        TAKEN_AT=$(date +%s)
+        write_owner || {
+            say "could not write $OWNER"
+            rm -f -- "${LOCK_DIR:?}/.owner.$$"
+            rmdir -- "${LOCK_DIR:?}" 2>/dev/null
+            TAKEN=0
+            exit 70
+        }
+        WROTE_OWNER=1
+        log_event "taken by $HOLDER (pid $$): $COMMAND_LINE"
+    fi
+    TAKING=0
+    (( PENDING )) && exit $(( 128 + PENDING ))    # the EXIT trap releases
+    (( got ))
 }
 
 # windows_watched: "PID Image" of every running Windows process whose image is in WATCH (nothing without tasklist.exe).
@@ -400,6 +427,7 @@ CHILD=0
 SIGNALED=0
 HOLDING_WINDOWS=""
 on_signal() {   # on_signal <name> <number>
+    if (( TAKING )); then PENDING=$2; return; fi     # try_take exits when it is done
     if [[ -n $HOLDING_WINDOWS ]]; then
         say "SIG$1 again: releasing the lock although these Windows processes still run: $HOLDING_WINDOWS"
         say "WARNING: nobody holds the lock for them now. Stop them (Task Manager) or tell whoever takes the lock next."
