@@ -79,7 +79,7 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor WingColor = FLinearColor(0.07f, 0.075f, 0.08f, 0.32f);
 	/** A speck's body is never drawn narrower than this many pixels (its length twice that), so a swarm reads from 10 m
 	 *  and farther; the wings scale with it. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MinBodyPixels = 2.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MinBodyPixels = 6.f;
 	/** Wing glint: the wings' alpha flickers up by this at the top of a beat. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float WingGlint = 0.25f;
 	/** Circling speed scale (1 = slow, about 40 cm/s). */

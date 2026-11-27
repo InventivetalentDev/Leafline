@@ -122,13 +122,21 @@ megajam)
 	;;
 *) echo "unknown mode $MODE"; exit 1 ;;
 esac
+# EXTRA: more commands run at the start (e.g. EXTRA="r.DepthOfFieldQuality 0,Leaf.Tune flies MinBodyPixels 6").
+[ -n "${EXTRA:-}" ] && CMDS="$CMDS,$EXTRA"
 LOG=N3Test-$MODE.log
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots/n3
 MARK=$OUT/.n3-marker
 mkdir -p "$OUT" "$SHOTDIR" "$ROOT/Saved/Logs" "$ROOT/Saved/SaveGames" && touch "$MARK"
-(MSYS_NO_PATHCONV=1 "$LOCK" "${HOLDER:-n3-flies-$MODE}" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
-	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended -ResX=1920 -ResY=1080" >"$ROOT/Saved/Logs/N3Test-$MODE.lock.log" 2>&1)
+# The lock wrapper answers 76 when it reads a slot as stale; wait and try again (a few times).
+for try in 1 2 3 4 5; do
+	(MSYS_NO_PATHCONV=1 "$LOCK" "${HOLDER:-n3-flies-$MODE}" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
+		"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended -ResX=1920 -ResY=1080" >"$ROOT/Saved/Logs/N3Test-$MODE.lock.log" 2>&1)
+	rc=$?
+	[ $rc -ne 76 ] && break
+	echo "lock read as stale; retrying in 30 s"; sleep 30
+done
 F=$ROOT/Saved/Logs/$LOG
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
 grep -a "LogLeafline" "$F" | grep -a -E "Flies|flies|Leaf.FliesGoto|scatters|Recruit [0-9]+ (home|pestered|blown)|Worker [0-9]+ (home|lost)|Colony loaded|Bought|level [0-9]/|AutoPlay|Day [0-9]+ starts|Migrated|Move card|moves to" | sed 's/^.*LogLeafline: //' | cut -c1-240
