@@ -947,6 +947,18 @@ void AAntPawn::UpdateRecording()
 	ATrailNetwork* Trails = GetTrails();
 	if (PathIndex == INDEX_NONE || !Trails) return;
 	const EAntState State = Movement->GetState();
+	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends.
+	if (State == EAntState::Riding && RideLaid < 0)
+	{
+		RideLaid = 0;
+		RideLaidLength = 0.0;
+	}
+	else if (State != EAntState::Riding && RideLaid >= 0)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("%s: laid %d points of its own trail while riding, %.1f m (%.1f cm apart)"), *GetName(), RideLaid,
+			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
+		RideLaid = -1;
+	}
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
@@ -962,9 +974,18 @@ void AAntPawn::UpdateRecording()
 		for (int32 k = 1; Tree && k <= Fill; ++k)
 		{
 			FVector Q = FMath::Lerp(LastRecordPos, P, double(k) / (Fill + 1)), N;
-			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) Trails->AddPoint(PathIndex, Q, N);
+			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight))
+			{
+				Trails->AddPoint(PathIndex, Q, N);
+				if (RideLaid >= 0) ++RideLaid;
+			}
 		}
 		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
+		if (RideLaid >= 0)
+		{
+			++RideLaid;
+			RideLaidLength += Gap;
+		}
 		LastRecordPos = P;
 	}
 }
