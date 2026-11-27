@@ -1,7 +1,7 @@
 # Builds /Game/Leafline/Materials/M_Ant3 (the idle ant, P7) as a DUPLICATE of M_Ant2, so the look (AntLook) and the
 # gait stay exactly M_Ant2's, and adds one Custom node, "AntIdle" (Tools/materials/ant_idle.hlsl), whose local offset is
 # transformed to world space and ADDED to whatever fed M_Ant2's World Position Offset (the gait chain):
-#   PreSkinnedLocalPosition -> AntIdle.LP, TexCoord[0] -> UV0, TexCoord[1] -> UV1,
+#   PreSkinnedPosition (Pre-Skinned Local Position) -> AntIdle.LP, TexCoord[0] -> UV0, TexCoord[1] -> UV1,
 #   VectorParameters IdleAntL, IdleAntR, IdleHead, IdleLeg (default 0) -> the inputs of the same names,
 #   AntIdle -> Transform (Local -> World, a vector) -> Add.B;  gait source -> Add.A;  Add -> World Position Offset.
 # The game loads M_Ant3 by path and falls back to M_Ant2 (AAntPawn::ApplyLook, Leaf.AntIdle 0|1).
