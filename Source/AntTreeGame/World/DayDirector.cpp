@@ -1001,6 +1001,13 @@ void ADayDirector::CycleWorker()
 		ShiftTo(Hunted, true);
 		return;
 	}
+	// Flies wait on the way home of a laden scout nobody controls: the key goes to it, the same quick glide.
+	const int32 Pestered = GetFliesPromptWorker();
+	if (Pestered != INDEX_NONE)
+	{
+		ShiftTo(Pestered, true, true);
+		return;
+	}
 	for (int32 Step = 1; Step <= Roster.Num(); ++Step)
 	{
 		const int32 i = (FMath::Max(Current, 0) + Step) % Roster.Num();
@@ -1013,7 +1020,7 @@ void ADayDirector::CycleWorker()
 	}
 }
 
-void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
+void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt, bool bForFlies)
 {
 	if (!Roster.IsValidIndex(Index) || !Player.IsValid()) return;
 	AAntPawn* Ant = Roster[Index].Pawn.Get();
@@ -1035,7 +1042,8 @@ void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
 	if (bTakeOver) TakeOver(Index);
 	if (bFromPrompt)
 	{
-		UE_LOG(LogLeafline, Log, TEXT("Shifted to worker %d, which the bird is diving at (the prompt's key)"), Index);
+		UE_LOG(LogLeafline, Log, TEXT("Shifted to worker %d, %s (the prompt's key)"), Index,
+			bForFlies ? TEXT("whose way home the flies wait on") : TEXT("which the bird is diving at"));
 	}
 	else
 	{
@@ -1131,6 +1139,13 @@ int32 ADayDirector::GetBirdPromptWorker() const
 	const int32 i = FindWorker(Target);
 	if (i == INDEX_NONE || (Roster[i].State != EWorkerState::Out && Roster[i].State != EWorkerState::Returning)) return INDEX_NONE;
 	return i;
+}
+
+int32 ADayDirector::GetFliesPromptWorker() const
+{
+	if (!Tuning.bShiftToReturning || Phase != EDayPhase::Shift || GetBirdPromptWorker() != INDEX_NONE) return INDEX_NONE;
+	const AFlySystem* Flies = AFlySystem::Get(this);
+	return Flies ? Flies->GetPromptWorker() : INDEX_NONE;
 }
 
 bool ADayDirector::CanSendOnEmpty(const AAntPawn* Ant) const
@@ -1282,6 +1297,18 @@ void ADayDirector::Tick(float DeltaTime)
 				Hunted, Roster[Hunted].State == EWorkerState::Returning ? TEXT("walking home on its own") : TEXT("standing where it was left"));
 		}
 		BirdPromptLogged = Hunted;
+	}
+	// The flies' shift prompt, logged once each time it appears (tests read the time to spare from it).
+	const int32 Pestered = GetFliesPromptWorker();
+	if (Pestered != FliesPromptLogged)
+	{
+		if (Pestered != INDEX_NONE)
+		{
+			float Seconds = -1.f;
+			if (const AFlySystem* Flies = AFlySystem::Get(this)) Flies->GetPromptWorker(&Seconds);
+			UE_LOG(LogLeafline, Log, TEXT("Shift prompt: flies wait on worker %d's way home, %.1f s ahead; the cycle key shifts to it"), Pestered, Seconds);
+		}
+		FliesPromptLogged = Pestered;
 	}
 	UpdateDayFlow();
 	UpdateHarvestCamera(DeltaTime);

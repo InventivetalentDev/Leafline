@@ -2,6 +2,12 @@
 // LeafDebugCommands.cpp.
 #include "AntTreeGame.h"
 #include "World/FlySystem.h"
+#include "World/DayDirector.h"
+#include "Colony/LineSystem.h"
+#include "Ant/AntPawn.h"
+#include "Ant/AntMovementComponent.h"
+#include "Containers/Ticker.h"
+#include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -45,6 +51,87 @@ namespace
 			if (!F) return;
 			F->LogInfo();
 			if (Args.Num() > 0 && Args[0].Equals(TEXT("trail"), ESearchCase::IgnoreCase)) F->LogTrailExposure(Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0);
+		}));
+
+	// Leaf.FliesPromptTest: waits for the flies' shift prompt, logs the time to spare, and with 'shift' presses the cycle key
+	// (as the player would) once it shows; then logs when the scout reaches the swarm's stretch and whether its piece got home.
+	struct FPromptTest
+	{
+		TWeakObjectPtr<UWorld> World;
+		bool bShift = false;
+		int32 Worker = INDEX_NONE;
+		TWeakObjectPtr<AAntPawn> Ant;
+		double ShownAt = -1.0;
+		double Started = 0.0;
+		bool bReached = false;
+		bool bPressed = false;
+		FTSTicker::FDelegateHandle Handle;
+	};
+	FPromptTest GPromptTest;
+
+	bool PromptTestTick(float)
+	{
+		UWorld* World = GPromptTest.World.Get();
+		ADayDirector* D = World ? ADayDirector::Get(World) : nullptr;
+		AFlySystem* F = World ? AFlySystem::Get(World) : nullptr;
+		ALineSystem* L = World ? ALineSystem::Get(World) : nullptr;
+		if (!D || !F || !L || L->GetSimTime() - GPromptTest.Started > 240.0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest: ends%s"), GPromptTest.Worker == INDEX_NONE ? TEXT(" without a prompt") : TEXT(""));
+			GPromptTest.Handle.Reset();
+			return false;
+		}
+		if (GPromptTest.Worker == INDEX_NONE)
+		{
+			const int32 W = D->GetFliesPromptWorker();
+			if (W == INDEX_NONE) return true;
+			float Seconds = -1.f;
+			F->GetPromptWorker(&Seconds);
+			GPromptTest.Worker = W;
+			GPromptTest.Ant = D->GetWorkerPawn(W);
+			GPromptTest.ShownAt = L->GetSimTime();
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest: the prompt shows for worker %d, %.1f s from the swarm (estimate)"), W, Seconds);
+			// A screenshot of the prompt line (the key is pressed a second later, as a player would).
+			if (APlayerController* PC = World->GetFirstPlayerController()) PC->ConsoleCommand(TEXT("HighResShot 1920x1080"));
+			return true;
+		}
+		if (GPromptTest.bShift && !GPromptTest.bPressed && L->GetSimTime() - GPromptTest.ShownAt >= 1.0)
+		{
+			GPromptTest.bPressed = true;
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest: presses the cycle key %.1f s after the prompt (prompt now for worker %d)"),
+				L->GetSimTime() - GPromptTest.ShownAt, D->GetFliesPromptWorker());
+			D->CycleWorker();
+		}
+		const AAntPawn* A = GPromptTest.Ant.Get();
+		if (!A || A->IsVanishing() || !A->GetAntMovement())
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest: worker %d is home (or gone) %.1f s after the prompt"), GPromptTest.Worker, L->GetSimTime() - GPromptTest.ShownAt);
+			GPromptTest.Handle.Reset();
+			return false;
+		}
+		if (!GPromptTest.bReached && F->DistToNearestStretch(A->GetAntMovement()->GetSurfacePosition()) < F->Tuning.PesterRadius)
+		{
+			GPromptTest.bReached = true;
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest: worker %d reaches the swarm's stretch %.1f s after the prompt (%s, %s)"), GPromptTest.Worker,
+				L->GetSimTime() - GPromptTest.ShownAt, A->IsPlayerControlled() ? TEXT("yours") : TEXT("on its own"), A->IsCarrying() ? TEXT("carrying") : TEXT("empty"));
+		}
+		return true;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdFliesPromptTest(
+		TEXT("Leaf.FliesPromptTest"),
+		TEXT("Leaf.FliesPromptTest <shift|ignore>: wait for the flies' shift prompt (a laden scout walking home on its own nears a swarm), log the time to spare, and with 'shift' press the cycle key when it shows; then log when the scout reaches the swarm and when it is home."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ALineSystem* L = World ? ALineSystem::Get(World) : nullptr;
+			if (!L) return;
+			if (GPromptTest.Handle.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(GPromptTest.Handle);
+			GPromptTest = FPromptTest();
+			GPromptTest.World = World;
+			GPromptTest.bShift = Args.Num() > 0 && Args[0].Equals(TEXT("shift"), ESearchCase::IgnoreCase);
+			GPromptTest.Started = L->GetSimTime();
+			GPromptTest.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&PromptTestTick));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesPromptTest %s: waiting for the prompt"), GPromptTest.bShift ? TEXT("shift") : TEXT("ignore"));
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdFliesRedTest(

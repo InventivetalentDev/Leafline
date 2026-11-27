@@ -627,6 +627,8 @@ def main():
         FLIES_ON, FLY_LOSS = True, args.flies
         if args.guard_costs:
             GUARD_COSTS = tuple(int(v) for v in args.guard_costs.split(","))
+            if len(GUARD_COSTS) != len(GUARD_SHARE) - 1 or min(GUARD_COSTS) <= 0:
+                parser.error(f"--guard-costs needs {len(GUARD_SHARE) - 1} positive prices (Guards has three levels)")
         print(f"Flies from tree {FLY_STAGE + 1}: {FLY_LOSS:.1%} of unguarded pieces lost; Guards costs {GUARD_COSTS}, "
               f"guarded share of recruit trips {tuple(round(g, 2) for g in GUARD_SHARE)}, scouts from level 1.")
     if CLEAN_CUT_RATE:

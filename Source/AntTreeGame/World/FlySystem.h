@@ -60,6 +60,9 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
 	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 3.f;
+	/** The shift prompt (P1's, bShiftToReturning): shown while a laden scout walking home on its own will reach a swarm
+	 *  on its way within this long (its speed along the route it follows); the cycle key shifts to it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float PromptSeconds = 8.f;
 
 	/** Specks per swarm (the visual stream picks a number in this range). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 SpecksMin = 7;
@@ -163,6 +166,12 @@ public:
 	bool AreGuardsOn() const { return Tuning.bFlies && Tuning.bGuards; }
 	/** Guards: is this recruit trip guarded (0-based count of recruit departures today), at the colony's Guards level. */
 	bool IsRecruitTripGuarded(int32 TripCount) const;
+	/** The shift prompt: the laden scout walking home on its own (not controlled, not guarded) that reaches a present,
+	 *  visible swarm on its route soonest, within PromptSeconds; INDEX_NONE if none. Read-only (HUD, cycle key, log).
+	 *  OutSeconds: the estimated time until it is inside. ADayDirector::GetFliesPromptWorker lets the bird's prompt win. */
+	int32 GetPromptWorker(float* OutSeconds = nullptr) const;
+	/** Distance from P to the nearest swarm's stretch, present or scattered (tests); a large number with none. */
+	double DistToNearestStretch(const FVector& P) const;
 	/** Guards: scouts' pieces are guarded from level 1. */
 	bool AreScoutPiecesGuarded() const;
 
@@ -190,6 +199,8 @@ private:
 		int32 Serial = 0;              // bumped on every placement (the look starts afresh)
 		int32 ScatterSerial = 0;
 		bool bFixed = false;           // placed by Leaf.FliesNow ant: on no trail, never moves with one
+		bool bScatterLatched = false;  // the player's ant came within ScatterRadius on a frame (Tick); scattered at the next step
+		TWeakObjectPtr<const AAntPawn> ScatterBy;
 		// Visible (real time).
 		float VisAlpha = 0.f;
 		float VisScatter = -1.f;       // >= 0: seconds since the visible scatter began
@@ -234,6 +245,17 @@ private:
 	void GatherLaden(TArray<AAntPawn*>& Out) const;
 	bool IsGuarded(const AAntPawn* Ant) const;
 	double DistToStretch(const FSwarm& S, const FVector& P) const;
+	/** DistToStretch over the parts of the stretch whose bark faces the way N does (within 90 degrees): an ant on the other
+	 *  face of a thin limb is not inside a swarm on this face. */
+	double DistToStretchFacing(const FSwarm& S, const FVector& P, const FVector& N) const;
+	/** The player's own ant: the one the player holds during a shift (also while it walks on by itself after a shift,
+	 *  P1's watched ant). In the harvest no ant is the player's. */
+	bool IsPlayersAnt(const AAntPawn* Ant) const;
+	/** Frame side of the scatter (Tick): the path the player's ant moved since the last frame is tested against each
+	 *  present swarm, and a touch is latched for the next fixed step, so the outcome does not depend on the frame rate. */
+	void LatchScatter();
+	/** Seconds until this ant, following its route, is inside a present swarm (0 if it is), or < 0 if not within Horizon. */
+	float SecondsToSwarm(const AAntPawn* Ant, float Horizon) const;
 	FString Describe(const AAntPawn* Ant) const;
 	void DoRequest();
 	void LogDaySummary();
@@ -254,7 +276,8 @@ private:
 	// Sim.
 	FRandomStream Rand;
 	TArray<FSwarm> Swarms;
-	TMap<TWeakObjectPtr<AAntPawn>, float> Dwell;
+	/** Time inside each swarm (ant, swarm slot): every swarm keeps its own timer. */
+	TMap<TPair<TWeakObjectPtr<AAntPawn>, int32>, float> Dwell;
 	/** Laden ants already logged passing a swarm the current gust hides. */
 	TSet<TWeakObjectPtr<AAntPawn>> HiddenSeen;
 	double Clock = 0.0;
@@ -265,6 +288,11 @@ private:
 	bool bHintDay = false;
 	int32 SwarmsToday = 0;
 	int32 LastShifts = 0;
+	/** Lines laid today when the schedule last looked (a new line is a chance to settle, besides a shift start). */
+	int32 LastLineCount = 0;
+	/** LatchScatter: the player's ant and where it was on the last frame. */
+	TWeakObjectPtr<const AAntPawn> LastMine;
+	FVector LastMinePos = FVector::ZeroVector;
 	bool bWasHidden = false;
 	int32 Placements = 0;
 	int32 Scatters = 0;

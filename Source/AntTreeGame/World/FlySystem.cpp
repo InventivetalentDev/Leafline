@@ -128,6 +128,8 @@ void AFlySystem::StartDay()
 	Rand.Initialize((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 104723 + 2917)) & 0x7fffffff));
 	Clock = 0.0;
 	LastShifts = 0; // the director resets its count after this (the first shift is 1)
+	LastLineCount = 0;
+	LastMine = nullptr;
 	bWasHidden = false;
 	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = QuickPasses = 0;
 	bSummaryLogged = false;
@@ -174,7 +176,8 @@ bool AFlySystem::ShouldShowHint() const
 void AFlySystem::GetSwarmLines(TArray<int32>& Out) const
 {
 	Out.Reset();
-	if (!Tuning.bFlies) return;
+	// While a gust hides the swarms ants pass freely, so the row says nothing then.
+	if (!Tuning.bFlies || IsHiddenByWind()) return;
 	for (const FSwarm& S : Swarms)
 	{
 		if (S.State == ESwarmState::Present && S.Line != INDEX_NONE) Out.AddUnique(S.Line);
@@ -203,6 +206,26 @@ double AFlySystem::DistToStretch(const FSwarm& S, const FVector& P) const
 	double Best = FVector::DistSquared(P, S.Pts[0]);
 	for (int32 k = 1; k < S.Pts.Num(); ++k) Best = FMath::Min(Best, SegDistSq(P, S.Pts[k - 1], S.Pts[k]));
 	return FMath::Sqrt(Best);
+}
+
+double AFlySystem::DistToStretchFacing(const FSwarm& S, const FVector& P, const FVector& N) const
+{
+	if (S.Pts.Num() == 0) return 1e9;
+	const double ToBounds = FVector::Dist(P, S.BoundsCenter) - S.BoundsRadius;
+	if (ToBounds > 400.0) return ToBounds;
+	double Best = 1e18;
+	for (int32 k = 0; k < S.Pts.Num(); ++k)
+	{
+		if (FVector::DotProduct(S.Normals[k], N) < 0.0) continue;
+		const double D = k > 0 ? SegDistSq(P, S.Pts[k - 1], S.Pts[k]) : FVector::DistSquared(P, S.Pts[0]);
+		Best = FMath::Min(Best, D);
+	}
+	return Best < 1e17 ? FMath::Sqrt(Best) : 1e9;
+}
+
+bool AFlySystem::IsPlayersAnt(const AAntPawn* Ant) const
+{
+	return Ant && Director && Director->GetPhase() == EDayPhase::Shift && Ant->IsPlayerControlled();
 }
 
 bool AFlySystem::IsLineBusy(int32 LineIdx) const
@@ -444,7 +467,9 @@ void AFlySystem::GatherLaden(TArray<AAntPawn*>& Out) const
 		for (int32 i = 0; i < Director->NumWorkers(); ++i)
 		{
 			AAntPawn* A = Director->GetWorkerPawn(i);
-			if (!A || A->IsVanishing() || !A->IsCarrying() || A->IsPlayerControlled() || Director->GetWorkerState(i) != EWorkerState::Returning) continue;
+			// Left out: only the ant the player holds in a shift (it scatters swarms instead). In the harvest the controller can
+			// stay on the last scout walking home; possession alone is no protection then.
+			if (!A || A->IsVanishing() || !A->IsCarrying() || IsPlayersAnt(A) || Director->GetWorkerState(i) != EWorkerState::Returning) continue;
 			const UAntMovementComponent* M = A->GetAntMovement();
 			if (M && M->GetState() == EAntState::Returning) Out.Add(A);
 		}
@@ -485,6 +510,66 @@ bool AFlySystem::IsRecruitTripGuarded(int32 TripCount) const
 bool AFlySystem::AreScoutPiecesGuarded() const
 {
 	return AreGuardsOn() && GuardLevel(this) >= 1;
+}
+
+float AFlySystem::SecondsToSwarm(const AAntPawn* Ant, float Horizon) const
+{
+	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	if (!M) return -1.f;
+	const TArray<FTrailPoint>& R = M->GetFollowPoints();
+	if (R.Num() < 2) return -1.f;
+	const int32 Dir = M->GetFollowDir() >= 0 ? 1 : -1;
+	// Its speed along the route now (a laden scout walks home at a steady pace); a floor so a pause does not hide it.
+	const double Speed = FMath::Max(M->GetVelocity().Size(), 60.0);
+	const double MaxDist = Speed * Horizon;
+	FVector Prev = M->GetSurfacePosition();
+	double Dist = 0.0;
+	for (int32 k = FMath::Clamp(M->GetFollowIndex(), 0, R.Num() - 1); k >= 0 && k < R.Num(); k += Dir)
+	{
+		Dist += FVector::Dist(Prev, R[k].Pos);
+		Prev = R[k].Pos;
+		if (Dist > MaxDist) return -1.f;
+		for (const FSwarm& S : Swarms)
+		{
+			if (S.State == ESwarmState::Present && DistToStretchFacing(S, R[k].Pos, R[k].Normal) < Tuning.PesterRadius) return (float)(Dist / Speed);
+		}
+	}
+	return -1.f;
+}
+
+int32 AFlySystem::GetPromptWorker(float* OutSeconds) const
+{
+	if (OutSeconds) *OutSeconds = -1.f;
+	if (!Tuning.bFlies || !Director || Director->GetPhase() != EDayPhase::Shift || IsHiddenByWind()) return INDEX_NONE;
+	bool bAny = false;
+	for (const FSwarm& S : Swarms) bAny |= S.State == ESwarmState::Present;
+	if (!bAny) return INDEX_NONE;
+	int32 Best = INDEX_NONE;
+	float BestT = 1e9f;
+	for (int32 i = 0; i < Director->NumWorkers(); ++i)
+	{
+		const AAntPawn* A = Director->GetWorkerPawn(i);
+		if (!A || A->IsVanishing() || !A->IsCarrying() || A->IsPlayerControlled() || IsGuarded(A)) continue;
+		if (Director->GetWorkerState(i) != EWorkerState::Returning || !A->GetAntMovement() || A->GetAntMovement()->GetState() != EAntState::Returning) continue;
+		const float T = SecondsToSwarm(A, Tuning.PromptSeconds);
+		if (T >= 0.f && T < BestT)
+		{
+			BestT = T;
+			Best = i;
+		}
+	}
+	if (OutSeconds && Best != INDEX_NONE) *OutSeconds = BestT;
+	return Best;
+}
+
+double AFlySystem::DistToNearestStretch(const FVector& P) const
+{
+	double Best = 1e9;
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Waiting) Best = FMath::Min(Best, DistToStretch(S, P));
+	}
+	return Best;
 }
 
 void AFlySystem::RequestSwarmNow(int32 LineNumber, bool bHere)
@@ -769,6 +854,21 @@ void AFlySystem::Advance(float Dt)
 		// Also in the harvest: AutoPlay's scouts lay their lines in one frame and the harvest starts in the same frame.
 		if (IsActiveToday()) TryPlaceWaiting(TEXT("a shift starts"));
 	}
+	// A new trail is a chance too (the last scout's trail can be the only one with a sheltered stretch, and the harvest
+	// starts with no further shift).
+	const int32 NumLines = Lines ? Lines->GetLines().Num() : 0;
+	if (NumLines != LastLineCount)
+	{
+		LastLineCount = NumLines;
+		if (IsActiveToday() && NumLines > 0) TryPlaceWaiting(TEXT("a trail is laid"));
+	}
+	// Scatters the frame latched (LatchScatter), taken here so the fixed steps decide; also just as a gust warning starts.
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		if (!Swarms[i].bScatterLatched) continue;
+		Swarms[i].bScatterLatched = false;
+		if (Swarms[i].State == ESwarmState::Present && bShift) Scatter(i, Swarms[i].ScatterBy.Get());
+	}
 	for (int32 i = 0; i < Swarms.Num(); ++i)
 	{
 		FSwarm& S = Swarms[i];
@@ -804,7 +904,8 @@ void AFlySystem::Advance(float Dt)
 			for (int32 i = 0; i < Swarms.Num(); ++i)
 			{
 				if (Swarms[i].State != ESwarmState::Present || HiddenSeen.Contains(A)) continue;
-				if (DistToStretch(Swarms[i], A->GetAntMovement()->GetSurfacePosition()) >= Tuning.PesterRadius) continue;
+				const UAntMovementComponent* AM = A->GetAntMovement();
+				if (DistToStretchFacing(Swarms[i], AM->GetSurfacePosition(), AM->GetSurfaceNormal()) >= Tuning.PesterRadius) continue;
 				HiddenSeen.Add(A);
 				++HiddenPasses;
 				UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes swarm %d's stretch with its piece while a gust hides the swarm"), *Describe(A), i);
@@ -817,75 +918,96 @@ void AFlySystem::Advance(float Dt)
 		return;
 	}
 
-	// The controlled ant scatters a swarm by walking into it (with or without a piece; no button).
-	if (bShift)
-	{
-		const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-		const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
-		const UAntMovementComponent* M = Mine ? Mine->GetAntMovement() : nullptr;
-		if (M && !Mine->IsVanishing() && M->GetState() != EAntState::Falling && M->GetState() != EAntState::WalkingHome)
-		{
-			for (int32 i = 0; i < Swarms.Num(); ++i)
-			{
-				if (Swarms[i].State == ESwarmState::Present && DistToStretch(Swarms[i], M->GetSurfacePosition()) < Tuning.ScatterRadius) Scatter(i, Mine);
-			}
-		}
-	}
-
-	// Laden ants inside a swarm: longer than PesterSeconds and the piece goes (a guarded piece passes).
+	// Laden ants inside a swarm (on its face of the bark): longer than PesterSeconds in one swarm and the piece goes (a
+	// guarded piece passes). Every swarm keeps its own timer per ant.
 	TArray<AAntPawn*> Laden;
 	GatherLaden(Laden);
-	TMap<TWeakObjectPtr<AAntPawn>, float> Next;
+	TMap<TPair<TWeakObjectPtr<AAntPawn>, int32>, float> Next;
 	for (AAntPawn* A : Laden)
 	{
-		const FVector P = A->GetAntMovement()->GetSurfacePosition();
-		int32 In = INDEX_NONE;
-		for (int32 i = 0; i < Swarms.Num() && In == INDEX_NONE; ++i)
+		const UAntMovementComponent* AM = A->GetAntMovement();
+		const FVector P = AM->GetSurfacePosition();
+		const FVector N = AM->GetSurfaceNormal();
+		for (int32 i = 0; i < Swarms.Num() && A->IsCarrying(); ++i)
 		{
-			if (Swarms[i].State == ESwarmState::Present && DistToStretch(Swarms[i], P) < Tuning.PesterRadius) In = i;
-		}
-		if (In == INDEX_NONE) continue;
-		const float* Was = Dwell.Find(A);
-		const float T = (Was ? *Was : 0.f) + Dt;
-		const int32 Number = Lines && Lines->GetLines().IsValidIndex(Swarms[In].Line) ? Lines->GetLines()[Swarms[In].Line].Number : 0;
-		if (IsGuarded(A))
-		{
-			if (!Was)
+			if (Swarms[i].State != ESwarmState::Present || DistToStretchFacing(Swarms[i], P, N) >= Tuning.PesterRadius) continue;
+			const TPair<TWeakObjectPtr<AAntPawn>, int32> Key(A, i);
+			const float* Was = Dwell.Find(Key);
+			const float T = (Was ? *Was : 0.f) + Dt;
+			const int32 Number = Lines && Lines->GetLines().IsValidIndex(Swarms[i].Line) ? Lines->GetLines()[Swarms[i].Line].Number : 0;
+			if (IsGuarded(A))
 			{
-				++GuardedPasses;
-				UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes the swarm on Trail %d untouched: its piece is guarded"), *Describe(A), Number);
+				if (!Was)
+				{
+					++GuardedPasses;
+					UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes the swarm on Trail %d untouched: its piece is guarded"), *Describe(A), Number);
+				}
+				Next.Add(Key, T);
+				continue;
 			}
-			Next.Add(A, T);
-			continue;
-		}
-		if (T <= Tuning.PesterSeconds)
-		{
-			Next.Add(A, T);
-			continue;
-		}
-		++PiecesDropped;
-		if (A->IsRecruit()) ++RecruitPiecesDropped;
-		UE_LOG(LogLeafline, Log, TEXT("Flies: %s drops its piece (%.1f) after %.1f s in the swarm on Trail %d, at %s (cause Flies)"),
-			*Describe(A), A->GetCarriedValue(), T, Number, *P.ToCompactString());
-		A->BlowOff(0.f, 0.f, Swarms[In].Exposure, EBlowOffCause::Flies);
-		if (Tuning.SatedSeconds > 0.f && Swarms[In].State == ESwarmState::Present)
-		{
-			// SatedSeconds (proposal): the swarm follows the piece down and is gone a while; it re-forms as after a scatter.
-			Swarms[In].State = ESwarmState::Scattered;
-			Swarms[In].Until = Clock + Tuning.SatedSeconds;
-			++Swarms[In].ScatterSerial;
-			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d follows the piece down; it re-forms in %.0f s"), In, Tuning.SatedSeconds);
+			if (T <= Tuning.PesterSeconds)
+			{
+				Next.Add(Key, T);
+				continue;
+			}
+			++PiecesDropped;
+			if (A->IsRecruit()) ++RecruitPiecesDropped;
+			UE_LOG(LogLeafline, Log, TEXT("Flies: %s drops its piece (%.1f) after %.1f s in swarm %d on Trail %d, at %s (cause Flies)"),
+				*Describe(A), A->GetCarriedValue(), T, i, Number, *P.ToCompactString());
+			A->BlowOff(0.f, 0.f, Swarms[i].Exposure, EBlowOffCause::Flies);
+			if (Tuning.SatedSeconds > 0.f && Swarms[i].State == ESwarmState::Present)
+			{
+				// SatedSeconds (proposal, off): the swarm follows the piece down and is gone a while; it re-forms as after a scatter.
+				Swarms[i].State = ESwarmState::Scattered;
+				Swarms[i].Until = Clock + Tuning.SatedSeconds;
+				++Swarms[i].ScatterSerial;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d follows the piece down; it re-forms in %.0f s"), i, Tuning.SatedSeconds);
+			}
 		}
 	}
 	// Laden ants that came out the other side with their piece: how long they were inside (balance tests).
-	for (const TPair<TWeakObjectPtr<AAntPawn>, float>& D : Dwell)
+	for (const TPair<TPair<TWeakObjectPtr<AAntPawn>, int32>, float>& D : Dwell)
 	{
-		const AAntPawn* A = D.Key.Get();
+		const AAntPawn* A = D.Key.Key.Get();
 		if (!A || Next.Contains(D.Key) || !A->IsCarrying() || IsGuarded(A)) continue;
 		++QuickPasses;
-		UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes through a swarm with its piece in %.2f s"), *Describe(A), D.Value);
+		UE_LOG(LogLeafline, Log, TEXT("Flies: %s passes through swarm %d with its piece in %.2f s"), *Describe(A), D.Key.Value, D.Value);
 	}
 	Dwell = MoveTemp(Next);
+}
+
+void AFlySystem::LatchScatter()
+{
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	const UAntMovementComponent* M = Mine ? Mine->GetAntMovement() : nullptr;
+	const bool bCan = Tuning.bFlies && IsPlayersAnt(Mine) && M && !Mine->IsVanishing() && M->GetState() != EAntState::Falling &&
+		M->GetState() != EAntState::WalkingHome && !IsHiddenByWind();
+	if (!bCan)
+	{
+		LastMine = nullptr;
+		return;
+	}
+	const FVector P = M->GetSurfacePosition(), N = M->GetSurfaceNormal();
+	const FVector From = LastMine.Get() == Mine ? LastMinePos : P;
+	LastMine = Mine;
+	LastMinePos = P;
+	// The whole way it moved since the last frame, every 20 cm: a low frame rate does not step over a swarm's edge.
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(FVector::Dist(From, P) / 20.0), 1, 64);
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		FSwarm& S = Swarms[i];
+		if (S.State != ESwarmState::Present || S.bScatterLatched) continue;
+		for (int32 k = 0; k <= Steps; ++k)
+		{
+			if (DistToStretchFacing(S, FMath::Lerp(From, P, double(k) / Steps), N) < Tuning.ScatterRadius)
+			{
+				S.bScatterLatched = true;
+				S.ScatterBy = Mine;
+				break;
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -894,6 +1016,7 @@ void AFlySystem::Advance(float Dt)
 void AFlySystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	LatchScatter();
 	UpdateVisual(DeltaTime);
 }
 
@@ -1052,7 +1175,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			for (AAntPawn* A : Laden)
 			{
 				const UAntMovementComponent* M = A->GetAntMovement();
-				const double D = DistToStretch(S, M->GetSurfacePosition());
+				const double D = DistToStretchFacing(S, M->GetSurfacePosition(), M->GetSurfaceNormal());
 				if (D < Best)
 				{
 					Best = D;
@@ -1122,6 +1245,7 @@ void AFlySystem::UpdateVisual(float Dt)
 		}
 	}
 
+	const bool bWasEmpty = LastUsedQuads == 0;
 	LastUsedQuads = Used;
 	LastCamPos = CamPos;
 	// Unused quads collapse onto one point; the section is rebuilt only when its size changes.
@@ -1131,9 +1255,9 @@ void AFlySystem::UpdateVisual(float Dt)
 		V[i] = Park;
 		C[i] = FLinearColor::Transparent;
 	}
-	if (Used == 0 && BuiltQuads == 0)
+	if (Used == 0 && (BuiltQuads == 0 || bWasEmpty))
 	{
-		// Nothing to draw and nothing drawn.
+		// Nothing to draw, and the section was already parked last frame (or never built): no upload.
 	}
 	else if (BuiltQuads != Capacity || !Mesh->GetProcMeshSection(0))
 	{
@@ -1169,7 +1293,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			break;
 		}
 	}
-	BuildHatch(bMap);
+	BuildHatch(bMap && !bGustHidden);
 }
 
 void AFlySystem::BuildHatch(bool bShown)

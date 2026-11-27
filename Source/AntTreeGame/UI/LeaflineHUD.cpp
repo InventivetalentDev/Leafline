@@ -1335,14 +1335,20 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it. Shown with
 		// the fall message too, since it is the one that cannot wait.
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
+		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
+		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
+			: Pestered != INDEX_NONE
+			? FString::Printf(TEXT("Blown off! The piece is lost.   Flies wait on Worker %d's way home.   {Cycle}: shift to it"), Pestered + 1)
 			: FString(TEXT("Blown off! The piece is lost"));
 		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		// In a shelter knot the dive misses whatever the ant does: no grip prompt (the wind panel already says safe).
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting || (bWatched && S == EAntState::Returning)))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
+		else if (Pestered != INDEX_NONE)
+			Prompt = FString::Printf(TEXT("Flies wait on Worker %d's way home.   {Cycle}: shift to it and walk through them"), Pestered + 1);
 		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
 		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
