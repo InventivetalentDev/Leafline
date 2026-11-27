@@ -16,9 +16,10 @@
 #           the push switched off mid-gust (Leaf.Tune wind bEmptyPush False) with the same watch.
 #   day50   (review fixes) tree 3, day 50 on it (Leaf.Move twice, Leaf.StartDay 50): an empty ant on the windward face
 #           in a full gust, with FWindTuning::bEmptyNeverBlownOff on (holds on) and then off (the old rule).
-#   perf    (review fixes) the screen-edge warnings' cost: a held gust on a red spot looking upwind (wind along the
-#           view: every edge warns), CsvProfile captures of 14 s with Leaf.Vignette 1, 0, 1 (t.MaxFPS 0, r.VSync 0)
-#           and Leaf.VignetteStat; prints each capture's frame and thread times and the vignette's own columns.
+#   perf    (review fixes) the screen-edge warnings' cost: a held gust, the ant on a red spot (the push off, so it
+#           stays there), camera Leaf.WindAim ${AIM:-180 -10}; CsvProfile captures of 12 s with Leaf.Vignette 1, 0, 1, 0
+#           (t.MaxFPS 0, r.VSync 0) and Leaf.VignetteStat; prints each capture's frame and thread times and the
+#           vignette's own columns (game-thread ms a frame, triangles).
 # Standalone game from this tree's editor binaries (ROOT, default this tree), save slot P3Test, through the Unreal lock
 # (LOCK, default Scripts/unreal-lock.sh of this tree). SEED (default 517192). Output: Saved/Logs/P3Test-<mode>.log,
 # Saved/RefShots/p3/p3-<label>-<name>.png.
@@ -117,9 +118,9 @@ twig)
 		for move in "AutoStrafe 1|AutoStrafe 0" "AutoStrafe -1|AutoStrafe 0" "AutoMove 0|"; do
 			start=${move%%|*}; stop=${move#*|}
 			add $B "Leaf.WindTwig ${TWIG:-4}"
-			# Input at once: standing, the drift carries the ant round to the twig's lee within a second.
-			add $(awk "BEGIN { print $B + 0.2 }") "Leaf.$start"
-			[ -n "$stop" ] && add $(awk "BEGIN { print $B + 6.2 }") "Leaf.$stop"
+			# 0.8 s for the camera to settle along the twig (standing meanwhile, the drift carries the ant toward its lee).
+			add $(awk "BEGIN { print $B + 0.8 }") "Leaf.$start"
+			[ -n "$stop" ] && add $(awk "BEGIN { print $B + 6.8 }") "Leaf.$stop"
 			B=$((B + 7))
 		done
 	done
@@ -175,27 +176,28 @@ day50)
 	T=72
 	;;
 perf)
+	# The push off, so the ant stays on the red spot (pushed, it drifts into the lee within seconds and the warning
+	# fades there); a held gust; captures of 12 s with the warnings on, off, on, off.
 	CMDS="$CMDS,t.MaxFPS 0,r.VSync 0"
 	add 2 "Leaf.Tune wind HoldMin 300"
 	add 2 "Leaf.Tune wind HoldMax 300"
 	add 2 "Leaf.Tune wind CalmMin 400"
 	add 2 "Leaf.Tune wind CalmMax 400"
+	add 2 "Leaf.Tune wind bEmptyPush False"
 	add 3 "Leaf.Vignette 1"
 	add 4 "Leaf.WindSpot 50"
-	add 4.3 "Leaf.WindAim 180 -10"
+	add 4.3 "Leaf.WindAim ${AIM:-180 -10}"
 	add 5 "Leaf.Gust 1"
-	add 14 "CsvProfile START"
-	add 14 "Leaf.VignetteStat 14"
-	add 28 "CsvProfile STOP"
-	add 30 "Leaf.Vignette 0"
-	add 31 "CsvProfile START"
-	add 31 "Leaf.VignetteStat 14"
-	add 45 "CsvProfile STOP"
-	add 47 "Leaf.Vignette 1"
-	add 48 "CsvProfile START"
-	add 48 "Leaf.VignetteStat 14"
-	add 62 "CsvProfile STOP"
-	T=66
+	B=13
+	for v in 1 0 1 0; do
+		add $B "Leaf.Vignette $v"
+		add $((B + 1)) "CsvProfile START"
+		add $((B + 1)) "Leaf.VignetteStat 12"
+		add $((B + 13)) "CsvProfile STOP"
+		B=$((B + 15))
+	done
+	add $B "Leaf.Tune wind bEmptyPush True"
+	T=$((B + 2))
 	;;
 *) echo "unknown mode $MODE"; exit 1 ;;
 esac
@@ -212,7 +214,7 @@ grep -a "LogLeafline" "$F" | grep -a -E "WindSpot|WindTwig|Vignette|pushed along
 case "$MODE" in push|twig) py -3 "$HERE/Tools/p3_push_summary.py" "$F" ;; esac
 if [ "$MODE" = perf ]; then
 	for c in $(find "$ROOT/Saved/Profiling/CSV" -maxdepth 1 -name '*.csv' -newer "$MARK" 2>/dev/null | sort); do
-		py -3 "$HERE/Tools/csv_fps.py" --skip 1 --extra "LeafVignette/Draw" "LeafVignette/Tris" --label "$(basename "$c")" "$c"
+		py -3 "$HERE/Tools/csv_fps.py" --skip 1 --extra "LeafVignette/GameThread/Draw" "LeafVignette/Tris" --label "$(basename "$c")" "$c"
 	done
 fi
 n=0
