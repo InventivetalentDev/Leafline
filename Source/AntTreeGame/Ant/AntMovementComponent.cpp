@@ -240,7 +240,7 @@ void UAntMovementComponent::Step(float DeltaTime, bool bApplyTransform)
 	}
 	if (bApplyTransform) ApplyTransform();
 	// Input view (P3): the speed lines go on while gripping (no walk, no drift), so a test sees the grip stop the push.
-	if (LeafDebug::bInputViz && State == EAntState::Gripping) LogWindSpeed(MakeWindSpeedLine(), -9, 0.f);
+	if (LeafDebug::bInputViz && State == EAntState::Gripping) LogWindSpeed(MakeWindSpeedLine(), -9, 0.f, FVector::ZeroVector);
 
 	if (LeafDebug::bDebugField)
 	{
@@ -706,7 +706,7 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 		DrawDebugLine(World, Tip, Tip + WindPush * 0.25, FColor::Orange, false, -1.f, SDPG_Foreground, 1.2f);
 	}
 	const FString SpeedLine = MakeWindSpeedLine();
-	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere);
+	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere, Axis);
 	LeafDebug::InputVizColor = RuleColor;
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("Input view (F3): %s"), *Rule));
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("branch %d (level %d), radius %.0f cm   branch rules %d%%   snapshot %s"),
@@ -735,7 +735,7 @@ FString UAntMovementComponent::MakeWindSpeedLine() const
 		Walk.Size(), *FromUpwind(Walk), WindPush.Size(), WindPushTarget.Size(), Net.Size(), *FromUpwind(Net), WindPushExposure, WindPushRatio);
 }
 
-void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere)
+void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere, const FVector& Axis)
 {
 	// Every half second for the player's ant while the input view is on: the speeds, and how fast the ant really moved
 	// since the last line (its displacement over the bark, so a test sees the walk and the drift together).
@@ -749,8 +749,42 @@ void UAntMovementComponent::LogWindSpeed(const FString& SpeedLine, int32 Level, 
 	const double Measured = Span < 1.0 ? FVector::Dist(Pos, T.LastSpeedPos) / Span : -1.0;
 	T.LastSpeedLog = Now;
 	T.LastSpeedPos = Pos;
-	UE_LOG(LogLeafline, Log, TEXT("Input view speed: %s; measured %.0f cm/s, %s, stick (%.2f, %.2f), branch %d (level %d, r %.0f cm)"), *SpeedLine, Measured,
-		*UEnum::GetValueAsString(State), MoveInput.X, MoveInput.Y, CurrentBranch, Level, RadiusHere);
+	// Headway: the net motion against the drift (positive: full input gains on it), and on a branch where the ant is round
+	// it from the windward line (0 windward, 180 lee), so a test sees an ant pushed round a twig or working back against it.
+	const bool bMoving = State == EAntState::Walking;
+	const FVector Net = (bMoving ? Velocity : FVector::ZeroVector) + WindPush;
+	const double Headway = WindPush.IsNearlyZero() ? 0.0 : -FVector::DotProduct(Net, WindPush.GetSafeNormal());
+	FString Round = TEXT("-");
+	if (!Axis.IsNearlyZero())
+	{
+		const FVector A = Axis.GetSafeNormal();
+		const FVector Out = ProjectOnPlane(SurfaceNormal, A).GetSafeNormal(), Windward = ProjectOnPlane(-WindPushDir, A).GetSafeNormal();
+		if (!Out.IsNearlyZero() && !Windward.IsNearlyZero())
+		{
+			Round = FString::Printf(TEXT("%.0f deg"), FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Out, Windward), -1.0, 1.0))));
+		}
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Input view speed: %s; measured %.0f cm/s, %s, stick (%.2f, %.2f), branch %d (level %d, r %.0f cm), against the push %+.0f cm/s, round the branch %s from windward"),
+		*SpeedLine, Measured, *UEnum::GetValueAsString(State), MoveInput.X, MoveInput.Y, CurrentBranch, Level, RadiusHere, Headway, *Round);
+}
+
+FVector UAntMovementComponent::CapWindPush(const FVector& Drift, const FVector& N, const FVector& Axis, float RadiusHere, float CarryFactor) const
+{
+	// P3 review: the drift is at most WindPushCounterShare of what full input moves the ant: along a branch the walk, round
+	// it the lap limit (MaxLapsPerSecond laps a second: 25 cm/s on a 4 cm twig), so full input always makes headway.
+	// The base walk (no sprint, no trail boost) is what any player has.
+	if (WindPushCounterShare <= 0.f || Drift.IsNearlyZero()) return Drift;
+	const double Base = FMath::Max(Tuning.WalkSpeed * CarryFactor, 1.f);
+	const double MaxTotal = WindPushCounterShare * Base;
+	const FVector AlongDir = Axis.IsNearlyZero() ? FVector::ZeroVector : ProjectOnPlane(Axis, N).GetSafeNormal();
+	if (AlongDir.IsNearlyZero()) return Drift.GetClampedToMaxSize(MaxTotal);
+	const FVector RoundDir = FVector::CrossProduct(N, AlongDir).GetSafeNormal();
+	double RoundFull = Base;
+	if (Tuning.MaxLapsPerSecond > 0.f && RadiusHere < 1.0e5f) RoundFull = FMath::Min(RoundFull, Tuning.MaxLapsPerSecond * 2.0 * PI * RadiusHere);
+	const double MaxRound = WindPushCounterShare * RoundFull;
+	const double A = FVector::DotProduct(Drift, AlongDir);
+	const double R = FMath::Clamp(FVector::DotProduct(Drift, RoundDir), -MaxRound, MaxRound);
+	return (AlongDir * A + RoundDir * R).GetClampedToMaxSize(MaxTotal);
 }
 
 void UAntMovementComponent::TickWalking(float Dt)
@@ -763,17 +797,6 @@ void UAntMovementComponent::TickWalking(float Dt)
 	TrailBoost = FMath::FInterpTo(TrailBoost, bOnTrail ? Tuning.TrailSpeedMultiplier : 1.f, Dt, 4.f);
 	const float Speed = Tuning.WalkSpeed * CarryFactor * TrailBoost * (bSprinting ? Tuning.SprintMultiplier : 1.f);
 	FVector N = SurfaceNormal;
-	// Wind push (P3): a separate drift on top of the walk, eased toward what the wind wants (the pawn sets the target);
-	// none walking home after a fall.
-	{
-		const FVector PushTarget = State == EAntState::Walking ? ProjectOnPlane(WindPushTarget, N) : FVector::ZeroVector;
-		const double Blend = 1.0 - FMath::Exp(-FMath::Max(WindPushRate, 0.f) * Dt);
-		WindPush = ProjectOnPlane(WindPush + (PushTarget - WindPush) * Blend, N);
-		if (PushTarget.IsNearlyZero() && WindPush.SizeSquared() < 0.25) WindPush = FVector::ZeroVector;
-	}
-	const double Expected = FMath::Max(Velocity.Size() + WindPush.Size(), (double)Speed) * Dt;
-	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Expected / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 24);
-	const float H = Dt / Steps;
 	const FVector Start = Pos;
 	double MaxErr = 0.0;
 
@@ -851,6 +874,27 @@ void UAntMovementComponent::TickWalking(float Dt)
 	}
 	const bool bWheel = !WheelAway.IsNearlyZero();
 	FVector LastWish = FVector::ZeroVector, LastIntent = FVector::ZeroVector;
+
+	// Wind push (P3): a separate drift on top of the walk, eased toward what the wind wants (the pawn sets the target, or
+	// stops it at once); none walking home after a fall. Held to what full input can counter on this branch.
+	{
+		const FVector PushTarget = State == EAntState::Walking ? CapWindPush(ProjectOnPlane(WindPushTarget, N), N, Axis, RadiusHere, CarryFactor) : FVector::ZeroVector;
+		const double Blend = 1.0 - FMath::Exp(-FMath::Max(WindPushRate, 0.f) * Dt);
+		WindPush = CapWindPush(ProjectOnPlane(WindPush + (PushTarget - WindPush) * Blend, N), N, Axis, RadiusHere, CarryFactor);
+		if (PushTarget.IsNearlyZero() && WindPush.SizeSquared() < 0.25) WindPush = FVector::ZeroVector;
+	}
+	const double Expected = FMath::Max(Velocity.Size() + WindPush.Size(), (double)Speed) * Dt;
+	int32 Steps = FMath::Clamp(FMath::CeilToInt(Expected / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 24);
+	// The drift never moves the ant more than WindPushStepRadius of the branch radius in one substep (a 100 ms frame moved
+	// it 6.5 cm at once, more than a twig's radius). On the thinnest twig in a very long frame, less drift rather than a skip.
+	if (WindPushStepRadius > 0.f && !WindPush.IsNearlyZero() && RadiusHere < 1.0e5f)
+	{
+		const double MaxStep = FMath::Max((double)WindPushStepRadius * RadiusHere, 0.05);
+		const double DriftStep = WindPush.Size() * Dt;
+		Steps = FMath::Clamp(FMath::Max(Steps, FMath::CeilToInt(DriftStep / MaxStep)), 1, 24);
+		if (DriftStep / Steps > MaxStep) WindPush *= MaxStep * Steps / DriftStep;
+	}
+	const float H = Dt / Steps;
 
 	for (int32 s = 0; s < Steps; ++s)
 	{
