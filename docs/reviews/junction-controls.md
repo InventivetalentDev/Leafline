@@ -40,9 +40,10 @@ What is left with the exact mapping, worst first:
 3. **Into a limb's underside from below, camera ahead** (junction-specific). After the crossing the ant runs out along
    the underside while the stick points elsewhere, 2.4 to 3.0 s, mostly seen through the wood. The steer helps with the
    camera at the side (2.4 to 1.1 s) but not with it ahead.
-4. **Circling thin wood** (open bark, by design). Holding a direction across a thin trunk (82 cm, high up) walks round it;
-   behind it the motion on screen reverses (3.2 s, the only open-bark walk over 0.25 s). The control trace already
-   notes this as by design.
+4. **Circling thin wood** (open bark, by design). Holding a direction across the trunk where it is thin (246 cm, at
+   235 m) walks round it; once the ant is behind it, seen through the wood, the motion on screen reverses (3.2 s, the
+   only open-bark walk over 0.25 s; a fresh press there would be as far off). The control trace already notes this as
+   by design.
 
 The camera's own turn after a crossing (its up eases from the bark's normal toward world up on thin wood, at most
 45 deg/s) adds to these but is not their cause: in the stretches over 45 deg the camera turned at 0 to 45 deg/s, while
@@ -253,7 +254,9 @@ in charge.
    - `Leaf.JunctionTest 60 off 1 place`, then hold the stick toward the trunk (from the 58 cm limb onto the trunk, camera
      from the side; off: the ant heads up the trunk instead of the way you push);
    - `Leaf.JunctionTest 30 above 2 place` (onto a steep 30 cm bough).
-   Without `place` the walk runs by itself and logs its numbers.
+   Without `place` the walk runs by itself and logs its numbers. These are the spots of a fresh colony's day-1 tree
+   ("the old giant", `Tools/junction_test.sh` makes one in the slot `JunctionTest`); on another tree the command takes
+   that tree's limb of the nearest radius.
 4. Judge: through a junction, does the ant keep going the way the stick points on screen, without jerks? And is
    anything on plain bark (the trunk away from limbs, the middle of a limb) different? It should not be.
 5. Also try, as a separate question, `Leaf.Tune move bExactBehind True` on a limb's flank or underside with the camera
@@ -272,8 +275,10 @@ in charge.
    measured no net gain (115.9 against 112.6 s at junctions, 14 walks better, 13 worse), because most of these walks are
    grazing, not behind. Recommendation: a short design pass on the fallback in grazing views (for example reading the
    stick against the branch on screen only for the sideways part, keeping W/S exact), not a tuning tweak this weekend.
-3. **Into a limb's underside with the camera ahead** (finding 3) stays at 2.5 to 2.7 s with the steer: after the
-   crossing the live reading is itself poor there (seen through the limb). Recommendation: leave it; the camera ahead of
+3. **Into a limb's underside with the camera ahead** (finding 3) stays at 2.6 to 2.9 s with the steer (from 2.9 to
+   3.0 s; the worst angle drops from 180 to 97 and 151 deg): after the crossing the live reading is itself poor there
+   (seen through the limb). Recommendation: leave it; the camera ahead of
    the ant while climbing into a limb is rare in play.
-4. **Thin trunk high up.** The trunk is 82 to 170 cm thick where the thin limbs leave it, so a held sideways stick walks
-   round the trunk and reverses on screen behind it (open bark, by design today). Recommendation: no change.
+4. **Thin trunk high up.** The trunk's radius is 170 to 250 cm where the thinner limbs leave it, so a held sideways
+   stick walks round the trunk and reverses on screen behind it (open bark, by design today). Recommendation: no
+   change.
