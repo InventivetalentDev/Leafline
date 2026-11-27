@@ -25,6 +25,9 @@
 
 namespace
 {
+	constexpr float CleanCutValueMultiplier = 1.15f;
+	constexpr double CleanCutFlashSeconds = 0.30;
+
 	/** Leaf.AntLook: -1 = each pawn's DefaultLook. */
 	int32 GAntLookOverride = -1;
 
@@ -317,7 +320,7 @@ void AAntPawn::PushVisuals()
 	UpdateSounds();
 }
 
-void AAntPawn::StartAutoCut(int32 Leaf, float Size)
+void AAntPawn::StartAutoCut(int32 Leaf, float Size, float CleanRoll)
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || IsCarrying() || IsCutting()) return;
@@ -325,6 +328,7 @@ void AAntPawn::StartAutoCut(int32 Leaf, float Size)
 	CutSize = 0.f;
 	CutCap = FMath::Max(Size, Cut.MinSize);
 	bAutoCut = true;
+	AutoCutCleanRoll = CleanRoll;
 	if (Movement->GetState() == EAntState::Riding || Movement->GetState() == EAntState::Returning) Movement->StopFollow();
 	Movement->SetState(EAntState::Cutting);
 }
@@ -441,40 +445,116 @@ void AAntPawn::UpdateCutting(float Dt)
 	bPrevCutHeld = bCutHeld;
 }
 
+float AAntPawn::MandiblesLevel01() const
+{
+	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	return GI ? float(GI->GetUpgradeLevel(ELeaflineUpgrade::Mandibles)) / LeaflineUpgrades::MaxLevel : 0.f;
+}
+
+void AAntPawn::BuildCutVeinWindows(const FLeafSet& Leaves, const FCleanCutTuning& Tuning, int32 Leaf, float Cap,
+	FCutVeinWindows& Out) const
+{
+	TArray<float, TInlineAllocator<4>> Sizes;
+	Leaves.FindCutVeinSizes(Leaf, Cut.MinSize, Cap, Cut.DiameterMin, Cut.DiameterMax, Sizes);
+	const float HalfWidth = FMath::Max(0.f, FMath::Lerp(Tuning.BaseHalfWidth, Tuning.MaxHalfWidth, MandiblesLevel01()));
+	for (int32 i = 0; i < Sizes.Num(); ++i)
+	{
+		const float Center = Sizes[i];
+		float Width = HalfWidth;
+		if (i > 0) Width = FMath::Min(Width, 0.45f * (Center - Sizes[i - 1]));
+		if (i + 1 < Sizes.Num()) Width = FMath::Min(Width, 0.45f * (Sizes[i + 1] - Center));
+		Out.Add({ Center, FMath::Max(Center - Width, Cut.MinSize), FMath::Min(Center + Width, Cap) });
+	}
+}
+
+void AAntPawn::GetCutVeinWindows(FCutVeinWindows& Out) const
+{
+	Out.Reset();
+	const ADayDirector* Director = ADayDirector::Get(this);
+	if (!Director || !Director->CleanCut.bCleanCut) return;
+	const ATreeActor* Tree = Director->GetTree();
+	if (!Tree) return;
+	const float Cap = FMath::Min(CutCap, Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut));
+	BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, CuttingLeaf, Cap, Out);
+}
+
+float AAntPawn::GetCutFlashAlpha() const
+{
+	if (CutFlash.Leaf == INDEX_NONE || !GetWorld()) return 0.f;
+	return float(FMath::Clamp((CutFlash.EndsAt - GetWorld()->GetTimeSeconds()) / CleanCutFlashSeconds, 0.0, 1.0));
+}
+
+bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
+{
+	ATreeActor* Tree = GetTree();
+	if (!Tree || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return false;
+	ADayDirector* Director = GetDirector();
+	bool bClean = false;
+	if (Director && Director->CleanCut.bCleanCut)
+	{
+		if (bAnimate && bAutoCut)
+		{
+			const FCleanCutTuning& Tuning = Director->CleanCut;
+			const float Chance = FMath::Lerp(Tuning.BaseRecruitChance, Tuning.MaxRecruitChance, MandiblesLevel01());
+			bClean = AutoCutCleanRoll < FMath::Clamp(Chance, 0.f, 1.f);
+		}
+		else if (!bAnimate || IsPlayerControlled())
+		{
+			FCutVeinWindows Windows;
+			BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, Leaf, Cap, Windows);
+			bClean = Windows.ContainsByPredicate([Size](const FCutVeinWindow& Window) { return Window.Contains(Size); });
+		}
+	}
+	// Where the piece comes out, taken before the bite changes the leaf.
+	FVector2f BiteC = FVector2f::ZeroVector;
+	float BiteR = 0.f;
+	const float Diameter = DiameterForSize(Size);
+	Tree->GetLeaves().PlanBite(Leaf, Diameter, BiteC, BiteR);
+	const FTreeLeaf& Source = Tree->GetLeaves().Get(Leaf);
+	if (!Tree->BiteLeaf(Leaf, Size, Diameter, Cut.LeafUsePerCut)) return false;
+	if (Director) Director->NoteCut(Leaf, bClean, bRecruit);
+
+	CarriedRichness = FMath::Max(Source.Richness, 1.f);
+	CarriedCutMultiplier = bClean ? CleanCutValueMultiplier : 1.f;
+	FragmentLeaf = Leaf;
+	FragmentBite = BiteC;
+	SetFragment(Size);
+	LastCut.Leaf = Leaf;
+	LastCut.Branch = Movement->GetCurrentBranch();
+	LastCut.Pos = Movement->GetSurfacePosition();
+	LastCut.Normal = Movement->GetSurfaceNormal();
+	LastCut.Size = Size;
+	LastCut.Richness = CarriedRichness;
+	if (!bRecruit && bClean)
+	{
+		LeafSound::Play(this, TEXT("cut_clean"), 0.7f);
+		CutFlash = { Leaf, BiteC, BiteR, GetWorld()->GetTimeSeconds() + CleanCutFlashSeconds };
+	}
+	else if (!bRecruit && bAnimate)
+	{
+		LeafSound::Play(this, TEXT("cut_done"), 0.7f);
+	}
+	if (bAnimate)
+	{
+		// The pickup sound plays when the swing lands (UpdateCutVisuals).
+		StartFragmentSwing(Source.Point(BiteC.X, BiteC.Y), Source.Dir, Source.Normal);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("%s: %s cut (%s) from leaf %d, size %.3f, mass %.3f, rich x%.3f, base value %.3f, value %.3f"),
+		*GetName(), bClean ? TEXT("clean") : TEXT("normal"), bRecruit ? TEXT("recruit") : TEXT("scout"),
+		Leaf, Size, CarriedMass, CarriedRichness, CarriedMass * CarriedRichness, GetCarriedValue());
+	return true;
+}
+
 void AAntPawn::FinishCut()
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || CuttingLeaf == INDEX_NONE) return;
-	// Where the piece comes out, taken before the bite changes the leaf.
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(CuttingLeaf, DiameterForSize(CutSize), BiteC, BiteR);
-	const FTreeLeaf LeafBefore = Tree->GetLeaves().Get(CuttingLeaf);
 	// Someone else may have bitten this leaf since the cut began: never take more than it still allows. A recruit
 	// cuts its line's size or nothing.
 	const float CapNow = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
 	if (bAutoCut && CapNow < CutSize - 0.001f) CutSize = 0.f;
 	CutSize = FMath::Min(CutSize, CapNow);
-	if (CutSize >= Cut.MinSize && Tree->BiteLeaf(CuttingLeaf, CutSize, DiameterForSize(CutSize), Cut.LeafUsePerCut))
-	{
-		if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(CuttingLeaf);
-		CarriedRichness = FMath::Max(LeafBefore.Richness, 1.f);
-		FragmentLeaf = CuttingLeaf;
-		FragmentBite = BiteC;
-		SetFragment(CutSize);
-		LastCut.Leaf = CuttingLeaf;
-		LastCut.Branch = Movement->GetCurrentBranch();
-		LastCut.Pos = Movement->GetSurfacePosition();
-		LastCut.Normal = Movement->GetSurfaceNormal();
-		LastCut.Size = CutSize;
-		LastCut.Richness = CarriedRichness;
-		// The tear now; the pickup sound plays when the piece lands on the back (UpdateCutVisuals).
-		if (!bRecruit) LeafSound::Play(this, TEXT("cut_done"), 0.7f);
-		StartFragmentSwing(LeafBefore.Point(BiteC.X, BiteC.Y), LeafBefore.Dir, LeafBefore.Normal);
-		UE_LOG(LogLeafline, Log, TEXT("%s: cut a fragment of size %.2f (mass %.1f, rich x%.2f, %.0f cm) from leaf %d"),
-			*GetName(), CutSize, CarriedMass, CarriedRichness, DiameterForSize(CutSize), CuttingLeaf);
-	}
-	else
+	if (CutSize < Cut.MinSize || !TakeBite(CuttingLeaf, CutSize, FMath::Min(CapNow, CutCap), true))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: cut cancelled at size %.2f"), *GetName(), CutSize);
 	}
@@ -681,51 +761,18 @@ bool AAntPawn::DebugCutNow(float Size01)
 	if (!Tree || IsCarrying()) return false;
 	const int32 Leaf = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach);
 	if (Leaf == INDEX_NONE) return false;
-	const float Size = FMath::Min(Size01, Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut));
-	const float Richness = FMath::Max(Tree->GetLeaves().Get(Leaf).Richness, 1.f);
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(Leaf, DiameterForSize(Size), BiteC, BiteR);
-	if (!Tree->BiteLeaf(Leaf, Size, DiameterForSize(Size), Cut.LeafUsePerCut)) return false;
-	if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(Leaf);
-	CarriedRichness = Richness;
-	FragmentLeaf = Leaf;
-	FragmentBite = BiteC;
-	SetFragment(Size);
-	LastCut.Leaf = Leaf;
-	LastCut.Branch = Movement->GetCurrentBranch();
-	LastCut.Pos = Movement->GetSurfacePosition();
-	LastCut.Normal = Movement->GetSurfaceNormal();
-	LastCut.Size = Size;
-	LastCut.Richness = Richness;
-	UE_LOG(LogLeafline, Log, TEXT("%s: cut a fragment of size %.2f (mass %.1f) from leaf %d"), *GetName(), Size, CarriedMass, Leaf);
-	return true;
+	const float Cap = Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut);
+	return TakeBite(Leaf, FMath::Min(Size01, Cap), Cap, false);
 }
 
 bool AAntPawn::DebugCutLeaf(int32 Leaf, float Size01)
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || IsCarrying() || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return false;
-	const float Size = FMath::Min(Size01, Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut));
-	const FTreeLeaf& L = Tree->GetLeaves().Get(Leaf);
-	const float Richness = FMath::Max(L.Richness, 1.f);
-	const int32 Branch = L.Branch;
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(Leaf, DiameterForSize(Size), BiteC, BiteR);
-	if (Size < Cut.MinSize || !Tree->BiteLeaf(Leaf, Size, DiameterForSize(Size), Cut.LeafUsePerCut)) return false;
-	if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(Leaf);
-	CarriedRichness = Richness;
-	FragmentLeaf = Leaf;
-	FragmentBite = BiteC;
-	SetFragment(Size);
-	LastCut.Leaf = Leaf;
-	LastCut.Branch = Movement->GetCurrentBranch() != INDEX_NONE ? Movement->GetCurrentBranch() : Branch;
-	LastCut.Pos = Movement->GetSurfacePosition();
-	LastCut.Normal = Movement->GetSurfaceNormal();
-	LastCut.Size = Size;
-	LastCut.Richness = Richness;
-	UE_LOG(LogLeafline, Log, TEXT("%s: test cut of size %.2f (mass %.1f, rich x%.2f) from leaf %d"), *GetName(), Size, CarriedMass, Richness, Leaf);
+	const float Cap = Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut);
+	const float Size = FMath::Min(Size01, Cap);
+	if (Size < Cut.MinSize || !TakeBite(Leaf, Size, Cap, false)) return false;
+	if (LastCut.Branch == INDEX_NONE) LastCut.Branch = Tree->GetLeaves().Get(Leaf).Branch;
 	return true;
 }
 
@@ -991,6 +1038,7 @@ void AAntPawn::ClearFragment()
 	CarriedSize = 0.f;
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;
+	CarriedCutMultiplier = 1.f;
 	if (Movement) Movement->CarriedMass = 0.f;
 	FragmentMesh->SetVisibility(false);
 }

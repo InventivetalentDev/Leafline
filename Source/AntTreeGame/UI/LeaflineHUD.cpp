@@ -909,6 +909,20 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		const float A = Size * i / Steps, B = Size * (i + 1) / Steps;
 		DrawArc(CX, CY, R, A, FMath::Max(B, A + 0.002f), RiskColor(B, Ratio), Style.Bar * Scale);
 	}
+	FCutVeinWindows Veins;
+	Ant->GetCutVeinWindows(Veins);
+	const float VeinR = R + (Style.Bar * 0.5f + 5.f) * Scale;
+	for (const FCutVeinWindow& Vein : Veins)
+	{
+		const bool bInWindow = Vein.Contains(Size);
+		const FLinearColor Mark = bInWindow ? FLinearColor::White : Style.Rich;
+		DrawArc(CX, CY, VeinR, Vein.Start, Vein.End, Mark, (bInWindow ? 4.f : 2.f) * Scale);
+		const float Angle = 2.f * PI * Vein.Center - 0.5f * PI;
+		const float X = FMath::Cos(Angle), Y = FMath::Sin(Angle);
+		const float Tick = 4.f * Scale;
+		DrawLine(CX + X * (VeinR - Tick), CY + Y * (VeinR - Tick),
+			CX + X * (VeinR + Tick), CY + Y * (VeinR + Tick), Mark, 2.f * Scale);
+	}
 	const FLinearColor Now = RiskColor(Size, Ratio);
 	// The piece's weight, and under it the leaf's value multiplier when above \u00D71.0 (weight times it arrives as "+N").
 	const FString Weight = FString::Printf(TEXT("%.1f"), Ant->MassForSize(Size));
@@ -939,7 +953,9 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 
 void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 {
-	const int32 Index = Ant->GetCuttingLeaf();
+	const float Flash = Ant->GetCutFlashAlpha();
+	const bool bFlashing = !Ant->IsCutting() && Flash > 0.f;
+	const int32 Index = bFlashing ? Ant->GetCutFlash().Leaf : Ant->GetCuttingLeaf();
 	if (Index == INDEX_NONE) return;
 	const ATreeActor* Tree = ATreeActor::Get(this);
 	const APlayerController* PC = GetOwningPlayerController();
@@ -947,14 +963,23 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 	const FTreeLeaf& L = Tree->GetLeaves().Get(Index);
 	FVector2f C(0.f, 0.f);
 	float R = 0.f;
-	Tree->GetLeaves().PlanBite(Index, Ant->DiameterForSize(Ant->GetCutSize()), C, R);
+	if (bFlashing)
+	{
+		C = Ant->GetCutFlash().Center;
+		R = Ant->GetCutFlash().Radius;
+	}
+	else
+	{
+		Tree->GetLeaves().PlanBite(Index, Ant->DiameterForSize(Ant->GetCutSize()), C, R);
+	}
 	const FVector CamPos = PC->PlayerCameraManager->GetCameraLocation();
 	const FVector CamFwd = PC->PlayerCameraManager->GetCameraRotation().Vector();
 	const FVector Lift = L.Normal * (FVector::DotProduct(L.Normal, CamPos - L.Origin) >= 0.0 ? 0.5 : -0.5);
 
 	// Pale and pulsing with the sawing, like a fresh cut catching the light.
 	const float Pulse = 0.7f + 0.3f * FMath::Sin(GetWorld() ? GetWorld()->GetRealTimeSeconds() * 28.f : 0.f);
-	const FLinearColor Color(1.f, 0.96f, 0.75f, Pulse);
+	const FLinearColor Color = bFlashing ? FLinearColor(1.f, 0.96f, 0.62f, Flash) : FLinearColor(1.f, 0.96f, 0.75f, Pulse);
+	const float Thickness = (bFlashing ? 2.5f + 2.5f * Flash : 2.5f) * Scale;
 	constexpr int32 Steps = 48;
 	FVector2D Prev(0.0, 0.0);
 	bool bPrev = false;
@@ -971,7 +996,7 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 		{
 			const FVector P = Canvas->Project(W);
 			S = FVector2D(P.X, P.Y);
-			if (bPrev) DrawLine(Prev.X, Prev.Y, S.X, S.Y, Color, 2.5f * Scale);
+			if (bPrev) DrawLine(Prev.X, Prev.Y, S.X, S.Y, Color, Thickness);
 		}
 		Prev = S;
 		bPrev = bVisible;
@@ -1216,7 +1241,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				                                           : TEXT("Gust! Hold {Grip} to grip"));
 		}
 		else if (S == EAntState::Returning) Prompt = TEXT("Heading home on the trail.   {Cycle}: switch ant");
-		else if (Ant->IsCutting()) Prompt = TEXT("Release to finish the cut");
+		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
+			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -1257,6 +1283,7 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	const bool bBirdRow = Bird && Bird->IsBirdOn() && Bird->IsActiveToday();
 	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
+	if (D->CleanCut.bCleanCut) Rows.Add(FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.

@@ -9,10 +9,26 @@ namespace
 	constexpr int32 LeafSegments = 7;
 	/** Remaining share at or below which a leaf loses its blade (the threshold in FTreeLeaf::CanCut). */
 	constexpr float BareBelow = 0.16f;
+	constexpr float BiteRadiusPerDiameter = 0.55f;
 	/** A bare stalk runs from Base to this fraction of the blade length past Origin. */
 	constexpr float StalkStubFrac = 0.12f;
 	/** Half width of a bare stalk at Base, Origin and the stub's end (cm). */
 	constexpr float StalkHalfWidth[3] = { 1.5f, 1.4f, 1.0f };
+
+	float CutEdgeAcross(const FTreeLeaf& Leaf, float Along, float Across)
+	{
+		for (int32 Bite = 0; Bite < Leaf.Bites; ++Bite)
+		{
+			const FVector2f Center = Leaf.BiteCenter[Bite];
+			const float Radius = Leaf.BiteRadius[Bite];
+			const float DX = Along - Center.X;
+			if (DX * DX >= Radius * Radius || FMath::Sign(Across) != FMath::Sign(Center.Y)) continue;
+			const float Inner = Center.Y - FMath::Sign(Center.Y) * FMath::Sqrt(Radius * Radius - DX * DX);
+			if (FMath::Sign(Inner) != FMath::Sign(Across)) Across = 0.f; // the bite reaches past the midrib
+			else if (FMath::Abs(Across) > FMath::Abs(Inner)) Across = Inner;
+		}
+		return Across;
+	}
 
 	/** A random stream per (tree seed, branch), independent of the leaf stream, for dropping whole twigs. */
 	int32 TwigStreamSeed(int32 Seed, int32 Branch)
@@ -305,7 +321,58 @@ void FLeafSet::PlanBite(int32 Index, float DiameterCm, FVector2f& OutCenter, flo
 	// piece comes out close to the mouth.
 	const float Along = L.Length * FMath::Clamp(0.30f + 0.22f * K, 0.25f, 0.9f);
 	OutCenter = FVector2f(Along, SideSign * L.HalfWidthAt(Along) * 0.95f);
-	OutRadius = DiameterCm * 0.55f;
+	OutRadius = DiameterCm * BiteRadiusPerDiameter;
+}
+
+void FLeafSet::FindCutVeinSizes(int32 Index, float MinSize, float Cap, float MinDiameter, float MaxDiameter,
+	TArray<float, TInlineAllocator<4>>& Out) const
+{
+	Out.Reset();
+	const float Span = Cap - MinSize;
+	if (!Leaves.IsValidIndex(Index) || Span <= UE_SMALL_NUMBER || MaxDiameter <= MinDiameter) return;
+	const FTreeLeaf& Leaf = Leaves[Index];
+	FVector2f Center;
+	float Radius;
+	PlanBite(Index, MinDiameter, Center, Radius);
+	const float RadiusPerSize = (MaxDiameter - MinDiameter) * BiteRadiusPerDiameter;
+	const float MinGap = FMath::Min(0.17f, 0.25f * Span);
+	// M_Leaf's side veins peak where 9 * U - 5 * abs(V - 0.5) is an integer. Sample their visible portion,
+	// starting at 20% of the leaf width from the midrib, and prefer well-spaced crossings of the bite arc.
+	constexpr int32 FirstVein = -2;
+	constexpr int32 VeinsPerSide = 11;
+	constexpr float AcrossSamples[] = { 0.20f, 0.22f, 0.18f, 0.24f, 0.16f, 0.26f, 0.14f, 0.28f, 0.12f,
+		0.30f, 0.10f, 0.32f, 0.08f, 0.34f, 0.36f, 0.38f, 0.40f, 0.42f, 0.44f };
+	const float BiteSide = Center.Y < 0.f ? -1.f : 1.f;
+	uint32 UsedVeins = 0;
+	for (const float V : AcrossSamples)
+	{
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const float Across = Leaf.Width * V * BiteSide * (Side == 0 ? 1.f : -1.f);
+			for (int32 Vein = 0; Vein < VeinsPerSide; ++Vein)
+			{
+				const uint32 Bit = 1u << (Side * VeinsPerSide + Vein);
+				if ((UsedVeins & Bit) != 0) continue;
+				const float U = (FirstVein + Vein + 5.f * V) / 9.f;
+				if (U <= 0.f || U >= 1.f) continue;
+				const FVector2f Point(Leaf.Length * U, Across);
+				const float Edge = CutEdgeAcross(Leaf, Point.X, FMath::Sign(Across) * Leaf.HalfWidthAt(Point.X));
+				if (FMath::Abs(Across) > FMath::Abs(Edge)) continue;
+
+				const float Size = ((Point - Center).Size() - Radius) / RadiusPerSize;
+				if (Size < MinSize || Size > Cap || Out.ContainsByPredicate([&](float Other)
+					{ return FMath::Abs(Size - Other) < MinGap; })) continue;
+				Out.Add(Size);
+				UsedVeins |= Bit;
+				if (Out.Num() == 4)
+				{
+					Out.Sort();
+					return;
+				}
+			}
+		}
+	}
+	Out.Sort();
 }
 
 bool FLeafSet::ApplyBite(int32 Index, float Size01, float DiameterCm, float UsePerCut)
@@ -381,22 +448,6 @@ void FLeafSet::BuildChunkMesh(int32 Chunk, FTreeMeshData& Out, int32 Segments) c
 		// Outline: midrib points 0..K, edge points 1..K-1 on each side, with bites notched out of the edges.
 		TArray<FVector, TInlineAllocator<32>> Pts;
 		TArray<FVector2D, TInlineAllocator<32>> UVs;
-		auto EdgeAcross = [&L](float Along, float Across)
-		{
-			for (int32 b = 0; b < L.Bites; ++b)
-			{
-				const FVector2f C = L.BiteCenter[b];
-				const float R = L.BiteRadius[b];
-				const float DX = Along - C.X;
-				if (DX * DX >= R * R) continue;
-				if (FMath::Sign(Across) != FMath::Sign(C.Y)) continue;
-				const float H = FMath::Sqrt(R * R - DX * DX);
-				const float Inner = C.Y - FMath::Sign(C.Y) * H; // circle boundary on the midrib side
-				if (FMath::Sign(Inner) != FMath::Sign(Across)) Across = 0.f; // the bite reaches past the midrib
-				else if (FMath::Abs(Across) > FMath::Abs(Inner)) Across = Inner;
-			}
-			return Across;
-		};
 		const int32 MidStart = 0;
 		for (int32 k = 0; k <= K; ++k)
 		{
@@ -408,7 +459,7 @@ void FLeafSet::BuildChunkMesh(int32 Chunk, FTreeMeshData& Out, int32 Segments) c
 		for (int32 k = 1; k < K; ++k)
 		{
 			const float Along = L.Length * k / K;
-			const float Across = EdgeAcross(Along, L.HalfWidthAt(Along));
+			const float Across = CutEdgeAcross(L, Along, L.HalfWidthAt(Along));
 			Pts.Add(L.Point(Along, Across));
 			UVs.Add(FVector2D(float(k) / K, 0.5 + Across / L.Width));
 		}
@@ -416,7 +467,7 @@ void FLeafSet::BuildChunkMesh(int32 Chunk, FTreeMeshData& Out, int32 Segments) c
 		for (int32 k = 1; k < K; ++k)
 		{
 			const float Along = L.Length * k / K;
-			const float Across = EdgeAcross(Along, -L.HalfWidthAt(Along));
+			const float Across = CutEdgeAcross(L, Along, -L.HalfWidthAt(Along));
 			Pts.Add(L.Point(Along, Across));
 			UVs.Add(FVector2D(float(k) / K, 0.5 + Across / L.Width));
 		}
