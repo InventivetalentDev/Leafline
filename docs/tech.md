@@ -269,7 +269,7 @@ Brief: `docs/briefs/gameoff-new-features.md`, N1. Step 1 (the rule and the drawn
 - **The ant.** A laden ant standing in a knot (walking state, nearly still) eases into the grip's pressed-flat pose (`WindCues::GripPose` with no wind and no press), without the tremble; gripping in a knot drops the tremble too (`AAntPawn::UpdateCutVisuals`).
 - **HUD.** The exposure line reads "in a knot, safe" (text HUD: "You're in a knot, safe") in the sheltered colour and icon. Once a game session, when a gust warning starts with a knot within 8 m of the ant and no goal or bird hint is showing, the hint "A knot in the bark. Nothing can reach an ant in there." shows for 9 s (log: `Knot hint shown`).
 - **Wind map.** Knots within the map's radius get a ring round the hollow's edge (0.9 to 1.14 of the oval), 1.7 times as bright as the sheltered dots (`AExposureOverlay::RebuildMesh`).
-- **Switches.** `FTreeParams::bKnots` (default off until main confirms); `Leaf.Knots 0|1` places today's knots again (or clears them) at once, keeping the tree, its bites and the day. `Leaf.GoKnot`, `Leaf.KnotView` for tests and shots.
+- **Switches.** `FTreeParams::bKnots` (on by default since its acceptance tests passed, 27 Nov; main confirms at the merge); `Leaf.Knots 0|1` places today's knots again (or clears them) at once, keeping the tree, its bites and the day. `Leaf.GoKnot`, `Leaf.KnotView` for tests and shots.
 
 ### Wind on an empty ant (P3)
 

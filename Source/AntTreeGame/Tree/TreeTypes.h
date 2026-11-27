@@ -204,7 +204,7 @@ struct FTreeParams
 	// after the tree has grown, from the tree seed with their own random stream, against the walking field: the tree, its
 	// leaves and every other random stream are the same with knots on and off. Not saved. Step 1 draws them in the bark
 	// material only (M_TreeBark4); the walking field has no dent (Leaf.Knots).
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnots = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnots = true; // on since its tests passed (27 Nov)
 	/** Half the hollow's width across the branch (cm): the safe zone and the drawn hollow (about 35 cm across). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotRadius = 17.5f;
 	/** Along the branch the hollow is this much longer than across (1: round). */
