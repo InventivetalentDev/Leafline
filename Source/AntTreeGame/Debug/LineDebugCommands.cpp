@@ -530,6 +530,10 @@ namespace
 			}
 		}
 		Copy(Next, W.Num() - 1);
+		// Where the detours start (for Leaf.Goto and screenshots).
+		auto At = [&W](int32 i) { return W.IsValidIndex(i) ? FString::Printf(TEXT("%.0f %.0f %.0f"), W[i].Pos.X, W[i].Pos.Y, W[i].Pos.Z) : FString(TEXT("-")); };
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander detours start at: loop %s; round the trunk %s; past the limb %s; out along the limb %s"),
+			*At(A), *At(B), *At(TEnd), *At(Idx2 != INDEX_NONE ? Idx2 - 1 : INDEX_NONE));
 		// Subdivide long steps by projecting midpoints, as BuildTestWalk does.
 		Out.Reset();
 		auto Emit = [&](const FVector& P) { Out.Add({ P, F.Gradient(P).GetSafeNormal() }); };
@@ -568,8 +572,10 @@ namespace
 			const FLeafSet& Leaves = Tree->GetLeaves();
 			const FTreeSkeleton& Sk = Tree->GetSkeleton();
 			const FVector NestLoc = D->GetNest()->GetActorLocation();
-			// Leaves with pieces, a limb and a bough under them, about the target's height and reach from the nest.
-			TArray<int32> Candidates;
+			// Leaves with pieces and a limb and a bough under them, ranked by a rough walk length (nest to trunk, up, out);
+			// the 40 nearest the target (shuffled by the seed among near ties) get a real test walk.
+			TArray<TPair<double, int32>> Ranked;
+			FRandomStream R(Seed);
 			for (int32 i = 0; i < Leaves.Num(); ++i)
 			{
 				const FTreeLeaf& L = Leaves.Get(i);
@@ -578,19 +584,18 @@ namespace
 				for (int32 b = L.Branch; Sk.Branches.IsValidIndex(b); b = Sk.Branches[b].Parent) ++Depth;
 				if (Depth < 3) continue;
 				const double Est = FVector::Dist2D(NestLoc, Sk.TrunkBase) + (L.Base.Z - NestLoc.Z) + FVector::Dist2D(L.Base, Sk.TrunkBase);
-				if (FMath::Abs(Est - Target) < Target * 0.3) Candidates.Add(i);
+				Ranked.Add({ FMath::Abs(Est - Target) + R.FRandRange(0.f, 300.f), i });
 			}
-			FRandomStream R(Seed);
-			int32 Best = INDEX_NONE;
+			Ranked.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+			int32 Best = INDEX_NONE, Tried = 0, Walked = 0;
 			double BestErr = TNumericLimits<double>::Max();
 			TArray<FTrailPoint> Direct;
-			for (int32 Try = 0; Try < 40 && Candidates.Num() > 0; ++Try)
+			for (int32 k = 0; k < Ranked.Num() && Tried < 40; ++k, ++Tried)
 			{
-				const int32 Pick = R.RandRange(0, Candidates.Num() - 1);
-				const int32 Leaf = Candidates[Pick];
-				Candidates.RemoveAtSwap(Pick);
+				const int32 Leaf = Ranked[k].Value;
 				TArray<FTrailPoint> Walk;
 				if (!BuildTestWalk(Tree, NestLoc, Leaf, Walk)) continue;
+				++Walked;
 				const double Err = FMath::Abs(WalkLength(Walk) - Target);
 				if (Err < BestErr)
 				{
@@ -601,9 +606,10 @@ namespace
 			}
 			if (Best == INDEX_NONE)
 			{
-				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: no leaf about %.0f m from the nest"), Target / 100.f);
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: no test walk to a leaf near %.0f m (%d candidates, %d tried)"), Target / 100.f, Ranked.Num(), Tried);
 				return;
 			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: %d candidate leaves, %d tried, %d walks built; nearest %.0f m off the target"), Ranked.Num(), Tried, Walked, BestErr / 100.0);
 			TArray<FTrailPoint> Wander;
 			FVector4 Parts;
 			if (!BuildWanderWalk(Tree, Direct, Best, Wander, Parts))
@@ -619,8 +625,9 @@ namespace
 			}
 			for (const FTrailPoint& P : Wander) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
 			Ant->GetAntMovement()->TeleportTo(Wander.Last().Pos, Wander.Last().Pos - Wander[Wander.Num() - 2].Pos);
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: worker %d to leaf %d (%.1f m up): direct walk %.1f m, wandering walk %.1f m (loop %.1f, round the trunk %.1f, past the limb %.1f, out along the limb %.1f m), %d points"),
-				Ant->GetWorkerIndex(), Best, (Leaves.Get(Best).Base.Z - NestLoc.Z) / 100.0, WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0,
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: worker %d to leaf %d (%.1f m up, %.1f m from the nest in a straight line): direct walk %.1f m, wandering walk %.1f m (loop %.1f, round the trunk %.1f, past the limb %.1f, out along the limb %.1f m), %d points"),
+				Ant->GetWorkerIndex(), Best, (Leaves.Get(Best).Base.Z - NestLoc.Z) / 100.0, FVector::Dist(Leaves.Get(Best).Base, NestLoc) / 100.0,
+				WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0,
 				Parts.X, Parts.Y, Parts.Z, Parts.W, Wander.Num());
 			if (!Ant->DebugCutLeaf(Best, Size))
 			{

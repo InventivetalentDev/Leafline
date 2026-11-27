@@ -494,6 +494,7 @@ namespace
 	constexpr double ShortcutSpacing = 10.0; // a straight step is tested and laid every 10 cm (FDayTuning::PathSpacing)
 	constexpr double ShortcutBark = 10.0;    // and stays this close to the bark (as ATreeActor::StaysOnBark)
 	constexpr double ShortcutFacing = 0.5;   // with the surface facing within 60 degrees of its ends' way
+	constexpr double LoopStepReach = 35.0;   // BuildReturnRoute's loop steps (LoopReach): always allowed, tested as it tests them
 
 	uint64 PairKey(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A, B))) << 32) | uint64(uint32(FMath::Max(A, B))); }
 
@@ -579,10 +580,13 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 
 	TMap<uint64, bool> Tested;
 	TSet<uint64> Banned;
-	TArray<double> Best;
+	TArray<double> Best;   // the cheapest way to each point found so far along the walk or over a tested step
+	TArray<double> Final;  // the cost a point was settled at
 	TArray<int32> Prev;
 	TArray<uint8> Done;
-	struct FItem { double D; int32 I; };
+	// A heap entry is a way to point I at cost D, from point From; a straight step (bStep) is only tested when it comes off
+	// the heap as the cheapest way to a point not yet settled, so most possible steps are never tested at all.
+	struct FItem { double D; int32 I; int32 From; bool bStep; };
 	auto Less = [](const FItem& A, const FItem& B) { return A.D < B.D; };
 	TArray<FItem> Heap;
 	TArray<FTrailPoint> Out;
@@ -592,31 +596,57 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 	{
 		// Shortest way from the start (Index) to the nest (0): Dijkstra over the path's points.
 		Best.Init(TNumericLimits<double>::Max(), N);
+		Final.Init(TNumericLimits<double>::Max(), N);
 		Prev.Init(INDEX_NONE, N);
 		Done.Init(0, N);
 		Heap.Reset();
 		Best[Index] = 0.0;
-		Heap.HeapPush(FItem{ 0.0, Index }, Less);
+		Heap.HeapPush(FItem{ 0.0, Index, INDEX_NONE, false }, Less);
 		while (Heap.Num() > 0)
 		{
 			FItem Item;
 			Heap.HeapPop(Item, Less);
 			const int32 u = Item.I;
 			if (Done[u]) continue;
+			if (Item.bStep)
+			{
+				const uint64 Key = PairKey(Item.From, u);
+				if (Banned.Contains(Key)) continue;
+				bool bOk = false;
+				if (const bool* Known = Tested.Find(Key))
+				{
+					bOk = *Known;
+				}
+				else if (Stats.Tests < Rules.MaxTests)
+				{
+					++Stats.Tests;
+					// A loop step (within 35 cm) needs only what the send-home walk asks of it; a longer step the full test.
+					const bool bLoopStep = FVector::DistSquared(Pts[Item.From].Pos, Pts[u].Pos) <= LoopStepReach * LoopStepReach;
+					bOk = CanCross(Pts[Item.From].Pos, Pts[u].Pos) && (bLoopStep || ShortcutHolds(Field, Pts[Item.From], Pts[u]));
+					Tested.Add(Key, bOk);
+				}
+				else
+				{
+					Stats.bCapped = true;
+				}
+				if (!bOk) continue;
+			}
 			Done[u] = 1;
+			Final[u] = Item.D;
+			Prev[u] = Item.From;
 			if (u == 0) break;
 			const FTrailPoint& A = Pts[u];
-			auto Relax = [&](int32 v, double Cost)
+			// Along the walk, either way: bark the scout walked (always valid, so it bounds what is worth queueing).
+			auto Walk = [&](int32 v)
 			{
-				if (Done[v] || Best[u] + Cost >= Best[v] - 1e-6) return;
-				Best[v] = Best[u] + Cost;
-				Prev[v] = u;
-				Heap.HeapPush(FItem{ Best[v], v }, Less);
+				const double Cost = Final[u] + FVector::Dist(A.Pos, Pts[v].Pos);
+				if (Done[v] || Cost >= Best[v] - 1e-6) return;
+				Best[v] = Cost;
+				Heap.HeapPush(FItem{ Cost, v, u, false }, Less);
 			};
-			// Along the walk, either way: bark the scout walked.
-			if (u > 0) Relax(u - 1, FVector::Dist(A.Pos, Pts[u - 1].Pos));
-			if (u + 1 < N) Relax(u + 1, FVector::Dist(A.Pos, Pts[u + 1].Pos));
-			// Straight steps across a detour.
+			if (u > 0) Walk(u - 1);
+			if (u + 1 < N) Walk(u + 1);
+			// Straight steps across a detour, queued untested.
 			const FIntVector C = LocalCell(A.Pos);
 			for (int32 X = -1; X <= 1; ++X)
 				for (int32 Y = -1; Y <= 1; ++Y)
@@ -631,29 +661,16 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 							const double D2 = FVector::DistSquared(A.Pos, B.Pos);
 							if (D2 > R * R) continue;
 							const double D = FMath::Sqrt(D2);
-							if (Best[u] + D >= Best[v] - 1e-6) continue;
+							if (Final[u] + D >= Best[v] - 1e-6) continue;
+							// The send-home walk's loop steps (any return within 35 cm), so the route is never longer than its
+							// route; longer steps only across a detour.
 							const double Along = FMath::Abs(DistAt(u) - DistAt(v));
-							if (Along < FMath::Max(D * Detour, D + 25.0)) continue;
+							if (D > LoopStepReach && Along < FMath::Max(D * Detour, D + 25.0)) continue;
 							if (FVector::DotProduct(A.Normal, B.Normal) < ShortcutFacing) continue;
 							const uint64 Key = PairKey(u, v);
 							if (Banned.Contains(Key)) continue;
-							bool bOk = false;
-							if (const bool* Known = Tested.Find(Key))
-							{
-								bOk = *Known;
-							}
-							else
-							{
-								if (Stats.Tests >= Rules.MaxTests)
-								{
-									Stats.bCapped = true;
-									continue;
-								}
-								++Stats.Tests;
-								bOk = CanCross(A.Pos, B.Pos) && ShortcutHolds(Field, A, B);
-								Tested.Add(Key, bOk);
-							}
-							if (bOk) Relax(v, D);
+							if (const bool* Known = Tested.Find(Key); Known && !*Known) continue;
+							Heap.HeapPush(FItem{ Final[u] + D, v, u, true }, Less);
 						}
 					}
 		}
@@ -676,12 +693,18 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 			const int32 a = Seq[s - 1], b = Seq[s];
 			if (FMath::Abs(a - b) != 1)
 			{
+				const int32 Before = Out.Num();
 				if (!LayShortcut(Field, Pts[a], Pts[b], Out))
 				{
-					Banned.Add(PairKey(a, b));
-					++Stats.Rejected;
-					bLaid = false;
-					break;
+					Out.SetNum(Before);
+					if (FVector::DistSquared(Pts[a].Pos, Pts[b].Pos) > LoopStepReach * LoopStepReach)
+					{
+						Banned.Add(PairKey(a, b));
+						++Stats.Rejected;
+						bLaid = false;
+						break;
+					}
+					// A loop step stays one straight step, as the send-home walk takes it.
 				}
 				++Shortcuts;
 				Longest = FMath::Max(Longest, FVector::Dist(Pts[a].Pos, Pts[b].Pos));
