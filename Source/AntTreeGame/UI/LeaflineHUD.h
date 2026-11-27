@@ -150,6 +150,8 @@ private:
 	// screen-edge warnings share it (SampleExposure, once a frame).
 	float ExposureShown = -1.f;
 	float ExposureTimer = 0.f;
+	uint64 ExposureFrame = 0;
+	void SampleExposure(const class UAntMovementComponent* M, const class AWindSystem* Wind);
 	/** Sampled with ExposureShown: the ant stands in a shelter knot (FTreeParams::bKnots; the "in a knot, safe" line). */
 	bool bKnotShown = false;
 	/** The knot hint (once a session, when a gust warning starts with a knot within 8 m): shown until this real time. */
@@ -158,8 +160,6 @@ private:
 	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
 	 *  nothing drawn. */
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
-	uint64 ExposureFrame = 0;
-	void SampleExposure(const class UAntMovementComponent* M, const class AWindSystem* Wind);
 
 	int32 BannerShift = -1;
 	int32 BannerDay = -1;

@@ -111,20 +111,20 @@ int32 ATrailNetwork::NumYesterdayPaths() const
 	return N;
 }
 
-int32 ATrailNetwork::StartPath(const FVector& Pos, const FVector& Normal)
+int32 ATrailNetwork::StartPath(const FVector& Pos, const FVector& Normal, bool bDraw)
 {
 	const int32 Index = Paths.AddDefaulted();
-	AddPoint(Index, Pos, Normal);
+	AddPoint(Index, Pos, Normal, bDraw);
 	return Index;
 }
 
-void ATrailNetwork::AddPoint(int32 PathIndex, const FVector& Pos, const FVector& Normal)
+void ATrailNetwork::AddPoint(int32 PathIndex, const FVector& Pos, const FVector& Normal, bool bDraw)
 {
 	if (!Paths.IsValidIndex(PathIndex)) return;
 	FPath& Path = Paths[PathIndex];
 
 	// Only draw where no other path's ribbon already runs.
-	bool bNearOther = false;
+	bool bNearOther = !bDraw;
 	const FIntVector C = Cell(Pos);
 	const double Merge2 = MergeDistance * MergeDistance;
 	for (int32 X = -1; X <= 1 && !bNearOther; ++X)
