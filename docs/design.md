@@ -111,6 +111,7 @@ A day should take 4–6 minutes: three trips of roughly 90 seconds.
 - Exposure at a point depends on which way the surface faces relative to the wind and on whether the tree blocks the wind there.
 - An ant is blown off when gust force times exposure times its sail area exceeds its grip. This is deterministic, so the player can learn it.
 - The controlled ant can stop and **grip** to ride a gust out. Unattended ants never grip; their safety depends on the cut size and the route chosen for them.
+- **Shelter knots** (Game Off, N1; switch `Leaf.Knots`): shallow oval hollows about 35 cm across where a branch once was, on the trunk and thick limbs, one every 6 to 9 m of bark on all sides, fewer high in the crown, placed from the tree's seed. Inside one an ant's exposure is 0: no gust blows it off and the bird cannot pick it, for every ant (recruits and returning scouts too), so a trail laid through knots is a little safer. A dark hollow with a pale rolled rim, readable from 10 m below; a ring on the wind map; "in a knot, safe" under the wind gauge.
 
 **Lines, patches and recruits** (spec: `docs/briefs/the-line.md`)
 - A line starts when a scout's piece is on its way home (sent home with it, or carried into the nest). A scout blown off or returning empty leaves a trail but no line.

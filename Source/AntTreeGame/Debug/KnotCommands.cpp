@@ -15,6 +15,8 @@ namespace
 {
 	/** Leaf.KnotView's camera while it is up. */
 	TWeakObjectPtr<ACameraActor> GKnotCam;
+	/** The knot the last Leaf.GoKnot went to (Leaf.GoKnot last: beside the same knot, whatever the wind did since). */
+	int32 GLastKnot = INDEX_NONE;
 
 	const TCHAR* LevelName(int32 Level)
 	{
@@ -39,13 +41,14 @@ namespace
 	void KnotsCmd(UWorld* World, const TArray<FString>& Args)
 	{
 		ATreeActor* Tree = ATreeActor::Get(World);
+		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !ATreeActor::AreKnotsOn(Tree ? Tree->Params : FTreeParams());
+		// The switch holds for every tree grown from now on (also when given at launch, before the first tree).
+		ATreeActor::SetKnotsOverride(bOn ? 1 : 0);
 		if (!Tree)
 		{
-			UE_LOG(LogLeafline, Warning, TEXT("Leaf.Knots: no tree"));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.Knots %d: no tree yet; knots %s on every tree grown from now on"), bOn ? 1 : 0, bOn ? TEXT("on") : TEXT("off"));
 			return;
 		}
-		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !ATreeActor::AreKnotsOn(Tree->Params);
-		ATreeActor::SetKnotsOverride(bOn ? 1 : 0);
 		Tree->RebuildKnots();
 		UE_LOG(LogLeafline, Log, TEXT("Leaf.Knots %d: %d knots on today's tree (placed again; the tree, its leaves and the day are unchanged)"),
 			bOn ? 1 : 0, Tree->GetKnots().Num());
@@ -90,21 +93,25 @@ namespace
 			// The knot whose bark 1 m beside it is exposed to today's wind (the gust test: in it safe, beside it not): the
 			// lowest of those within 5 % of the most exposed (low trunk knots: a clear way in for the bird, seen from below),
 			// at least MinZ up.
-			TArray<float> Beside;
+			TArray<float> BesideExp;
 			float Best = -1.f;
 			for (int32 i = 0; i < Knots.Num() && Wind; ++i)
 			{
-				Beside.Add(Knots[i].Center.Z >= MinZ ? ExposureBeside(*Tree, *Wind, Knots[i], 100.0) : -1.f);
-				Best = FMath::Max(Best, Beside.Last());
+				BesideExp.Add(Knots[i].Center.Z >= MinZ ? ExposureBeside(*Tree, *Wind, Knots[i], 100.0) : -1.f);
+				Best = FMath::Max(Best, BesideExp.Last());
 			}
-			for (int32 i = 0; i < Beside.Num(); ++i)
+			for (int32 i = 0; i < BesideExp.Num(); ++i)
 			{
-				if (Best > 0.f && Beside[i] >= 0.95f * Best) { Index = i; break; } // lowest first
+				if (Best > 0.f && BesideExp[i] >= 0.95f * Best) { Index = i; break; } // lowest first
 			}
 		}
 		else if (Args.Num() > 0 && Args[0].IsNumeric())
 		{
 			Index = FCString::Atoi(*Args[0]);
+		}
+		else if (Args.Num() > 0 && Args[0].Equals(TEXT("last"), ESearchCase::IgnoreCase))
+		{
+			Index = GLastKnot;
 		}
 		else
 		{
@@ -115,6 +122,7 @@ namespace
 			UE_LOG(LogLeafline, Warning, TEXT("Leaf.GoKnot: no knot %s (the tree has %d, 0 is the lowest)"), Args.Num() > 0 ? *Args[0] : TEXT(""), Knots.Num());
 			return;
 		}
+		GLastKnot = Index;
 		const FTreeKnot& K = Knots[Index];
 		const FVector Target = K.Center + K.Side * Beside - K.Along * Below + K.Normal * 30.0;
 		// Facing the knot from beside or below it; along the branch when standing in it.
@@ -178,7 +186,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGoKnot(
 		TEXT("Leaf.GoKnot"),
-		TEXT("Leaf.GoKnot [n|windward|list] [beside cm] [below cm] [min m]: put the ant in knot n (0 the lowest; none: the nearest; windward: the lowest of the knots most exposed 1 m beside them, at least min m up), or that far beside it across the branch and below it along the branch; logs the exposure there and 1 m beside; list logs every knot."),
+		TEXT("Leaf.GoKnot [n|windward|last|list] [beside cm] [below cm] [min m]: put the ant in knot n (0 the lowest; none: the nearest; windward: the lowest of the knots most exposed 1 m beside them, at least min m up; last: the knot of the previous Leaf.GoKnot), or that far beside it across the branch and below it along the branch; logs the exposure there and 1 m beside; list logs every knot."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { GoKnotCmd(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdKnotView(
