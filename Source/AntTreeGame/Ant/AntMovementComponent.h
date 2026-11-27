@@ -118,6 +118,35 @@ struct FAntMoveTuning
 	 *  grazing view folds D toward W): the old rule under ExactMinFit, the exact mapping over ExactFullFit, blended. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float ExactMinFit = 0.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float ExactFullFit = 0.8f;
+	/** Exact screen direction on bark seen through the wood too (P8, off: the owner decides). Off, that bark keeps the old
+	 *  rule, which turns the same way round a branch on both sides, so seen through the wood sideways input (and, from
+	 *  below the bark, W/S too) runs the other way on screen; on, the stick goes the way it points on screen there as
+	 *  well, but a fresh press behind a twig reverses an orbit. Leaf.Tune move bExactBehind True. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bExactBehind = false;
+	/** Junctions (P8, off until the owner has played it): the held stick direction is carried over the bark, and through
+	 *  the sharp curve where a branch leaves its parent it comes out turned (back up a limb, up the trunk instead of down,
+	 *  round the limb) while the stick still points elsewhere on screen. With this on, when the ant crosses from a branch
+	 *  to its parent or a child (junctions of branches from JunctionMinRadius), the held direction turns toward what the
+	 *  stick means on screen now (the live camera's exact reading, weighted by how well the bark is seen) for
+	 *  JunctionAfterSeconds. Once per junction: it re-arms only away from every junction zone. Open bark is unchanged.
+	 *  Leaf.Tune move bJunctionSteer True. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionSteer = false;
+	/** Junction steer: how fast the held direction turns toward the screen reading (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionFollowRate = 10.f;
+	/** Junction steer: how long after the crossing it follows the screen reading (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionAfterSeconds = 1.f;
+	/** Junction steer: the zones that re-arm it are the fillet zones (to FilletOuter) times this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionZoneScale = 1.f;
+	/** Junction steer: follow only as far as the carried direction disagrees with the reading: not at all within
+	 *  JunctionGateFromDeg of it, fully from JunctionGateFullDeg (a carried direction that is already right stays as it is).
+	 *  Off by default: measured (P8), it spared 2 of 9 walks the steer made worse but cut its gain from 38 % to 30 %. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionGate = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionGateFromDeg = 20.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionGateFullDeg = 50.f;
+	/** Junction steer: the reading after a crossing is exact also on bark seen through the wood (there is no orbit to keep). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionExactBehind = true;
+	/** Junction steer: only junctions of branches at least this thick at the base (cm); twigs leaving boughs are left out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionMinRadius = 20.f;
 	/** Screen direction: another of along / around must fit the held direction this much better (dot) before the snap changes. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float SnapStickiness = 0.15f;
 	/** The wheel applies fully on branches up to this radius and fades out by WheelFadeRadius (cm); thicker wood
@@ -286,6 +315,11 @@ public:
 	bool IsSprintLocked() const { return bSprintLocked; }
 	int32 GetCurrentBranch() const { return CurrentBranch; }
 	double GetLastProjectionError() const { return LastProjError; }
+	/** Debug (Leaf.JunctionTest): the held stick direction on the bark now (zero without a snapshot) and the direction a
+	 *  fresh press of the same stick would give now from the live camera; unit vectors, or zero without stick input. */
+	void GetWishDebug(FVector& OutHeld, FVector& OutFresh) const;
+	/** Debug: the junction zone weight the junction steer used this frame (0 outside every zone, or with the switch off). */
+	float GetJunctionWeightDebug() const { return JunctionWeightUsed; }
 
 private:
 	const FTreeField* GetField();
@@ -311,11 +345,19 @@ private:
 	/** Screen-direction controls: take or keep the snapshot of the camera (the held basis) for this frame. */
 	void UpdateHeldInput(float Dt, const FVector& N, const FVector& Axis);
 	/** The surface directions that "up" and "right" on screen mean at a point with normal N, from the live camera.
-	 *  Mode -1 follows bExactScreenDir; 0 forces the branch-on-screen rule, 1 the exact mapping (the log compares them). */
+	 *  Mode -1 follows bExactScreenDir; 0 forces the branch-on-screen rule, 1 the exact mapping (the log compares them),
+	 *  2 the exact mapping also on bark facing away from the camera (the junction steer's reading). */
 	void MakeScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, int32 Mode = -1) const;
 	/** Exact screen direction: fills the tangent directions whose screen image points up and right; returns the fit
 	 *  (see ExactMinFit), 0 when the bark is seen edge-on or there is no camera. */
-	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight) const;
+	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind = false) const;
+	/** Junction steer: 0..1, how deep P lies in the zone of a junction of the current branch (its own with its parent, or one
+	 *  of its children's): 1 within the fillet's inner radius, 0 beyond its outer radius (both times JunctionZoneScale). */
+	float JunctionWeightAt(const FVector& P) const;
+	/** Junction steer: A and B are a branch and its parent, the child at least JunctionMinRadius at its base. */
+	bool IsSteerJunction(int32 A, int32 B) const;
+	/** Junction steer: after a crossing, turn the held directions toward the screen reading (called from UpdateHeldInput). */
+	void SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis);
 	/** Along / around candidates on a branch for a direction, with the current snap kept unless another fits clearly better. */
 	int32 ChooseSnap(const FVector& Dir, const FVector& A, const FVector& Around, int32 Current) const;
 	/** What a pretend stick input would do here, without changing any state (the input view). */
@@ -410,6 +452,12 @@ private:
 	float HeldIdle = 0.f;
 	bool bPlayerLooking = false;
 	int32 SnapChoice = -1;
+	// Junction steer: the branch last frame (a crossing is a change between a branch and its parent or child), the time
+	// left to follow the screen reading, whether this junction's follow is used up, and the weight used this frame (debug).
+	int32 JunctionLastBranch = INDEX_NONE;
+	float JunctionAfter = 0.f;
+	bool bJunctionSpent = false;
+	float JunctionWeightUsed = 0.f;
 
 	float FollowWait = 0.f;
 	double FollowLag = 0.0;
