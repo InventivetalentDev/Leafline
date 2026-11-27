@@ -415,6 +415,8 @@ private:
 
 	// Idle (P7). Visual only: its own random stream, never the sim's; nothing here feeds back into movement or logic.
 	void UpdateIdle(float Dt);
+	/** Back to rest at once: no blend, no event, all four parameters zero (pushed if the body wears M_Ant3). */
+	void ResetIdle();
 	void StartIdleEvent();
 	void PushIdle();
 	FString IdleWho() const;
