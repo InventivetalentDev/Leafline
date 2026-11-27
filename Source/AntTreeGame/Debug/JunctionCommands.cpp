@@ -298,7 +298,7 @@ namespace
 		float Radius = 60.f;
 		EJCase Case = EJCase::Below;
 		int32 Cam = 0;
-		int32 AB = -1; // -1: leave the A/B field alone; 0 / 1: set it False / True for this run
+		int32 AB = -1; // the variant (index into FJState::Variants): its fields on, the other variants' fields off; -1 none
 		TArray<float> Shots; // HighResShot at these seconds after the press (else the command's shots=)
 	};
 
@@ -326,7 +326,10 @@ namespace
 		bool bTrace = false;        // a line every 0.1 s during each run
 		bool bPlace = false;        // set up the walk (ant and camera) and stop before pressing: the player holds the stick
 		double TraceAt = 0.0;
-		FName ABField;
+		// Variants (ab= or variants=): every field named in any variant, and each variant's name and fields set True.
+		TArray<FName> VariantFields;
+		TArray<FString> VariantNames;
+		TArray<TArray<FName>> Variants;
 		float SecondsOverride = 0.f;
 		TArray<float> ShotTimes;
 		// The run in progress.
@@ -378,7 +381,7 @@ namespace
 	FString SpecLabel(const FJSpec& S)
 	{
 		return FString::Printf(TEXT("r%.0f %s cam%d%s"), S.Radius, GJCaseNames[(int32)S.Case], S.Cam,
-			S.AB < 0 ? TEXT("") : (S.AB ? TEXT(" [on]") : TEXT(" [off]")));
+			GJ.VariantNames.IsValidIndex(S.AB) ? *FString::Printf(TEXT(" [%s]"), *GJ.VariantNames[S.AB]) : TEXT(""));
 	}
 
 	void SetABField(UAntMovementComponent* M, FName Field, bool bValue)
@@ -458,7 +461,7 @@ namespace
 				i + 1, *R.Label, R.Over45, R.Episodes, R.WorstMax, R.WorstDur, R.WorstAt, R.Over90, R.MeanOff, R.CrossT, R.OnGoal, R.Over45Behind, R.PressOff);
 		}
 		// Totals per class and A/B value.
-		for (int32 AB = -1; AB <= 1; ++AB)
+		for (int32 AB = -1; AB < GJ.Variants.Num(); ++AB)
 		{
 			for (int32 Open = 0; Open <= 1; ++Open)
 			{
@@ -479,7 +482,7 @@ namespace
 				}
 				if (N == 0) continue;
 				UE_LOG(LogLeafline, Log, TEXT("Junction totals%s %s: %d runs, over 45 deg %.2f s (%.2f s a run), over 90 deg %.2f s, %d runs with more than 0.25 s over 45, mean off %.1f deg, junction steer engaged in %d; %.2f s of the over 45 seen through the wood, %d runs off by over 45 deg at the press"),
-					AB < 0 ? TEXT("") : (AB ? TEXT(" [on]") : TEXT(" [off]")), Open ? TEXT("open bark") : TEXT("junctions"), N, T45, T45 / N, T90, Bad, Mean / N, Steered, TBehind, PressBad);
+					AB < 0 ? TEXT("") : *FString::Printf(TEXT(" [%s]"), *GJ.VariantNames[AB]), Open ? TEXT("open bark") : TEXT("junctions"), N, T45, T45 / N, T90, Bad, Mean / N, Steered, TBehind, PressBad);
 			}
 		}
 	}
@@ -534,17 +537,21 @@ namespace
 				UE_LOG(LogLeafline, Log, TEXT("Junction skip %s: no usable junction%s"), *SpecLabel(GJ.Spec), *Why);
 				return true; // Phase stays 0: next run
 			}
-			if (GJ.Spec.AB >= 0) SetABField(M, GJ.ABField, GJ.Spec.AB != 0);
+			if (GJ.Variants.IsValidIndex(GJ.Spec.AB))
+			{
+				for (const FName& F : GJ.VariantFields) SetABField(M, F, false);
+				for (const FName& F : GJ.Variants[GJ.Spec.AB]) SetABField(M, F, true);
+			}
 			LeafDebug::AutoMove = LeafDebug::AutoStrafe = 0.f;
 			const FVector Facing = (GJ.Plan.Target - GJ.Plan.Start).GetSafeNormal();
 			M->TeleportTo(GJ.Plan.Start, Facing);
 			Cam->SetTarget(Ant, false);
 			const FTreeBranch& C = S.Branches[GJ.J.Child];
 			FString ABText;
-			if (!GJ.ABField.IsNone())
+			for (const FName& F : GJ.VariantFields)
 			{
-				const FBoolProperty* BP = FindFProperty<FBoolProperty>(FAntMoveTuning::StaticStruct(), GJ.ABField);
-				ABText = FString::Printf(TEXT(", %s %s"), *GJ.ABField.ToString(), BP && BP->GetPropertyValue_InContainer(&M->Tuning) ? TEXT("on") : TEXT("off"));
+				const FBoolProperty* BP = FindFProperty<FBoolProperty>(FAntMoveTuning::StaticStruct(), F);
+				ABText += FString::Printf(TEXT(", %s %s"), *F.ToString(), BP && BP->GetPropertyValue_InContainer(&M->Tuning) ? TEXT("on") : TEXT("off"));
 			}
 			UE_LOG(LogLeafline, Log, TEXT("Junction setup %s: limb %d (level %d, r %.0f cm, pitch %.0f deg, fillet out %.0f cm) on branch %d (r %.0f cm), candidate %d; start %.0f cm from the junction at %s; exact %s%s"),
 				*SpecLabel(GJ.Spec), GJ.J.Child, C.Level, GJ.J.ChildR, GJ.J.PitchDeg, C.FilletOuter, GJ.J.Parent, GJ.J.ParentR, GJ.Pick, GJ.Plan.Dist,
@@ -736,7 +743,35 @@ namespace
 		else if (A.Equals(TEXT("epshots"), ESearchCase::IgnoreCase)) GJ.bShotEpisodes = true;
 		else if (A.Equals(TEXT("trace"), ESearchCase::IgnoreCase)) GJ.bTrace = true;
 		else if (A.Equals(TEXT("place"), ESearchCase::IgnoreCase)) GJ.bPlace = true;
-		else if (A.StartsWith(TEXT("ab="), ESearchCase::IgnoreCase)) GJ.ABField = FName(*A.Mid(3));
+		else if (A.StartsWith(TEXT("ab="), ESearchCase::IgnoreCase))
+		{
+			// ab=Field: the variants "off" (Field False) and "on" (Field True).
+			GJ.VariantFields = { FName(*A.Mid(3)) };
+			GJ.VariantNames = { TEXT("off"), TEXT("on") };
+			GJ.Variants = { {}, { FName(*A.Mid(3)) } };
+		}
+		else if (A.StartsWith(TEXT("variants="), ESearchCase::IgnoreCase))
+		{
+			// variants=base/FieldA/FieldA+FieldB: each run once per variant, with its fields True and every other field named False.
+			TArray<FString> Sets;
+			A.Mid(9).ParseIntoArray(Sets, TEXT("/"));
+			GJ.VariantFields.Reset();
+			GJ.VariantNames.Reset();
+			GJ.Variants.Reset();
+			for (const FString& Set : Sets)
+			{
+				TArray<FString> Fields;
+				if (!Set.Equals(TEXT("base"), ESearchCase::IgnoreCase)) Set.ParseIntoArray(Fields, TEXT("+"));
+				TArray<FName> On;
+				for (const FString& F : Fields)
+				{
+					On.Add(FName(*F));
+					GJ.VariantFields.AddUnique(FName(*F));
+				}
+				GJ.VariantNames.Add(Set);
+				GJ.Variants.Add(On);
+			}
+		}
 		else if (A.StartsWith(TEXT("secs="), ESearchCase::IgnoreCase)) GJ.SecondsOverride = FCString::Atof(*A.Mid(5));
 		else if (A.StartsWith(TEXT("shots="), ESearchCase::IgnoreCase))
 		{
@@ -750,7 +785,9 @@ namespace
 	void ResetOptions()
 	{
 		GJ.bAny = GJ.bQuit = GJ.bShotEpisodes = GJ.bTrace = GJ.bPlace = false;
-		GJ.ABField = NAME_None;
+		GJ.VariantFields.Reset();
+		GJ.VariantNames.Reset();
+		GJ.Variants.Reset();
 		GJ.SecondsOverride = 0.f;
 		GJ.ShotTimes.Reset();
 	}
@@ -766,12 +803,10 @@ namespace
 					S.Radius = R;
 					S.Case = C;
 					S.Cam = Cm;
-					if (GJ.ABField.IsNone()) Q.Add(S);
-					else
+					if (GJ.Variants.Num() == 0) Q.Add(S);
+					for (int32 V = 0; V < GJ.Variants.Num(); ++V)
 					{
-						S.AB = 0;
-						Q.Add(S);
-						S.AB = 1;
+						S.AB = V;
 						Q.Add(S);
 					}
 				}
@@ -808,7 +843,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdJunctionSweep(
 		TEXT("Leaf.JunctionSweep"),
-		TEXT("Leaf.JunctionSweep [r=30/60/120/200] [cases=all|onto|off|open|below/side/...] [cams=0/1/2/3] [ab=Field] [secs=S] [epshots] [any] [quit]: every combination of Leaf.JunctionTest, then a summary ranked worst first and totals for junctions and open bark (with ab=, each run twice: the field False, then True)."),
+		TEXT("Leaf.JunctionSweep [r=30/60/120/200] [cases=all|onto|off|open|below/side/...] [cams=0/1/2/3] [ab=Field|variants=base/FieldA/FieldA+FieldB] [secs=S] [epshots] [any] [quit]: every combination of Leaf.JunctionTest, then a summary ranked worst first and totals for junctions and open bark per variant (ab=Field: each run with the field False, then True; variants=: once per variant, its fields True and the other named fields False)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) return;
@@ -870,31 +905,37 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdJunctionList(
 		TEXT("Leaf.JunctionList"),
-		TEXT("Leaf.JunctionList <radius:case:cam[:t1/t2...][:on|off]> ... [ab=Field] [secs=S] [any] [quit]: the listed Leaf.JunctionTest runs in turn, each with its own screenshot times (seconds after the press) and, with ab=, the field set on or off."),
+		TEXT("Leaf.JunctionList [add] <radius:case:cam[:t1/t2...][:variant]> ... [ab=Field|variants=...] [secs=S] [any] [quit]: the listed Leaf.JunctionTest runs in turn, each with its own screenshot times (seconds after the press) and variant (a name from ab= (on/off) or variants=). With add, the runs join the end of the queue that is running (a sweep, say), with its options."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) return;
-			ResetOptions();
-			TArray<FJSpec> Q;
-			for (const FString& A : Args)
+			const bool bAdd = Args.Num() > 0 && Args[0].Equals(TEXT("add"), ESearchCase::IgnoreCase) && GJ.Handle.IsValid();
+			if (!bAdd) ResetOptions();
+			TArray<FString> Entries;
+			for (int32 k = 0; k < Args.Num(); ++k)
 			{
-				bool bHandled;
-				ParseCommon(A, bHandled);
-				if (bHandled) continue;
+				if (k == 0 && Args[0].Equals(TEXT("add"), ESearchCase::IgnoreCase)) continue;
+				bool bHandled = false;
+				if (!bAdd) ParseCommon(Args[k], bHandled);
+				if (!bHandled) Entries.Add(Args[k]);
+			}
+			TArray<FJSpec> Q;
+			for (const FString& A : Entries)
+			{
 				TArray<FString> Parts;
 				A.ParseIntoArray(Parts, TEXT(":"));
 				FJSpec S;
 				if (Parts.Num() < 3 || !ParseCase(Parts[1], S.Case))
 				{
-					UE_LOG(LogLeafline, Warning, TEXT("Leaf.JunctionList: cannot read %s (radius:case:cam[:t1/t2][:on|off])"), *A);
+					UE_LOG(LogLeafline, Warning, TEXT("Leaf.JunctionList: cannot read %s (radius:case:cam[:t1/t2][:variant])"), *A);
 					continue;
 				}
 				S.Radius = FCString::Atof(*Parts[0]);
 				S.Cam = FMath::Clamp(FCString::Atoi(*Parts[2]), 0, 3);
 				for (int32 k = 3; k < Parts.Num(); ++k)
 				{
-					if (Parts[k].Equals(TEXT("on"), ESearchCase::IgnoreCase)) S.AB = 1;
-					else if (Parts[k].Equals(TEXT("off"), ESearchCase::IgnoreCase)) S.AB = 0;
+					const int32 V = GJ.VariantNames.IndexOfByPredicate([&](const FString& N) { return N.Equals(Parts[k], ESearchCase::IgnoreCase); });
+					if (V != INDEX_NONE) S.AB = V;
 					else
 					{
 						TArray<FString> Ts;
@@ -904,6 +945,11 @@ namespace
 				}
 				Q.Add(S);
 			}
-			StartJ(World, Q);
+			if (bAdd)
+			{
+				GJ.Queue.Append(Q);
+				UE_LOG(LogLeafline, Log, TEXT("Junction: %d runs added, %d in the queue"), Q.Num(), GJ.Queue.Num());
+			}
+			else StartJ(World, Q);
 		}));
 }
