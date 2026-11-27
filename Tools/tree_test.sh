@@ -15,7 +15,8 @@
 #   recoff     recruits off, twenty days (test 13)
 #   auto20hold / recoffhold   auto20 / recoff with AutoPlay's hold<S> (HOLD, default 240): the last scout stays out with its
 #              piece for S sim seconds of shift, so the bird (only active in shifts) has time to act (docs/briefs/bird.md);
-#              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives)
+#              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives); HOLDGRIP=holdgrip50 has it
+#              grip at the call on every other dive at it
 #   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
 #              that day, as a careful player does, instead of a random size
 #   offauto    one tree off, twenty days        offrecoff   one tree and recruits off, twenty days
