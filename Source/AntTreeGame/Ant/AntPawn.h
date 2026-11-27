@@ -245,6 +245,9 @@ private:
 	void UpdateRecording();
 	void UpdateGrip();
 	void UpdateWind(float Dt);
+	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
+	 *  component as its separate push term. */
+	void UpdateWindPush();
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
@@ -323,6 +326,9 @@ private:
 	float WindFeel = 0.f;
 	/** Seconds since the grip started (the grip cue's press). */
 	float GripVisTime = 0.f;
+	/** P3: a gust is pushing this ant (logged once per push) and the strongest drift of that push (cm/s). */
+	bool bWindPushed = false;
+	float WindPushPeak = 0.f;
 	FVector FlutterVelocity = FVector::ZeroVector;
 	FVector FlutterSpinAxis = FVector::UpVector;
 	FTransform SwingFrom;

@@ -193,6 +193,21 @@ public:
 		return bFinished;
 	}
 
+	// ---- Wind push (P3, FWindTuning::bEmptyPush): a separate force term. The walk (Velocity, the wish, the controls) is
+	// untouched; while Walking the ant is also carried along the bark by GetWindPush(), which eases toward the target at
+	// Rate (1/s). Any other state drops it at once (gripping stops the push). The pawn sets it every frame. ----
+	/** Target drift (cm/s, along the bark; zero for none), and for the input view: exposure, force over hold, wind direction. */
+	void SetWindPush(const FVector& Target, float Rate, float Exposure, float ForceRatio, const FVector& WindDirection)
+	{
+		WindPushTarget = Target;
+		WindPushRate = Rate;
+		WindPushExposure = Exposure;
+		WindPushRatio = ForceRatio;
+		WindPushDir = WindDirection;
+	}
+	/** The drift added to the walk now (cm/s). */
+	const FVector& GetWindPush() const { return WindPush; }
+
 	EAntState GetState() const { return State; }
 	void SetState(EAntState NewState);
 
@@ -236,6 +251,9 @@ private:
 	/** Input view drawing and the control trace in the log (player's ant only). */
 	void UpdateInputViz(float Dt, const FVector& Axis, float RadiusHere, float ThinBlend, float BranchBlend, bool bWheel, bool bWantsMove,
 		const FVector& LastWish, const FVector& LastIntent, float DistToEnd);
+	/** P3, the input view: walk, wind push and net speed against the wind along the bark, and its log line every 0.5 s. */
+	FString MakeWindSpeedLine() const;
+	void LogWindSpeed(const FString& SpeedLine, int32 Level, float RadiusHere);
 	void UpdateOrientation(float Dt);
 	void UpdateStamina(float Dt, bool bWantsMove);
 	void UpdateTelemetry(float Dt, double Moved, bool bHadInput);
@@ -325,4 +343,12 @@ private:
 	float FollowRideOverride = 0.f;
 	float FollowReturnScale = 1.f;
 	bool bExternalStep = false;
+
+	// Wind push (P3): see SetWindPush.
+	FVector WindPush = FVector::ZeroVector;
+	FVector WindPushTarget = FVector::ZeroVector;
+	FVector WindPushDir = FVector::ZeroVector;
+	float WindPushRate = 4.f;
+	float WindPushExposure = 0.f;
+	float WindPushRatio = 0.f;
 };

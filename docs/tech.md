@@ -177,6 +177,7 @@ Tick(dt):
 - **Input view** (`Leaf.InputViz`, F3 while `bInputVizKey` is True in `DefaultGame.ini`): short paths over the bark for where W, A, S and D would go from here (`PreviewWish`, the same rules without changing any state), the live stick (white), the held direction before the twig snap (thin cyan), the actual movement (green), and the rule in charge, the branch radius, the snapshot state and the stick on the left of the screen. Always in the log (player's ant, dev builds): `Control trace: onto branch ...` for every junction crossing with the stick held (radius and rule before and after, how far forward moved on screen), and `Control trace: moving N deg off the stick's screen direction ...` when the ant moves more than 60 degrees away from the stick's screen direction for a third of a second (circling a twig behind it shows here by design).
 - States: `Walking`, `Cutting` (rooted), `Gripping` (rooted), `Riding` (following a trail), `Returning` (unattended walk home: from the nearby scent line point nearest the nest, along that line with its loops cut out; `ATrailNetwork::BuildReturnRoute`), `Falling` (simple ballistic drop to the ground, then `WalkingHome` along the ground to the nest).
 - Sprint multiplies speed and drains stamina. Carried mass scales speed down.
+- **Wind push** (P3, `FWindTuning::bEmptyPush`): a separate force term, not part of the walk. `SetWindPush` (from `AAntPawn::UpdateWindPush` every frame) gives a target drift along the bark; while `Walking` the component eases `WindPush` toward it at `EmptyPushRate` and moves the ant by `Velocity + WindPush` each substep (the drift is carried over the curve like the velocity). Every other state drops it at once (`Step`), so gripping stops it. `Velocity`, the wish and the controls never see it; the body still faces its walk. See Wind.
 - The same component drives the player's ant and unattended ants; only the source of "wish" differs.
 
 ### Camera (`AntCamera`)
@@ -248,6 +249,26 @@ blown off when Force > Hold
 ```
 
 - Streaks are math-only: ribbons or a Niagara system stretched along the wind direction. They appear in `Warning` so the player has time to react.
+
+### Wind on an empty ant (P3)
+
+Playtest (iCeeker): wind should matter without a leaf. `FWindTuning::bEmptyPush` (`Leaf.Tune wind bEmptyPush`; on by default since its acceptance test, 27 Nov). The controlled ant, empty (not carrying, not cutting), walking on the tree (not the ground), is carried along the bark by the gust: `AWindSystem::EmptyPushVelocity(Normal, Exposure, GripMultiplier)` gives the drift, `AAntPawn::UpdateWindPush` hands it to the movement component's separate push term (see Movement).
+
+```
+GustPart = saturate((Strength - EmptyPushFrom) / (1 - EmptyPushFrom))          0.3: calm and most of the warning push nothing
+Ratio    = GustPart * PeakForce * Exposure * BodyArea / Hold(grip upgrade)      the empty ant's force over hold, as in the blow-off test
+Along    = WindDir projected onto the bark                                      |Along| = sine of the angle off square on
+Drift    = Along/|Along| * min(EmptyPushSpeed * Ratio, EmptyPushMax)
+           * smoothstep(ShelteredBelow - Soft, ShelteredBelow + Soft, Exposure) nothing on the HUD's green
+           * smoothstep(0, EmptyPushAlongFull, |Along|)                         square on, the wind presses the ant to the bark
+```
+
+- The ant moves by walk + drift, so it is slowed walking into the wind along the bark, pushed sideways walking across it, and drifts when it stands. On a trunk the drift runs round from the windward side toward the flanks; on top of a bough, across it toward the lee. The Grip upgrade lowers it (a larger hold).
+- Numbers: `EmptyPushSpeed` 400 cm/s per unit of force over hold, `EmptyPushMax` 130, `EmptyPushFrom` 0.3, `EmptyPushShelterSoft` 0.05, `EmptyPushAlongFull` 0.3, `EmptyPushRate` 4/s. Day 1 at full gust on a red spot (exposure about 0.75, the wind about 0.7 along the bark) the drift is about 60 cm/s against a 200 walk.
+- Never blown off: the push is not a blow-off and moves the ant only along the bark. The existing blow-off test is unchanged; an empty ant's force over hold stays below 0.5 with the shipped stages (0.22 x GustMul 1.4 x 1.54 on day 10 of the third tree), under a hold of 1.
+- The grip prompt returns for an empty ant only while the drift is over `EmptyPushPrompt` (20 cm/s; off under half of it): "The gust is pushing you: hold {Grip} to grip". The log says when a push starts and eases (`pushed along the bark by the gust`, `the gust's push eased`).
+- Not pushed: riding a trail, recruits, unattended scouts (also an empty one left standing), walking home after a fall, the ground.
+- Test (27 Nov, `Tools/p3_wind_test.sh push`, day 1, full gust held, `Tools/p3_push_summary.py`): on a red spot (exposure 0.8) walking into the wind 131 cm/s (measured 124) against 200 with the switch off, with it 258, climbing across it pushed 20 degrees aside, standing drift 62 cm/s, gripping 0; amber (0.5) into the wind 155, standing drift 38; green (0.01) no push. Never blown off (an empty ant's force over hold at most 0.19). `auto20` with both P3 switches on equals the baseline (1497.2 hauled, end card after 8 days, 0 rescues): AutoPlay never walks an empty controlled ant.
 
 ### In-world wind cues (`WindCues`)
 
@@ -336,6 +357,7 @@ Enhanced Input, with `UInputAction` and `UInputMappingContext` objects created i
 ## UI
 
 - In-game HUD: `AHUD` canvas drawing. Stamina bar, carried load, worker pips, colony meter, context prompt, risk colour while cutting. The wind panel, the carry read-out and the colony counter use animated icons (`Leaf.HudIcons`, on by default; 0 draws the text versions; wording in `docs/ui-text.md`).
+- **Screen-edge warnings** (P3, `UI/EdgeVignette.*`, `FWindTuning::bVignette`, `Leaf.Vignette 0|1`, on by default since 27 Nov): drawn on the canvas under every panel during a shift, for the controlled ant, as translucent near-black triangles with an alpha per vertex (no material, no texture). Darkness values are as seen: the canvas blends in linear light, so black at alpha a darkens what is seen only by 1 - (1 - a)^(1/2.2), and `SeenToAlpha` converts (the first shots, with the value used as alpha, read about half as dark as meant). *Wind*: from the gust warning a soft band on the screen edge the wind comes from (the wind direction against the camera's right and up; wind along the view gives every edge `VignetteAlongShare` 0.35, a faint frame) builds to `VignetteWarnShare` (0.65) of its darkness over the warning, to full as the gust rises (`VignetteWindAlpha` 0.6 at the edge, reaching `VignetteWindDepth` 0.3 of the screen height in), and fades as it falls. Each of its 64 rows reaches in by its own slowly drifting amount, and `VignetteStreaks` (18) dark strips run in from the edge along the wind (`VignetteStreakAlpha` 0.55, `VignetteStreakSpeed` 1.4). *Bird*: when the bird starts its dive at the controlled ant (`ABirdSystem::IsDivingAt`, the call, 2.5 s before the pass) a blurred swept-back wing shape crosses the top edge from the bird's side in `VignetteBirdSweep` (1.1 s, darkness `VignetteBirdAlpha` 0.75), over a band along the top (`VignetteBirdBand` 0.45, `VignetteBirdDepth` 0.25) that builds to the pass and fades over 0.8 s after it. *Shelter*: the ant's exposure (sampled five times a second) scales the wind warning from nothing at 0.2 to full at 0.5, and the bird's from nothing at 0.45 to full at the exposed line 0.6 (its pass misses out of the red); both ease at 4/s. *Strength*: the Options row "Edge warnings" (Off, 25 % to 100 %, saved as `EdgeWarnings` in `[Leafline.Options]` of GameUserSettings) multiplies both. The log names the edge at each gust warning and the darkness the gust reached, and each dive's sweep side.
 - Screens (title, recap, upgrades, end card, pause): canvas screens driven by keys, gamepad buttons and the mouse (no Slate widgets). The nest, recap, title, pause and options, move card and end card panels are sized to their content (`ALeaflineHUD::WrappedHeight` measures wrapped text). Nest costs are coloured by affordability: the accent colour when affordable, dimmed when not, gold "Max" at the top level.
 - The faint build line in the bottom-left corner (build, tree, seed, day, `Leaf.Goto` for the view) is off in the submission build (`bShowBuildLine=False` in `DefaultGame.ini`; the C++ default is true; `Leaf.BuildLine 1` shows it). The F3 input view stays in (`bInputVizKey=True`, owner's choice).
 - Engine default font. English only.
@@ -395,6 +417,8 @@ Console commands pay for themselves, because verification is done by driving Pla
 | `Leaf.NewDay [seed]` | Regrow the tree (random seed if none) and return the ant to the nest |
 | `Leaf.Gust [0-1]` | Trigger a gust (warning, rise, hold, fall) with that peak |
 | `Leaf.FaceWind exposed\|sheltered` | Put the ant on the windward or lee side of the trunk (wind tests) |
+| `Leaf.WindSpot <deg> [height cm]` | Put the ant on the trunk that many degrees round from its windward side (0 windward, 90 the flank, 180 lee) at a height above the trunk's base (default 1500) and log the exposure (wind push tests on red, amber and green spots) |
+| `Leaf.Vignette [0\|1]` | The screen-edge warnings for the wind and the bird (`FWindTuning::bVignette`) on or off; no argument toggles |
 | `Leaf.Give <mass>` / `Leaf.Buy <0..4>` | Economy: add mass to the balance and the lifetime haul (saved at day end during a day); buy the next level of Mandibles, Strength, Grip, Stamina or Brood |
 | `Leaf.Upgrades` | List upgrade indices, levels, next costs and effects |
 | `Leaf.ResetSave` | Overwrite the selected `-LeafSlot` (default `Leafline`) with a fresh colony and restart the day on it |
@@ -411,7 +435,7 @@ Console commands pay for themselves, because verification is done by driving Pla
 | `Leaf.AtSim <seconds> <command...>` | Run a console command at that sim time of the day, between fixed steps (repeatable tests: the same day plays the same) |
 | `Leaf.Cycle` | The cycle button (Tab): next worker in a shift, next view in the harvest (in play a tap of Tab switches workers on release; holding it shows the wind map) |
 | `Leaf.ScreenDirLog [frames]` | Log where W/A/S/D point on screen (deg, 90 = up) under both screen-direction mappings (the current rule and the exact trial), with the exact fit (sine between W and D on the bark), the view's angle to the bark and the branch; default one frame |
-| `Leaf.InputViz [0\|1]` | The input view (also F3 in dev builds): where W/A/S/D and the stick would take the ant, the actual movement and the rule in charge; no argument toggles |
+| `Leaf.InputViz [0\|1]` | The input view (also F3 in dev builds): where W/A/S/D and the stick would take the ant, the actual movement and the rule in charge, and the wind push (orange) with the speeds; no argument toggles. While on, the log gets `Input view speed: walk .. at .. deg, wind push .., net .. at .. deg from upwind; exposure .., force/hold ..` every 0.5 s (0 deg = into the wind along the bark, 90 across, 180 with it) |
 | `Leaf.PadIcons [-1\|0\|1]` | Prompt icons follow the device in use (-1, default), or always show keys and mouse (0) or pad buttons (1); for screenshots without a pad |
 | `Leaf.HudIcons [0\|1]` | Animated icons in the wind panel, the carry read-out and the colony counter (1, default) or the text HUD as before (0); no argument toggles |
 | `Leaf.NoWorld [0\|1]` | Stop drawing the 3D world so the HUD draws over black (pixel diffs of the HUD between builds); no argument toggles |

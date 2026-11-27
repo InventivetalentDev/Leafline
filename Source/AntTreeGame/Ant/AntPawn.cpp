@@ -360,6 +360,7 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 	UpdateGrip();
 	UpdateRecording();
 	UpdateWind(DeltaSeconds);
+	UpdateWindPush();
 	if (bVisuals) UpdateSounds();
 
 	// Gait: the legs cycle with distance walked (GaitStrideCm per cycle, at most GaitMaxHz) and settle when the ant stops.
@@ -900,6 +901,42 @@ void AAntPawn::UpdateWind(float Dt)
 		GustMaxExposure = Exposure;
 	}
 	if (Force > Hold) BlowOff(Force, Hold, Exposure);
+}
+
+void AAntPawn::UpdateWindPush()
+{
+	// P3: wind you can feel without a piece. Only the controlled ant, empty, walking on the tree (not the ground), feels
+	// it; it is a separate term in the movement component, never a blow-off. The exposure is the one sampled five times
+	// a second for the in-world cues (UpdateCutVisuals).
+	if (bRecruit || !Movement) return;
+	const AWindSystem* Wind = AWindSystem::Get(this);
+	if (!Wind) return;
+	float Ratio = 0.f;
+	FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
+	const bool bApplies = IsPlayerControlled() && !IsCarrying() && !IsCutting() && Movement->GetState() == EAntState::Walking
+		&& Movement->GetCurrentBranch() != INDEX_NONE;
+	if (!bApplies) Push = FVector::ZeroVector;
+	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, bApplies ? Ratio : 0.f, Wind->GetDirection());
+
+	const float Drift = (float)Movement->GetWindPush().Size();
+	const float Threshold = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
+	if (!bWindPushed && Drift > Threshold)
+	{
+		bWindPushed = true;
+		WindPushPeak = Drift;
+		UE_LOG(LogLeafline, Log, TEXT("%s: pushed along the bark by the gust (drift %.0f cm/s, exposure %.2f, force/hold %.2f, branch %d)"),
+			*GetName(), Drift, FeltExposure, Ratio, Movement->GetCurrentBranch());
+	}
+	else if (bWindPushed)
+	{
+		WindPushPeak = FMath::Max(WindPushPeak, Drift);
+		if (Drift < 0.5f * Threshold)
+		{
+			bWindPushed = false;
+			UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push eased (strongest drift %.0f cm/s, now %s)"), *GetName(), WindPushPeak,
+				Movement->GetState() == EAntState::Gripping ? TEXT("gripping") : *UEnum::GetValueAsString(Movement->GetState()));
+		}
+	}
 }
 
 void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause)
