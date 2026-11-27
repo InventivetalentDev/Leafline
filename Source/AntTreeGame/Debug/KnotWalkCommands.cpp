@@ -17,6 +17,7 @@
 #include "Game/LeaflinePlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "World/DayDirector.h"
+#include "EngineUtils.h"
 
 namespace KnotWalkTest
 {
@@ -435,6 +436,84 @@ namespace KnotWalkTest
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotOnRoute: line %d, route point %d of %d (%.1f m up): knot %d"), LineIdx, i, Route.Num(), Route[i].Pos.Z / 100.0, Added);
 		}
 	}
+
+	/** Leaf.KnotWatch: every ant that is not the player's entering a knot's hollow is logged (with the deepest the dent
+	 *  took it and whether it got out again), so a recruit test shows the recruits really went through the dents. */
+	struct FWatch
+	{
+		bool bOn = false;
+		bool bTicker = false;
+		TWeakObjectPtr<UWorld> World;
+		TMap<TWeakObjectPtr<AAntPawn>, int32> InKnot;  // ant -> knot it is in
+		TMap<TWeakObjectPtr<AAntPawn>, double> Deepest;
+		int32 Entries = 0;
+		int32 Exits = 0;
+	};
+	FWatch GW;
+
+	bool WatchTick(float)
+	{
+		UWorld* World = GW.World.Get();
+		ATreeActor* Tree = World ? ATreeActor::Get(World) : nullptr;
+		if (!GW.bOn || !World || !Tree) { GW.bTicker = false; return false; }
+		APawn* Player = World->GetFirstPlayerController() ? World->GetFirstPlayerController()->GetPawn() : nullptr;
+		for (TActorIterator<AAntPawn> It(World); It; ++It)
+		{
+			AAntPawn* Ant = *It;
+			if (!Ant || Ant == Player || !Ant->GetAntMovement() || Ant->IsHidden()) continue;
+			const FVector P = Ant->GetAntMovement()->GetSurfacePosition();
+			const int32 K = Tree->FindKnotAt(P);
+			const int32* Was = GW.InKnot.Find(Ant);
+			if (K != INDEX_NONE)
+			{
+				double& Deep = GW.Deepest.FindOrAdd(Ant);
+				Deep = FMath::Max(Deep, Tree->GetField().DentOffset(P));
+				if (!Was || *Was != K)
+				{
+					GW.InKnot.Add(Ant, K);
+					++GW.Entries;
+					UE_LOG(LogLeafline, Log, TEXT("KnotWatch: %s enters knot %d (%s, %s)"), *Ant->GetName(), K,
+						*UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()), Ant->IsCarrying() ? TEXT("laden") : TEXT("empty"));
+				}
+			}
+			else if (Was)
+			{
+				++GW.Exits;
+				UE_LOG(LogLeafline, Log, TEXT("KnotWatch: %s leaves knot %d (down to %.1f cm in the dent, %s)"), *Ant->GetName(), *Was,
+					GW.Deepest.FindRef(Ant), *UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()));
+				GW.InKnot.Remove(Ant);
+				GW.Deepest.Remove(Ant);
+			}
+		}
+		return true;
+	}
+
+	void Watch(const TArray<FString>& Args, UWorld* World)
+	{
+		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !GW.bOn;
+		if (!bOn)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("KnotWatch: off (%d entries, %d exits; %d ants still in a knot)"), GW.Entries, GW.Exits, GW.InKnot.Num());
+			GW.bOn = false;
+			return;
+		}
+		const bool bTicker = GW.bTicker;
+		GW = FWatch();
+		GW.bTicker = bTicker;
+		GW.bOn = true;
+		GW.World = World;
+		UE_LOG(LogLeafline, Log, TEXT("KnotWatch: on"));
+		if (!GW.bTicker)
+		{
+			GW.bTicker = true;
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&WatchTick));
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdKnotWatch(
+		TEXT("Leaf.KnotWatch"),
+		TEXT("Leaf.KnotWatch [0|1]: log every unattended ant (recruits, returning scouts) entering and leaving a knot's hollow, with how deep the dent took it; 0 logs the totals."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { Watch(Args, World); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdKnotWalk(
 		TEXT("Leaf.KnotWalk"),
