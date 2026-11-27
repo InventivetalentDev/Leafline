@@ -155,17 +155,16 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	const bool bShort = Director && Director->Tuning.bShortLines;
 	if (bShort)
 	{
-		// Short routes (P2): the scout's walk without its loops and side trips. The loops-only route is built too, for the log.
+		// Short routes (P2): the scout's own walk without its loops and side trips. It shares the search with the scout's
+		// walk home (sent home just before), so this is usually a lookup.
 		FShortRouteRules Rules;
 		Rules.Reach = Director->Tuning.ShortcutReach;
 		Rules.Detour = Director->Tuning.ShortcutDetour;
 		FShortRouteStats S;
-		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, Tree->GetField(), Rules, L.Route, &S);
-		TArray<FTrailPoint> LoopsOnly;
-		Trails->BuildReturnRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, LoopsOnly);
-		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, loops cut %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; %d steps tested%s, %d rejected; %.1f ms)"),
-			L.Number, S.Walked / 100.0, RouteLength(LoopsOnly) / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.Tests,
-			S.bCapped ? TEXT(", capped") : TEXT(""), S.Rejected, S.Ms);
+		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), *Tree, Rules, L.Route, &S);
+		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; search %.1f ms, %d rounds: %d possible steps, %d tested, %d known before, %d laid, %d refused%s%s)"),
+			L.Number, S.Walked / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.SearchMs, S.Rounds, S.Queued, S.Tests, S.Reused, S.Laid,
+			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bFallback ? TEXT(", loops-only fallback") : TEXT(""));
 	}
 	else
 	{
