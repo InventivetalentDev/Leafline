@@ -337,6 +337,7 @@ A scout that never grips loses the piece that would lay its line, which costs th
 ## Colony, days and saving
 
 - `LeaflineGameInstance` holds the persistent colony: leaf mass to spend, total hauled, upgrade levels, day number, base seed. `LeaflineSaveGame` writes it to one slot.
+- **Base seed (tests).** Every tree comes from `FDayTuning::BaseSeed` (1112, the same for every player): with one tree per stage, stage N's tree seed is `SeedForStage(N)`, a hash of the base seed and N (with 1112: 675856, 377994, 15161), and the wind, the bird, the recruits' clean-cut rolls and AutoPlay's lines are all seeded from the tree seed and the day, so the base seed decides the whole run. The save's own `BaseSeed` field is written but never read. `Leaf.Tune day BaseSeed <n>` sets it for the session; it is read when a fresh colony picks its first tree (`Leaf.ResetSave` starts day 1) and at every move, so it must come before `Leaf.ResetSave`. It is the multi-seed test's hook (`SEED=<n> Tools/tree_test.sh auto20`, `Tools/auto20_seeds.sh`, `docs/tools.md`): one auto20 run is noise, because a gust that meets the recruits on a different day moves the haul by hundreds. Normal play never changes it. A different base seed gives different trees of the same stage shapes, not only different weather.
 - `DayDirector` runs the day as a state machine:
 
 ```

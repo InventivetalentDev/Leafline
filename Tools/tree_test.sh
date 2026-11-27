@@ -20,6 +20,10 @@
 #   v2         a copy of a real version-2 save (Saved/SaveGames/TreeTestV2.sav.orig) loads and plays a day (test 8)
 #   shots      screenshots: move card, stripped bough, faint trails
 #   custom     the commands in $TCMDS (comma-separated)
+# SEED=<n> runs a fresh colony on that base seed (Leaf.Tune day BaseSeed <n> before Leaf.ResetSave; 1112 is the shipped
+# default): every stage's tree, and with it the wind, the bird and AutoPlay's lines, come from it. The save slot becomes
+# TreeTestS<n> and the log TreeTest-<scenario>-s<n>.log, so runs on several seeds can share a checkout and run at once.
+# Meant for auto20 / auto20hold (Tools/auto20_seeds.sh runs a set of seeds); scenarios that pass a tree seed ignore it.
 # The log is Saved/Logs/TreeTest-<scenario>.log; a summary of the Leafline lines is printed.
 set -u
 # ROOT (a worktree, say) runs that tree's binaries and content; the lock stays machine-wide. PRE: commands run first
@@ -28,7 +32,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 SCEN=${1:?usage: tree_test.sh <scenario> [seconds]}
-SLOT=${SLOT:-TreeTest}
+SLOT=${SLOT:-TreeTest${SEED:+S$SEED}}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
 case "$SCEN" in
 	flagoff)   CMDS="Leaf.ResetSave,Leaf.OneTree 0,Leaf.StartDay 1 517192,Leaf.Delay 3 Leaf.TreeReport,Leaf.Delay 5 Leaf.StartDay 2,Leaf.Delay 8 Leaf.TreeReport"; T=${2:-30} ;;
@@ -51,10 +55,15 @@ case "$SCEN" in
 	custom)    CMDS="${TCMDS:?set TCMDS to the commands}"; T=${2:-60} ;;
 	*) echo "unknown scenario $SCEN"; exit 1 ;;
 esac
-LOG=TreeTest-$SCEN${LOGSUF:-}.log
+LOG=TreeTest-$SCEN${LOGSUF:-}${SEED:+-s$SEED}.log
 MARK=$ROOT/Saved/RefShots/.tree-marker
 mkdir -p "$ROOT/Saved/RefShots" && touch "$MARK"
 [ -n "${PRE:-}" ] && CMDS="$PRE,$CMDS"
+# The base seed is read when a fresh colony picks its first tree (Leaf.ResetSave starts day 1), so it goes first.
+if [ -n "${SEED:-}" ]; then
+	[[ $SEED =~ ^[0-9]+$ ]] || { echo "SEED must be a number"; exit 1; }
+	CMDS="Leaf.Tune day BaseSeed $SEED,$CMDS"
+fi
 # MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
 (MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-treetest-$SCEN}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended" >/dev/null 2>&1)
