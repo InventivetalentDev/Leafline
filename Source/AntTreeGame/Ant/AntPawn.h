@@ -328,6 +328,8 @@ private:
 	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
 	 *  component as its separate push term. */
 	void UpdateWindPush();
+	/** P3: no wind push on this ant any more: the drift stops at once (logged with the reason if it was pushed). */
+	void StopWindPushNow(const TCHAR* Why);
 	float GetGripMultiplier() const;
 	void SetFragment(float Size01);
 	/** The cut piece tears out of the leaf at WorldCenter (in the leaf's plane) and swings up onto the ant's back. */
@@ -361,6 +363,8 @@ private:
 	float GustMaxExposure = 0.f;
 	bool bGustSeen = false;
 	bool bGustGripped = false;
+	/** This gust's force passed the hold of this ant while it had no piece, and it held on (FWindTuning::bEmptyNeverBlownOff). */
+	bool bGustHeldEmpty = false;
 	float StepDistance = 0.f;
 	FVector LastStepPos = FVector::ZeroVector;
 	bool bWasSprintLocked = false;
