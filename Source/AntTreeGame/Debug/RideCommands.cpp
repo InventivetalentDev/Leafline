@@ -10,6 +10,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Game/LeaflinePlayerController.h"
+#include "Ant/AntCamera.h"
 #include "HAL/IConsoleManager.h"
 #include "World/DayDirector.h"
 
@@ -53,6 +54,7 @@ namespace RideTest
 		double ProgressTime = 0.0; // when Index last moved on (a walk that makes none for 4 s is stuck)
 		bool bShots = false;     // a screenshot 6 s into each ride ("shots")
 		bool bShotTaken = false;
+		bool bShotAimed = false;
 	};
 	FRun GRun;
 
@@ -107,7 +109,7 @@ namespace RideTest
 		const TArray<FTrailPoint>& P = Trails->GetPoints(GRun.Path);
 		GRun.Mode = Mode;
 		GRun.bRode = false;
-		GRun.bShotTaken = false;
+		GRun.bShotTaken = GRun.bShotAimed = false;
 		GRun.SettleUntil = -1.0;
 		if (GRun.bHome)
 		{
@@ -205,11 +207,18 @@ namespace RideTest
 		{
 			LeafDebug::HoldFollow = 0.5f;
 			const bool bRiding = M->GetState() == EAntState::Riding;
-			if (bRiding && GRun.bShots && !GRun.bShotTaken && Elapsed >= 6.0 && GEngine)
+			// Screenshots: at 5 s the camera turns to look along the ride (as a player would), at 6 s the shot.
+			ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(World->GetFirstPlayerController());
+			if (bRiding && GRun.bShots && !GRun.bShotAimed && Elapsed >= 5.0 && PC && PC->GetAntCamera())
+			{
+				GRun.bShotAimed = true;
+				PC->GetAntCamera()->DebugAimDirection(M->GetBodyForward(), PC->GetAntCamera()->Tuning.DefaultPitch);
+			}
+			if (bRiding && GRun.bShots && !GRun.bShotTaken && Elapsed >= 6.0 && PC)
 			{
 				GRun.bShotTaken = true;
 				UE_LOG(LogLeafline, Log, TEXT("TrailRun %s: screenshot at %.1f s, %.0f cm/s"), ModeName(GRun.Mode), Elapsed, M->GetRideSpeedNow());
-				GEngine->Exec(World, TEXT("shot showui"));
+				PC->ConsoleCommand(TEXT("shot showui"));
 			}
 			if (bRiding) GRun.bRode = true;
 			if (GRun.bRode && (!bRiding || ToEnd < 20.0))

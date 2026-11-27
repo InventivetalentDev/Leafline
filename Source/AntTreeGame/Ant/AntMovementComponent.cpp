@@ -1157,14 +1157,16 @@ float UAntMovementComponent::UpdateRideRamp(float Dt)
 	const double Window = (double(Top) * Top - double(Base) * Base) / (2.0 * Brake) + Tuning.RideSlowLead + 50.0;
 	int32 Kind = 0, Index = INDEX_NONE;
 	const double ToSlow = RideDistToSlow(Window, Kind, Index);
-	const float Cap = Kind == 0 ? Top : (float)FMath::Sqrt(double(Base) * Base + 2.0 * Brake * FMath::Max(ToSlow - Tuning.RideSlowLead, 0.0));
+	// Junctions and bends ease to RideJunctionSpeed (RideSpeed unless set higher), the end to RideSpeed.
+	const float Slow = Kind == 3 ? Base : FMath::Clamp(Tuning.RideJunctionSpeed, Base, Top);
+	const float Cap = Kind == 0 ? Top : (float)FMath::Sqrt(double(Slow) * Slow + 2.0 * Brake * FMath::Max(ToSlow - Tuning.RideSlowLead, 0.0));
 	const float Accel = (Top - Base) / FMath::Max(Tuning.RideRampSeconds, 0.1f);
 	const float Ramped = FMath::Min(RideSpeedNow + Accel * Dt, Top);
 	if (Ramped > Cap)
 	{
 		// Easing back: along the braking curve; a slow point found late (rare) brakes harder rather than jumping.
 		RideSpeedNow = FMath::Max(FMath::Max(Cap, Base), RideSpeedNow - 3.f * Brake * Dt);
-		if (Index != RideEaseIndex && RideSpeedNow > Base + 1.f)
+		if (Index != RideEaseIndex && RideSpeedNow > Slow + 1.f)
 		{
 			RideEaseIndex = Index;
 			++RideEases[Kind];

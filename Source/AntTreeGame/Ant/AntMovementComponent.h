@@ -39,6 +39,9 @@ struct FAntMoveTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBrake = 700.f;
 	/** Back at RideSpeed this far (cm) before a junction, a sharp bend or the end. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideSlowLead = 100.f;
+	/** The speed a ride eases back to before a junction or a bend (cm/s); 0 or anything under RideSpeed: RideSpeed. The
+	 *  trail's end always eases to RideSpeed. A higher value keeps more speed through the junction-heavy ends of a climb. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideJunctionSpeed = 0.f;
 	/** The trail turning more than this (deg, between the 30 cm before and after a point) eases the ride like a junction; 180: never. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ride") float RideBendDeg = 50.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Speed") float Acceleration = 1200.f;
