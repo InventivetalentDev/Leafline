@@ -1,6 +1,6 @@
 # Builds /Game/Leafline/Materials/M_TreeBark5 (N1 step 2, knot dents, 27 Nov) as a DUPLICATE of M_TreeBark4 and gives its
 # Custom node "Knot" the step-2 code: bark4_knot.hlsl with "#define KNOT_DENTS 1" in front, two more inputs (DentDepth,
-# DentRim: new ScalarParameters, defaults 8 and 2.5) and one more output, PDO, wired to the material's Pixel Depth Offset.
+# DentRim: new ScalarParameters, defaults 6 and 2; the game sets both on its instance) and one more output, PDO, wired to the material's Pixel Depth Offset.
 # Everything else is M_TreeBark4's. The game uses M_TreeBark5 (a dynamic instance) only while the knot dents are on
 # (Leaf.KnotDents 1, FTreeParams::bKnotDents); with them off it keeps M_TreeBark4, so step 1 is exactly as it was.
 # It is the body of an unreal-mcp ProgrammaticToolset.execute_tool_script call (the main session pastes it; agents never
@@ -94,8 +94,8 @@ def build():
     knot = custom_node('Knot')
     sp(knot, {'Code': code()})
     X = -1700
-    depth = add('ScalarParameter', X, 440, {'ParameterName': 'DentDepth', 'DefaultValue': 8.0})
-    rim = add('ScalarParameter', X, 540, {'ParameterName': 'DentRim', 'DefaultValue': 2.5})
+    depth = add('ScalarParameter', X, 440, {'ParameterName': 'DentDepth', 'DefaultValue': 6.0})
+    rim = add('ScalarParameter', X, 540, {'ParameterName': 'DentRim', 'DefaultValue': 2.0})
     # The existing inputs first, exactly as M_TreeBark4 has them, then the two new ones.
     grow(knot, 'Inputs', [{'InputName': n} for n in ['BaseCol', 'BaseRough', 'BaseNormal', 'BaseAO', 'WP', 'N', 'KnotTex', 'Count', 'Reach', 'Cam', 'DentDepth', 'DentRim']])
     grow(knot, 'AdditionalOutputs', [{'OutputName': n, 'OutputType': ty} for (n, ty) in

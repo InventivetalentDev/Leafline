@@ -118,9 +118,10 @@ int count = (int)(Count + 0.5);
 			// out of the wood, cannot be drawn nearer: PDO only pushes back).
 			float rD = length(uv);
 			float dent = 0.0;
-			if (rD < 1.0) { float tD = 1.0 - rD * rD; dent += DentDepth * tD * tD; }
-			float xD = (rD - 1.2) / 0.35;
-			if (abs(xD) < 1.0) { float tD = 1.0 - xD * xD; dent -= DentRim * tD * tD; }
+			float bD = rD / 1.2;
+			if (bD < 1.0) { float tD = 1.0 - bD * bD; dent += DentDepth * tD * tD * tD; }
+			float xD = (rD - 1.5) / 0.65;
+			if (abs(xD) < 1.0) { float tD = 1.0 - xD * xD; dent -= DentRim * tD * tD * tD; }
 			float3 Vw = normalize(Cam.xyz - P);
 			PDO = max(dent, 0.0) / max(dot(normalize(N.xyz), Vw), 0.25);
 		}

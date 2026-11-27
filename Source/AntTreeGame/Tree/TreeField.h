@@ -79,8 +79,9 @@ public:
 	bool HasDents() const { return Dents.Num() > 0; }
 	/** The dent offset at P (cm, positive into the wood); 0 away from every knot. bOutNear: P is inside a dent's support. */
 	double DentOffset(const FVector& P, bool* bOutNear = nullptr) const;
-	/** The dent's profile at oval radius r (1 = the edge of the knot's safe zone): Depth (1 - r^2)^2 inside 1, minus a rim
-	 *  bump of Rim (1 - x^2)^2 with x = (r - 1.2) / 0.35; zero beyond 1.55. Smooth, so the walker's normals are. */
+	/** The dent's profile at oval radius r (1 = the edge of the knot's safe zone): Depth (1 - (r / 1.2)^2)^3 inside 1.2,
+	 *  minus a rim bump of Rim (1 - x^2)^3 with x = (r - 1.5) / 0.65; zero beyond 2.15. Smooth to the second derivative,
+	 *  so the walker's normals turn without jolts. */
 	static double DentProfile(double R, double Depth, double Rim);
 
 	/** Number of Distance() calls since the counter was last reset (for profiling). */

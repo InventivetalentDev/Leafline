@@ -230,9 +230,9 @@ struct FTreeParams
 	// walks pass.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnotDents = false;
 	/** Depth of the dent at the knot's centre (cm; the brief allows about 12). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentDepth = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentDepth = 6.f;
 	/** Height of the raised rim round it (cm). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentRim = 2.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentRim = 2.f;
 };
 
 /** A shelter knot (FTreeParams::bKnots): an oval hollow on the bark of the trunk or a limb. */

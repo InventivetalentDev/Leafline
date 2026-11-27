@@ -324,7 +324,10 @@ void AAntCamera::Tick(float DeltaTime)
 		const FVector LeadWant = M->GetBodyForward() * (2.0 / W * Extra * Tuning.RideLeadComp);
 		RideLead = FMath::VInterpTo(RideLead, LeadWant, (float)Dt, 4.f);
 	}
-	const FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
+	FVector Goal = AntPos + CamUp * Tuning.TargetHeight + RideLead;
+	// A shelter knot's dent (Leaf.KnotDents): the camera keeps to the bark's line over it instead of dipping with the ant
+	// (the dent is a few cm deep and a few tens wide; dipping read as a jolt at ride speed). Zero away from dents.
+	if (Tree.IsValid() && Tree->AreKnotDentsActive()) Goal += AntUp * Tree->GetField().DentOffset(AntPos);
 	SpringDamp(Focus, FocusVelocity, Goal, bCinematic ? Omega * 0.4 : Omega, Dt);
 
 	const FTreeField* Field = Tree.IsValid() ? &Tree->GetField() : nullptr;

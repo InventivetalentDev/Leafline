@@ -287,29 +287,33 @@ double FTreeField::Eval(const FVector& P, int32* OutBranch, bool bGround) const
 
 namespace
 {
-	// A dent reaches 1.55 ovals round its knot (the rim's outer edge) and 50 cm along its normal: full within 25 cm of
+	// A dent reaches 2.15 ovals round its knot (the rim's outer edge) and 50 cm along its normal: full within 25 cm of
 	// the knot's plane (the dented surface is at most a few cm from it), fading to nothing at 50 (so the far side of a
-	// limb, and the air well above the bark, never see it).
-	constexpr double DentRimOut = 1.55;
-	constexpr double DentRimCentre = 1.2;
-	constexpr double DentRimHalf = 0.35;
+	// limb, and the air well above the bark, never see it). The bowl reaches 1.2 ovals, the rim 0.85 to 2.15.
+	constexpr double DentBowlOut = 1.2;
+	constexpr double DentRimOut = 2.15;
+	constexpr double DentRimCentre = 1.5;
+	constexpr double DentRimHalf = 0.65;
 	constexpr double DentFullH = 25.0;
 	constexpr double DentFadeH = 50.0;
 }
 
 double FTreeField::DentProfile(double R, double Depth, double Rim)
 {
+	// Cubic bumps, (1 - t^2)^3: the surface's curvature, and so the walker's turning, goes smoothly to nothing at their
+	// edges (the squared bumps of the first version jolted the normal by 40 to 60 degrees a frame at the rim).
 	double D = 0.0;
-	if (R < 1.0)
+	const double B = R / DentBowlOut;
+	if (B < 1.0)
 	{
-		const double T = 1.0 - R * R;
-		D += Depth * T * T;
+		const double T = 1.0 - B * B;
+		D += Depth * T * T * T;
 	}
 	const double X = (R - DentRimCentre) / DentRimHalf;
 	if (X > -1.0 && X < 1.0)
 	{
 		const double T = 1.0 - X * X;
-		D -= Rim * T * T;
+		D -= Rim * T * T * T;
 	}
 	return D;
 }

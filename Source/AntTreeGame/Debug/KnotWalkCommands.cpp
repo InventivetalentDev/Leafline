@@ -32,8 +32,9 @@ namespace KnotWalkTest
 
 	const TCHAR* PathName(EPath P) { return P == EPath::Across ? TEXT("across") : P == EPath::Rim ? TEXT("along the rim") : TEXT("round"); }
 	const TCHAR* SpeedName(ESpeed S) { return S == ESpeed::Walk ? TEXT("walk") : S == ESpeed::Sprint ? TEXT("sprint") : TEXT("ride"); }
-	/** A generous top speed per case (cm/s), for telling a snap from fast going. */
-	double SpeedBound(ESpeed S) { return S == ESpeed::Walk ? 260.0 : S == ESpeed::Sprint ? 480.0 : 1250.0; }
+	/** A generous top speed per case (cm/s), for telling a snap from fast going (walking on a trail is 1.7 times as fast,
+	 *  and the ride trails of earlier cases lie on the later paths). */
+	double SpeedBound(ESpeed S) { return S == ESpeed::Walk ? 450.0 : S == ESpeed::Sprint ? 850.0 : 1250.0; }
 
 	struct FState
 	{
@@ -59,7 +60,10 @@ namespace KnotWalkTest
 		double Walked = 0.0;
 		double TopSpeed = 0.0;
 		double MaxStep = 0.0;       // largest frame step beyond what the speed bound allows (cm)
-		double MaxTurn = 0.0;       // largest change of the surface normal in one frame (deg)
+		double MaxTurn = 0.0;       // largest change of the drawn up vector in one frame, scaled to a 60 fps frame (deg)
+		int32 Frames = 0;
+		double MaxRawTurn = 0.0;    // ... and of the raw surface normal (the drawn one follows it with UpRate)
+		FVector LastUp = FVector::UpVector;
 		double MaxProjErr = 0.0;
 		double MaxDent = 0.0;       // deepest dent under the ant (cm)
 		double MinCamField = 1.0e9; // camera's distance to the walking field (cm; < 0 inside wood)
@@ -130,7 +134,9 @@ namespace KnotWalkTest
 		G.LastPos = Pos;
 		G.LastCam = Cam;
 		G.LastN = N;
-		G.Walked = G.TopSpeed = G.MaxStep = G.MaxTurn = G.MaxProjErr = G.MaxDent = G.MaxCamJump = G.InHollow = G.SlowFor = G.StallTime = 0.0;
+		G.LastUp = N;
+		G.Frames = 0;
+		G.Walked = G.TopSpeed = G.MaxStep = G.MaxTurn = G.MaxRawTurn = G.MaxProjErr = G.MaxDent = G.MaxCamJump = G.InHollow = G.SlowFor = G.StallTime = 0.0;
 		G.MinCamField = G.MinCamMesh = G.MinToCentre = 1.0e9;
 		G.Stalls = 0;
 		G.Nearest = 0;
@@ -201,14 +207,16 @@ namespace KnotWalkTest
 	void EndCase(const TCHAR* Why, bool bReached)
 	{
 		Release();
-		const bool bSnap = G.MaxStep > 4.0 || G.MaxTurn > 30.0 || G.MaxCamJump > 25.0;
+		// A snap: a step well beyond the speed, the drawn ant turning more than 15 degrees in a 60 fps frame, or the camera
+		// jumping more than 8 cm beyond the ant's own step.
+		const bool bSnap = G.MaxStep > 4.0 || G.MaxTurn > 15.0 || G.MaxCamJump > 8.0;
 		const bool bPass = bReached && G.Stalls == 0 && G.MaxProjErr < 1.0 && G.MinCamField > 5.0 && G.MinCamMesh > 2.0 && !bSnap;
 		(bPass ? G.Passed : G.Failed)++;
 		UWorld* World = G.World.Get();
 		const double T = World ? World->GetTimeSeconds() - G.Start : 0.0;
-		UE_LOG(LogLeafline, Log, TEXT("KnotWalk knot %d %s %s %s: %s in %.1f s; %.0f cm gone (path %.0f), top speed %.0f cm/s; stalls %d (%.1f s); largest step beyond the speed %.1f cm, largest normal turn %.1f deg in a frame; projection error up to %.2f cm; up to %.1f cm deep in the dent; nearest the centre %.0f cm, %.2f s in the hollow; camera: nearest wood %.0f cm (the drawn bark %.0f cm), largest jump %.1f cm: %s"),
+		UE_LOG(LogLeafline, Log, TEXT("KnotWalk knot %d %s %s %s: %s in %.1f s; %.0f cm gone (path %.0f), top speed %.0f cm/s; stalls %d (%.1f s); largest step beyond the speed %.1f cm, largest turn of the drawn ant %.1f deg per 60th of a second (raw normal %.1f; %.0f fps); projection error up to %.2f cm; up to %.1f cm deep in the dent; nearest the centre %.0f cm, %.2f s in the hollow; camera: nearest wood %.0f cm (the drawn bark %.0f cm), largest jump %.1f cm: %s"),
 			G.Knot, PathName(G.Case.Path), SpeedName(G.Case.Speed), G.Case.bLaden ? TEXT("laden") : TEXT("empty"), Why, T, G.Walked, G.PathLength,
-			G.TopSpeed, G.Stalls, G.StallTime, G.MaxStep, G.MaxTurn, G.MaxProjErr, G.MaxDent, G.MinToCentre, G.InHollow,
+			G.TopSpeed, G.Stalls, G.StallTime, G.MaxStep, G.MaxTurn, G.MaxRawTurn, T > 0.0 ? G.Frames / T : 0.0, G.MaxProjErr, G.MaxDent, G.MinToCentre, G.InHollow,
 			G.MinCamField, G.MinCamMesh, G.MaxCamJump, bPass ? TEXT("PASS") : TEXT("FAIL"));
 		G.WaitUntil = World ? World->GetTimeSeconds() + 0.5 : 0.0;
 	}
@@ -256,7 +264,12 @@ namespace KnotWalkTest
 		G.Walked += Step;
 		G.TopSpeed = FMath::Max(G.TopSpeed, Step / Dt);
 		G.MaxStep = FMath::Max(G.MaxStep, Step - SpeedBound(G.Case.Speed) * Dt);
-		G.MaxTurn = FMath::Max(G.MaxTurn, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(N, G.LastN), -1.0, 1.0))));
+		const FVector Up = M->GetShownUp();
+		const double Per60 = (1.0 / 60.0) / Dt; // these runs go at whatever frame rate the machine gives them
+		++G.Frames;
+		G.MaxRawTurn = FMath::Max(G.MaxRawTurn, Per60 * FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(N, G.LastN), -1.0, 1.0))));
+		G.MaxTurn = FMath::Max(G.MaxTurn, Per60 * FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Up, G.LastUp), -1.0, 1.0))));
+		G.LastUp = Up;
 		G.MaxProjErr = FMath::Max(G.MaxProjErr, M->GetLastProjectionError());
 		G.MaxDent = FMath::Max(G.MaxDent, Field.DentOffset(Pos));
 		G.MinToCentre = FMath::Min(G.MinToCentre, FVector::Dist(Pos, K.Center));
