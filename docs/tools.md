@@ -58,16 +58,20 @@ Since one tree per stage (13 Nov) is on by default, the recorded line numbers (s
 
 One `auto20` run is noise: a gust that meets the recruits on a different day moves the twenty-day haul by hundreds (two builds of the same feature differed by 470). `Tools/auto20_seeds.sh` runs `tree_test.sh` on a set of base seeds and summarises them, so a build is judged by the mean and range across seeds, and two builds by the paired difference on the same seeds.
 
+The economy measure is `auto20safe` (overseer, 27 Nov): AutoPlay cuts the largest piece the arc calls safe, so no piece is lost to the wind. Plain `auto20` (random sizes from 0.3 to 0.95) is the stress run, for rescues and Fatal lines; its haul is reported split by how the arc labels each day's size, because every wind loss falls on a "too big" day (`docs/reviews/wipeouts.md`).
+
 ```
-Tools/auto20_seeds.sh <label> [auto20] [auto20hold] [auto20safe]   # run on every seed (default auto20), then summarise
+Tools/auto20_seeds.sh <label> [scenario...]          # run on every seed (default auto20), then summarise
 Tools/auto20_seeds.sh summary <label>                  # summarise again from the saved logs
 Tools/auto20_seeds.sh compare <labelA> <labelB>        # B minus A, seed by seed
 ```
 
 - `ROOT` picks the build (default this checkout; a worktree, or `ROOT=D:/UnrealProjects/AntTreeGame` from a worktree). The editor of that checkout must be closed. `SEEDS` (default `1112 1 2 3 4 5`), `JOBS` runs at a time (default 2, the lock's slots), `HOLD`, `HOLDGRIP` and `PRE` as for `tree_test.sh`, `HOLDER` the lock name, `CFLOOR` the GB of free space on C: under which no new run starts (default 8, the overseer's floor).
 - Output, in the checkout the script runs from: `Saved/RefShots/seeds/<label>/summary.md`, per scenario: one row per seed (haul days 1-8, 1-15 and 1-20, end card, milestone and move days, rescues, Fatal lines, recruit pieces lost to the wind, scouts blown off, wipe-out days, the bird's swoops and knock-offs), the mean and range, and a per-day table (haul, recruit pieces lost to the wind, `b` knocked off by the bird). `runs.tsv` and `days.tsv` hold the same numbers for `compare`; the logs and `tree_test.sh`'s output are kept beside them.
+- Scenarios: any `auto20*` scenario `tree_test.sh` defines (`auto20safe`, `auto20`, `auto20hold`, and later ones): a new scenario needs only its line in `tree_test.sh`. The summary lists them in the order `auto20safe`, `auto20`, `auto20hold`, then the rest.
 - `auto20safe` is `auto20` with AutoPlay's `safecut`: every day the scouts, and so the recruits, cut the largest piece the cut arc calls safe, as a careful player does, instead of a random size (`docs/tech.md`, `Leaf.AutoPlay`). The per-day table then also gives the day's safe size.
-- `compare` gives, per measure, each seed's difference, the mean difference, the range and spread (standard deviation) of the differences, the mean over its standard error (spread / square root of the number of seeds) and how many seeds went up. Judge a package by those, not by the range across seeds of one build: the base seed changes the trees, so that range is wider than any package's effect (M8).
+- By label: every run's row gives the days the arc labels safe, risky and too big (R under 0.6, to 1, from 1, for the day's size at a full gust on fully exposed bark with the colony's Grip) and the haul on those days; the per-day table gives R. The label comes from AutoPlay's line `AutoPlay: day N cut size S, arc R (label)` (e4b3848 on); older logs get it from the HUD's formula with the tuning of 26c67cc to 35201ea and the size as logged (to 0.01), which put one of the 120 baseline days on the other side of R = 1 (the review's 58 / 56 / 6 too big / risky / safe days came out 57 / 57 / 6).
+- `compare` gives, for haul days 1-8, 1-15, 1-20 and days 1-20 not too big, each seed's difference, the mean difference, the range and spread (standard deviation) of the differences, the mean over its standard error (spread / square root of the number of seeds) and how many seeds went up. Judge a package by those, not by the range across seeds of one build: the base seed changes the trees, so that range is wider than any package's effect (M8).
 - The seeds must match between the builds compared.
 
 ## cues_shots.sh
