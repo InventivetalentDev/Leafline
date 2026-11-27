@@ -54,6 +54,13 @@ namespace
 		return float(H & 0xFFFFFFu) / float(0xFFFFFFu);
 	}
 
+	/** The canvas blends in linear light, so black at alpha a only darkens what is seen by 1 - (1 - a)^(1/2.2) (0.36
+	 *  read as about 18 % darker in the first shots). Darkness in this file is what is seen; this gives the alpha. */
+	float SeenToAlpha(float Seen)
+	{
+		return 1.f - FMath::Pow(1.f - FMath::Clamp(Seen, 0.f, 0.98f), 2.2f);
+	}
+
 	/** Triangles with a colour per vertex (the shade, alpha per vertex), drawn translucent in one canvas item. */
 	struct FShadeTris
 	{
@@ -66,9 +73,9 @@ namespace
 			T.V1_Pos = B;
 			T.V2_Pos = C;
 			T.V0_UV = T.V1_UV = T.V2_UV = FVector2D(0.5, 0.5);
-			T.V0_Color = FLinearColor(Shade.R, Shade.G, Shade.B, FMath::Clamp(Aa, 0.f, 1.f));
-			T.V1_Color = FLinearColor(Shade.R, Shade.G, Shade.B, FMath::Clamp(Ab, 0.f, 1.f));
-			T.V2_Color = FLinearColor(Shade.R, Shade.G, Shade.B, FMath::Clamp(Ac, 0.f, 1.f));
+			T.V0_Color = FLinearColor(Shade.R, Shade.G, Shade.B, SeenToAlpha(Aa));
+			T.V1_Color = FLinearColor(Shade.R, Shade.G, Shade.B, SeenToAlpha(Ab));
+			T.V2_Color = FLinearColor(Shade.R, Shade.G, Shade.B, SeenToAlpha(Ac));
 			Tris.Add(T);
 		}
 
@@ -145,17 +152,24 @@ namespace
 			const float StreakLen = Depth * (0.45f + 0.5f * Hash01(k, Cycle, EdgeId + 11));
 			const float Head = U * (Travel + StreakLen);
 			const float Tail = FMath::Max(0.f, Head - StreakLen);
-			const float Mid = Tail + 0.65f * (Head - Tail);
-			const float A = StreakAlpha * FMath::Sin(PI * U) * (0.55f + 0.45f * Hash01(k, Cycle, 5))
-				* (1.f - FMath::SmoothStep(0.45f * Travel, Travel, Mid));
+			const float A = StreakAlpha * FMath::Sin(PI * U) * (0.6f + 0.4f * Hash01(k, Cycle, 5))
+				* (1.f - FMath::SmoothStep(0.45f * Travel, Travel, Tail + 0.5f * (Head - Tail)));
 			if (A <= 0.002f || Head - Tail < 1.f) continue;
-			const float Half = (1.6f + 2.8f * Hash01(k, Cycle, 9)) * Scale;
-			const FVector2D Side = Along * Half;
-			const FVector2D Pt = P(S, Tail), Pm = P(S, Mid), Ph = P(S, Head);
-			T.Quad(Pt - Side, 0.f, Pm - Side, 0.f, Pm, A, Pt, 0.f);
-			T.Quad(Pt, 0.f, Pm, A, Pm + Side, 0.f, Pt + Side, 0.f);
-			T.Quad(Pm - Side, 0.f, Ph - Side, 0.f, Ph, 0.f, Pm, A);
-			T.Quad(Pm, A, Ph, 0.f, Ph + Side, 0.f, Pm + Side, 0.f);
+			// A dark core with soft sides and ends: 4 x 4 points, fading in from the tail and out at the head.
+			const float Half = (3.f + 5.f * Hash01(k, Cycle, 9)) * Scale;
+			const float AlongAt[4] = { Tail, Tail + 0.25f * (Head - Tail), Tail + 0.7f * (Head - Tail), Head };
+			const float AlongA[4] = { 0.f, 1.f, 1.f, 0.f };
+			const float AcrossAt[4] = { -Half, -0.35f * Half, 0.35f * Half, Half };
+			const float AcrossA[4] = { 0.f, 1.f, 1.f, 0.f };
+			for (int32 a = 0; a < 3; ++a)
+			{
+				for (int32 c = 0; c < 3; ++c)
+				{
+					auto Q = [&](int32 i, int32 j) { return P(S, AlongAt[i]) + Along * AcrossAt[j]; };
+					auto Qa = [&](int32 i, int32 j) { return A * AlongA[i] * AcrossA[j]; };
+					T.Quad(Q(a, c), Qa(a, c), Q(a + 1, c), Qa(a + 1, c), Q(a + 1, c + 1), Qa(a + 1, c + 1), Q(a, c + 1), Qa(a, c + 1));
+				}
+			}
 		}
 	}
 
@@ -164,7 +178,7 @@ namespace
 	{
 		if (Alpha <= 0.002f) return;
 		constexpr int32 Segs = 32;
-		const float Span = 0.55f * W, Y0 = 0.035f * H, Thick = 0.08f * H, Soft = 0.065f * H, Back = 0.1f * W;
+		const float Span = 0.6f * W, Y0 = 0.06f * H, Thick = 0.13f * H, Soft = 0.07f * H, Back = 0.1f * W;
 		FVector2D PrevC;
 		float PrevTh = 0.f, PrevA = 0.f;
 		for (int32 i = 0; i <= Segs; ++i)

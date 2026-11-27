@@ -192,8 +192,8 @@ struct FWindTuning
 	// otherwise. Drift = EmptyPushSpeed x force over hold (as in the blow-off test: gust part x PeakForce x exposure x
 	// BodyArea / hold) x how much of the wind runs along the bark, at most EmptyPushMax; nothing on sheltered bark.
 	// Gripping stops it. It never blows the ant off (an empty ant's force over hold stays under 0.5 with these numbers).
-	/** The switch: Leaf.Tune wind bEmptyPush True|False. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") bool bEmptyPush = false;
+	/** The switch: Leaf.Tune wind bEmptyPush True|False. On since its acceptance test (27 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") bool bEmptyPush = true;
 	/** Drift (cm/s) per unit of force over hold. Day 1, full gust, a red spot (exposure 0.75): about 65 cm/s. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Empty push") float EmptyPushSpeed = 400.f;
 	/** At most this drift (cm/s; walking is 200). */
@@ -214,30 +214,31 @@ struct FWindTuning
 
 	// Screen-edge warnings (P3, UI/EdgeVignette.*): drawn on the HUD canvas for the controlled ant, both scaled to nothing
 	// in shelter, times the Options row "Edge warnings". Leaf.Vignette 0|1 sets bVignette.
-	/** The switch for both warnings (Leaf.Vignette). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") bool bVignette = false;
-	/** Wind: darkness at the screen's edge on the side the wind comes from, at the gust (0..1 alpha). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindAlpha = 0.45f;
+	/** The switch for both warnings (Leaf.Vignette). On since its acceptance test (27 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") bool bVignette = true;
+	/** Wind: darkness at the screen's edge on the side the wind comes from, at the gust (0..1, as seen: 0.6 makes the edge
+	 *  40 % as bright; UI/EdgeVignette converts it to the canvas's linear alpha). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindAlpha = 0.6f;
 	/** How far it reaches in at the gust, as a share of the screen's height (half of it at the start of the warning). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindDepth = 0.24f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWindDepth = 0.3f;
 	/** Share of the gust's darkness reached at the end of the warning (it builds over the warning, then to 1 as the gust
 	 *  rises, and fades as it falls). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteWarnShare = 0.65f;
 	/** Dark streaks running in from that edge along the wind, at the gust (fewer while it builds), their darkness and speed
 	 *  (crossings of the band per second). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") int32 VignetteStreaks = 18;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteStreakAlpha = 0.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteStreakAlpha = 0.55f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteStreakSpeed = 1.4f;
 	/** Wind along the view (toward or away from the camera): every edge gets this share, as a faint frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteAlongShare = 0.35f;
 	/** Bird: darkness of the wing shadow that sweeps across the top edge when the bird dives at the controlled ant. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdAlpha = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdAlpha = 0.75f;
 	/** The sweep's duration (s) from the dive's start; it comes from the side the bird is on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdSweep = 1.1f;
 	/** A soft dark band along the top edge that builds to this darkness at the pass and fades after it, and its depth as a
 	 *  share of the screen's height. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdBand = 0.35f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdDepth = 0.22f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdBand = 0.45f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Vignette") float VignetteBirdDepth = 0.25f;
 };
 
 /**
