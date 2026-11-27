@@ -293,6 +293,9 @@ private:
 	float WindFeel = 0.f;
 	/** Seconds since the grip started (the grip cue's press). */
 	float GripVisTime = 0.f;
+	/** In a shelter knot (sampled with FeltExposure), and the pressed-flat rest pose's weight (0..1) while laden there. */
+	bool bInKnot = false;
+	float KnotRest = 0.f;
 	FVector FlutterVelocity = FVector::ZeroVector;
 	FVector FlutterSpinAxis = FVector::UpVector;
 	FTransform SwingFrom;

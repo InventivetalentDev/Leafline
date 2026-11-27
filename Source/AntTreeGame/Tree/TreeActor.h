@@ -10,6 +10,7 @@
 class UProceduralMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class UTexture2D;
 struct FTrailPoint;
 
 /** Limits for ATreeActor::BuildPatch (also spelled ATreeActor::FPatchRules). */
@@ -178,7 +179,38 @@ public:
 	/** Leaf.FilletWalk: the sim walks on the fillets (1) or they are looks only (0); -1 leaves it to FTreeParams::bFilletWalk. */
 	static void SetFilletWalkOverride(int32 Walk);
 
+	// Shelter knots (FTreeParams::bKnots, Leaf.Knots). Empty when knots are off, so every query below is then a no-op.
+	/** Knots on today's tree, lowest first. */
+	const TArray<FTreeKnot>& GetKnots() const { return Knots; }
+	/** The knot whose hollow contains P (an ant's surface position), or INDEX_NONE. */
+	int32 FindKnotAt(const FVector& P) const;
+	/** The knot whose centre is nearest P within MaxDist (cm), or INDEX_NONE; OutDist receives the distance. */
+	int32 FindNearestKnot(const FVector& P, double MaxDist, double* OutDist = nullptr) const;
+	/** Leaf.Knots: overrides FTreeParams::bKnots (-1: the params decide). */
+	static void SetKnotsOverride(int32 On);
+	static bool AreKnotsOn(const FTreeParams& P);
+	/** Places today's knots again (or clears them) and updates the bark material; the tree, its leaves and the day stay. */
+	void RebuildKnots();
+
 private:
+	/** Knots from the tree seed (own random stream) against the walking field; empty when knots are off. */
+	void PlaceKnots();
+	/** The knot data texture and M_TreeBark4's instance for it (no knots, or no M_TreeBark4: none). */
+	void UpdateKnotMaterial();
+	/** The wood's material: the knot bark instance while there are knots to draw, else PickBark(). */
+	UMaterialInterface* PickWoodBark();
+
+	TArray<FTreeKnot> Knots;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> Bark4Material;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> KnotBarkMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> KnotTexture;
+
 	/** M_TreeBark2 if the new bark is on and the asset exists, else BarkMaterial. */
 	UMaterialInterface* PickBark();
 

@@ -583,6 +583,8 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	{
 		FeltTimer = 0.2f;
 		FeltExposure = Wind->GetExposure(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal());
+		const ATreeActor* KnotTree = ATreeActor::Get(this);
+		bInKnot = KnotTree && KnotTree->FindKnotAt(Movement->GetSurfacePosition()) != INDEX_NONE;
 	}
 	const float Feel = Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.f) * FeltExposure : 0.f;
 	WindFeel = FMath::FInterpTo(WindFeel, Feel, Dt, 3.f);
@@ -590,6 +592,10 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	// The origin rides RideHeight above the surface; the mesh is drawn MeshSinkCm lower so its feet touch the bark.
 	const float Sink = (Movement && AntMesh) ? Movement->Tuning.MeshSinkCm : 0.f;
 	GripVisTime = VisState == EAntState::Gripping ? GripVisTime + Dt : 0.f;
+	// Shelter knot: a laden ant standing in one lies pressed flat as in the grip, without the tremble (eased in and out).
+	const bool bKnotRest = bInKnot && IsCarrying() && !IsCutting() && VisState == EAntState::Walking && GaitAmount < 0.2f;
+	KnotRest = FMath::FInterpTo(KnotRest, bKnotRest ? 1.f : 0.f, Dt, 8.f);
+	if (!bKnotRest && KnotRest < 0.002f) KnotRest = 0.f;
 
 	if (Body)
 	{
@@ -623,8 +629,20 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 		{
 			Loc.Z = FMath::Min(Loc.Z, -1.2f); // 1.2 cm down in all, as before the sink (most of it is the sink now)
 			Scale = FVector(1.06f, 1.14f, 0.78f);
-			Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f);
+			if (!bInKnot) Rot.Roll += (0.6f + 2.f * WindFeel) * FMath::Sin(VisTime * 2.f * PI * 9.f); // no tremble in a knot
 			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, GripVisTime, WindFeel, GetActorTransform().InverseTransformVectorNoScale(Wind->GetDirection()), VisTime, Loc, Rot, Scale);
+		}
+		else if (KnotRest > 0.f)
+		{
+			// Laden in a knot: the grip's pressed-flat pose with no wind (WindFeel 0: no tug, no tremble) and no press pulse.
+			FVector FlatLoc = Loc;
+			FRotator FlatRot = Rot;
+			FVector FlatScale(1.06f, 1.14f, 0.78f);
+			FlatLoc.Z = FMath::Min(FlatLoc.Z, -1.2f);
+			if (Wind && WindCues::IsEnabled()) WindCues::GripPose(Wind->Tuning, 10.f, 0.f, FVector::ZeroVector, VisTime, FlatLoc, FlatRot, FlatScale);
+			Loc = FMath::Lerp(Loc, FlatLoc, KnotRest);
+			Rot = FMath::Lerp(Rot, FlatRot, KnotRest);
+			Scale = FMath::Lerp(Scale, FlatScale, KnotRest);
 		}
 		// Leaning away from the wind where it reaches the ant.
 		else if (Wind && WindFeel > 0.02f && (VisState == EAntState::Walking || VisState == EAntState::Cutting || VisState == EAntState::Riding))
