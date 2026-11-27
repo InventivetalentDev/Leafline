@@ -25,9 +25,9 @@ Values are per vertex, so they interpolate across triangles only inside one part
 
 **V is flipped by Unreal on FBX import.** The material sees `1 - V` for every V above: read leg distance as `1 - UV0.v`, side as `1 - UV1.v`. U values are unchanged. Verified in Blender by re-importing the FBX: UV0, UV1 and UV2 all survive with the values above.
 
-## SM_Ant3: longer antennae for the idle (P7, waiting)
+## SM_Ant3: longer antennae for the idle (P7)
 
-Not exported yet: the overseer holds Blender work until blender-mcp is reconnected. `make_ant.py` now defaults to it (`MESH_NAME` "SM_Ant3", `ANTENNA_REACH` 1.8) and writes `Ant3.blend`, `SM_Ant3.fbx` and `ant3_preview_3q.png` / `_side.png`, so the SM_Ant2 files above stay as they are. `MESH_NAME` "SM_Ant" with `ANTENNA_REACH` 1.0 rebuilds SM_Ant2 exactly (same scale, 7,672 triangles, same bounds).
+Exported headless on 27 Nov (`blender --background --factory-startup --python Tools/blender/make_ant.py`): `Ant3.blend`, `SM_Ant3.fbx`, `ant3_preview_3q.png` / `_side.png`. Re-importing the FBX in a fresh scene gives 4,014 vertices, 7,672 triangles and UV0, UV1, UV2 with the values of the table above. `make_ant.py` now defaults to it (`MESH_NAME` "SM_Ant3", `ANTENNA_REACH` 1.8); its files have their own names, so the SM_Ant2 files above stay as they are. `MESH_NAME` "SM_Ant" with `ANTENNA_REACH` 1.0 rebuilds SM_Ant2 exactly (same scale, 7,672 triangles, same bounds).
 
 - The antennae reach 1.8 times as far beyond the elbow (funiculus and club; 5.1 to 7.5 cm in all), so the idle's taps reach the bark; base, scape and everything else are unchanged. The ant is scaled as before, between the gaster tip and the club tip of the SM_Ant2 antennae (`LENGTH_REF_FRONT`, scale 0.834933), so it does not shrink: same triangle count (7,672), same UVs, same mandible attach point `(0.0910, 0.0000, 0.0398)`. Bounds (m): X -0.0967 to 0.1186 (the antenna tips now lead), Y -0.0589 to 0.0589, Z 0 to 0.0714.
 - Same import as SM_Ant2 (FBX, default axes and scale; keep the UV channels).
