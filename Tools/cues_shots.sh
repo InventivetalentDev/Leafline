@@ -22,8 +22,11 @@
 #   set with Leaf.Tune wind just before that pass and stay set for the passes after it; AIM=<deg> aims that pass instead).
 # Output: Saved/RefShots/cues-<label>-<spot>-<off|on>-<seconds>.png, and the wind cue lines of the log.
 set -u
-ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
-WINROOT=$(wslpath -w "$ROOT")
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
+WINROOT=$(cygpath -w "$ROOT")
+# add <a> <b>: a + b for decimal seconds (Git Bash has no bc).
+add() { awk -v a="$1" -v b="$2" 'BEGIN { print a + b }'; }
 MODE=${1:?usage: cues_shots.sh <exposed|sheltered|both|grip> [label]}
 LABEL=${2:-t}
 SEED=${SEED:-517192}
@@ -52,7 +55,7 @@ for pass in $PASSES; do
 	GRIP=0; case "$spot" in grip|leafgrip) GRIP=1 ;; esac
 	onoff=off; [ "$c" = 1 ] && onoff=on
 	B=$((${OFFSET:-0} + 6 + 14 * k))
-	G=$(echo "$B + 0.2" | bc)
+	G=$(add "$B" 0.2)
 	PAIM=$AIM
 	for fv in ${tune//\// }; do [ "${fv%%=*}" = AIM ] && PAIM=${fv#*=}; done
 	if [ "$PLACE" != "${LASTPLACE:-}" ]; then
@@ -68,10 +71,10 @@ for pass in $PASSES; do
 	if [ -n "${tune:-}" ]; then
 		for fv in ${tune//\// }; do [ "${fv%%=*}" = AIM ] || CMDS="$CMDS,Leaf.Delay $((B - 1)) Leaf.Tune wind ${fv%%=*} ${fv#*=}"; done
 	fi
-	[ $GRIP = 1 ] && CMDS="$CMDS,Leaf.Delay $(echo "$G + 3.3" | bc) Leaf.Hold grip 4"
+	[ $GRIP = 1 ] && CMDS="$CMDS,Leaf.Delay $(add "$G" 3.3) Leaf.Hold grip 4"
 	ATS=$AT_GUST; [ $GRIP = 1 ] && ATS=$AT_GRIP
 	for a in $ATS; do
-		CMDS="$CMDS,Leaf.Delay $(echo "$G + $a" | bc) HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay $(add "$G" "$a") HighResShot 1"
 		NAMES+=("$spot-$onoff${tune:+-p$k}-$a")
 	done
 	k=$((k + 1))
@@ -83,7 +86,8 @@ OUT=$ROOT/Saved/RefShots
 MARK=$OUT/.cues-marker
 mkdir -p "$OUT" "$SHOTDIR" && touch "$MARK"
 # The timeout sits inside the lock, so waiting for the lock never counts against it.
-(cd /mnt/c && /mnt/d/UnrealProjects/AntTreeGame/Scripts/unreal-lock.sh "cues-$MODE" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "cues-$MODE" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=CuesTest -unattended" >"$ROOT/Saved/Logs/CuesTest-$MODE.lock.log" 2>&1)
 tail -3 "$ROOT/Saved/Logs/CuesTest-$MODE.lock.log" | grep -a "unreal-lock" | grep -v "released by"
 F=$ROOT/Saved/Logs/$LOG

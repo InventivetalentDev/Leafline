@@ -24,8 +24,9 @@
 set -u
 # ROOT (a worktree, say) runs that tree's binaries and content; the lock stays machine-wide. PRE: commands run first
 # (e.g. PRE="Leaf.Bird 0"). HOLDER: the name on the Unreal lock.
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-WINROOT=$(wslpath -w "$ROOT")
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
+WINROOT=$(cygpath -w "$ROOT")
 SCEN=${1:?usage: tree_test.sh <scenario> [seconds]}
 SLOT=${SLOT:-TreeTest}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
@@ -54,7 +55,8 @@ LOG=TreeTest-$SCEN${LOGSUF:-}.log
 MARK=$ROOT/Saved/RefShots/.tree-marker
 mkdir -p "$ROOT/Saved/RefShots" && touch "$MARK"
 [ -n "${PRE:-}" ] && CMDS="$PRE,$CMDS"
-(cd /mnt/c && "$ROOT/Scripts/unreal-lock.sh" "${HOLDER:-treetest-$SCEN}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-treetest-$SCEN}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended" >/dev/null 2>&1)
 F=$ROOT/Saved/Logs/$LOG
 grep -a "LogLeafline" "$F" | grep -a -v "Wind: EWindPhase" | grep -a -E "Day [0-9]+ starts|all workers home|Day [0-9]+ cuts|TreeReport|Tree saved|Tree:|Colony loaded|Colony moves|Move card|milestone|AutoPlay:|Bird: day|Bird: pass|knocked off by the bird|rescued|Migrated|Wind for day|Trails: loaded|LeafSet:|Leaf.Strip|Leaf.Move|One tree|not ended|Error|Warning" | sed 's/^.*LogLeafline: //' | cut -c1-230

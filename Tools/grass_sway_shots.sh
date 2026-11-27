@@ -2,10 +2,10 @@
 # Grass sway: the same cross-wind view (the day-1 wind of seed 15161 blows toward yaw 57) at calm, then in a gust (Leaf.Gust), seed 15161, RefShot slot, HUD hidden.
 # Usage: ROOT=<tree> Tools/grass_sway_shots.sh <label>   -> Saved/RefShots/<label>-calm-1/2.png, <label>-gust-1/2/3.png
 set -u
-ROOT=${ROOT:-/mnt/d/UnrealProjects/AntTreeGame}
-MAIN=/mnt/d/UnrealProjects/AntTreeGame
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
 LABEL=${1:?usage: grass_sway_shots.sh <label>}
-WINROOT=$(wslpath -w "$ROOT")
+WINROOT=$(cygpath -w "$ROOT")
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots
 LOG=$ROOT/Saved/Logs/GrassSway.log
@@ -24,7 +24,9 @@ for s in "${STEPS[@]}"; do
 done
 MARK=$(mktemp -p "${TMPDIR:-/tmp}" grasssway.XXXX)
 sleep 1
-(cd /mnt/c && timeout 300 "$MAIN/Scripts/unreal-lock.sh" grass-sway -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" GrassSway.log "$CMDS" "-LeafSlot=RefShot" >/dev/null 2>&1)
+# The space after RefShot is needed: RunGame.bat splits an unquoted -LeafSlot=X at "=" (and the game then uses the owner's slot).
+# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
+(MSYS_NO_PATHCONV=1 timeout 300 "$HERE/Scripts/unreal-lock.sh" grass-sway -- cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" GrassSway.log "$CMDS" "-LeafSlot=RefShot " >/dev/null 2>&1)
 i=0
 for f in $(find "$SHOTDIR" -name '*.png' -newer "$MARK" | sort); do
 	[ $i -ge ${#VIEWS[@]} ] && break
