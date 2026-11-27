@@ -83,8 +83,9 @@ struct FBirdTuning
 	/** P4, the bird hunts where the colony worked (Leaf.Tune bird bHuntOldLines): it watches the boughs of yesterday's lines
 	 *  (saved at day end) and of today's once they are laid, one group of them per swoop, and circles beside that group.
 	 *  Its target is a laden ant in that area; ants elsewhere are picked only while no laden ant is in the area at all.
-	 *  With no lines to watch (a new tree, a day after no lines) it hunts the whole crown, as with the switch off. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntOldLines = false;
+	 *  With no lines to watch (a new tree, a day after no lines) it hunts the whole crown, as with the switch off. On since
+	 *  27 Nov (auto20hold: haul +0.7 %, 11 pieces knocked off against 12, every day ended, no rescue). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntOldLines = true;
 	/** An ant this close (cm) to the bark of a watched bough or one of its twigs is in the bird's area. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntAreaMargin = 500.f;
 	/** Watched boughs whose middles lie within this distance (cm) of the swoop's focus bough form one area. */
@@ -96,8 +97,9 @@ struct FBirdTuning
 	 *  MinDiveAngle degrees above the horizon are raised to it (same compass direction) before the wood check, so bark that
 	 *  faces down more than about 81 - MinDiveAngle degrees (a way in must leave the bark at 81 degrees or less) is covered
 	 *  by its own branch, as is any ant whose raised way in runs into wood. Off: any way in that leaves the bark, also from
-	 *  below, as before 27 Nov. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bDiveFromAbove = false;
+	 *  below, as before 27 Nov. On since 27 Nov with the rest of P4 (the overseer); 40 is the smallest angle in the
+	 *  Leaf.BirdCover sweep with no bark facing down reachable. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bDiveFromAbove = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float MinDiveAngle = 40.f;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
