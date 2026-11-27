@@ -30,6 +30,12 @@ namespace
 
 	/** Leaf.AntLook: -1 = each pawn's DefaultLook. */
 	int32 GAntLookOverride = -1;
+	/** Leaf.AntIdle / Leaf.Tune idle: the idle tuning every ant takes from now on this session (unset: each pawn's own). */
+	TOptional<FAntIdleTuning> GIdleSession;
+	/** Leaf.AntIdle log: platform time until which standing ants log their idle values every 0.25 s. */
+	double GIdleLogUntil = 0.0;
+	bool IdleLogging() { return GIdleLogUntil > 0.0 && FPlatformTime::Seconds() < GIdleLogUntil; }
+	float IdleRad(float Deg) { return FMath::DegreesToRadians(Deg); }
 
 	UStaticMeshComponent* MakePart(AAntPawn* Owner, USceneComponent* Parent, const TCHAR* Name, UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale)
 	{
@@ -103,6 +109,11 @@ void AAntPawn::BeginPlay()
 	{
 		AntMesh = WithNeck;
 	}
+	// P7: SM_Ant3 is SM_Ant2 with longer antennae (Tools/blender/make_ant.py); ApplyLook puts it on only with M_Ant3.
+	AntMeshLong = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Leafline/Meshes/SM_Ant3.SM_Ant3"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (GIdleSession.IsSet()) Idle = GIdleSession.GetValue();
+	IdleRand.Initialize(int32(GetUniqueID() * 7919u + 17u));
+	IdlePhase = IdleRand.FRandRange(0.f, 2.f * PI);
 
 	if (AntMesh)
 	{
@@ -126,6 +137,8 @@ void AAntPawn::BeginPlay()
 void AAntPawn::ApplyLook(int32 Look)
 {
 	if (!AntMesh) return;
+	AppliedLook = Look;
+	bIdleMaterial = false;
 	if (!AntMaterial2 && Look > 0)
 	{
 		AntMaterial2 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Ant2.M_Ant2"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -138,8 +151,29 @@ void AAntPawn::ApplyLook(int32 Look)
 	}
 	if (Look > 0 && AntMaterial2)
 	{
+		// P7: the idle ant wears M_Ant3 (M_Ant2 plus the idle offset, Tools/materials/ant_idle.hlsl) once it exists.
+		UMaterialInterface* LookMaterial = AntMaterial2;
+		if (Idle.bIdle)
+		{
+			if (!AntMaterial3 && !bTriedMaterial3)
+			{
+				bTriedMaterial3 = true;
+				AntMaterial3 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Ant3.M_Ant3"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+				static bool bLogged3 = false;
+				if (!AntMaterial3 && !bLogged3)
+				{
+					bLogged3 = true;
+					UE_LOG(LogLeafline, Log, TEXT("AntIdle: M_Ant3 not found, the ant keeps M_Ant2 and SM_Ant2 (the idle pose is computed, not drawn)"));
+				}
+			}
+			if (AntMaterial3)
+			{
+				LookMaterial = AntMaterial3;
+				bIdleMaterial = true;
+			}
+		}
 		const FAntLookTuning& T = Look == 2 ? LookB : LookA;
-		BodyMID = UMaterialInstanceDynamic::Create(AntMaterial2, this);
+		BodyMID = UMaterialInstanceDynamic::Create(LookMaterial, this);
 		BodyMID->SetVectorParameterValue(TEXT("HeadThoraxColor"), T.HeadThoraxColor);
 		BodyMID->SetVectorParameterValue(TEXT("GasterColor"), T.GasterColor);
 		BodyMID->SetVectorParameterValue(TEXT("LegColor"), T.LegColor);
@@ -152,7 +186,10 @@ void AAntPawn::ApplyLook(int32 Look)
 		BodyMID = UMaterialInstanceDynamic::Create(AntMaterial, this);
 		BodyMID->SetVectorParameterValue(TEXT("BodyColor"), BodyColor);
 	}
-	else if (BasicMaterial)
+	// The long antennae only together with the idle material, so without M_Ant3 the ant is exactly today's.
+	UStaticMesh* WantMesh = (bIdleMaterial && Idle.bLongAntennae && AntMeshLong) ? AntMeshLong.Get() : AntMesh.Get();
+	if (Body->GetStaticMesh() != WantMesh) Body->SetStaticMesh(WantMesh);
+	if (!(Look > 0 && AntMaterial2) && !AntMaterial && BasicMaterial)
 	{
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BasicMaterial, this);
 		MID->SetVectorParameterValue(TEXT("Color"), BodyColor);
@@ -164,6 +201,262 @@ void AAntPawn::ApplyLook(int32 Look)
 		BodyMID->SetScalarParameterValue(TEXT("GaitPhase"), GaitPhase);
 		BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 		Body->SetMaterial(0, BodyMID);
+		bIdleZeroPushed = false;
+		PushIdle();
+	}
+}
+
+bool AAntPawn::HasLongAntennaMesh() const
+{
+	return AntMeshLong && Body && Body->GetStaticMesh() == AntMeshLong;
+}
+
+void AAntPawn::RefreshIdleAssets()
+{
+	ApplyLook(AppliedLook >= 0 ? AppliedLook : (GAntLookOverride >= 0 ? GAntLookOverride : DefaultLook));
+}
+
+void AAntPawn::ShareIdleTuning(const AAntPawn* From)
+{
+	if (!From) return;
+	GIdleSession = From->Idle;
+	UWorld* World = From->GetWorld();
+	if (!World) return;
+	for (TActorIterator<AAntPawn> It(World); It; ++It)
+	{
+		if (*It != From) It->Idle = From->Idle;
+		It->RefreshIdleAssets();
+	}
+}
+
+FString AAntPawn::IdleWho() const
+{
+	if (IsPlayerControlled()) return FString::Printf(TEXT("worker %d (controlled)"), WorkerIndex);
+	if (bRecruit) return FString::Printf(TEXT("recruit %s"), *GetName());
+	if (WorkerIndex != INDEX_NONE) return FString::Printf(TEXT("worker %d"), WorkerIndex);
+	return GetName();
+}
+
+void AAntPawn::PushIdle()
+{
+	if (!bIdleMaterial || !BodyMID) return;
+	const bool bZero = IdleAntL.IsZero() && IdleAntR.IsZero() && IdleHead.IsZero() && IdleLeg.IsZero();
+	if (bZero && bIdleZeroPushed) return;
+	auto Col = [](const FVector& V) { return FLinearColor(float(V.X), float(V.Y), float(V.Z), 0.f); };
+	BodyMID->SetVectorParameterValue(TEXT("IdleAntL"), Col(IdleAntL));
+	BodyMID->SetVectorParameterValue(TEXT("IdleAntR"), Col(IdleAntR));
+	BodyMID->SetVectorParameterValue(TEXT("IdleHead"), Col(IdleHead));
+	BodyMID->SetVectorParameterValue(TEXT("IdleLeg"), Col(IdleLeg));
+	bIdleZeroPushed = bZero;
+}
+
+void AAntPawn::StartIdleEvent()
+{
+	const FAntIdleTuning& T = Idle;
+	IdleNextEvent = IdleClock + IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+	// A piece in the jaws: no grooming and no head turn (the piece hangs from the mandibles); the antennae still work.
+	if (IsCarrying()) return;
+	IdleEventTime = 0.f;
+	const bool bLog = IsPlayerControlled() || IdleLogging();
+	if (IdleRand.FRand() < T.GroomShare)
+	{
+		IdleEvent = IdleRand.FRand() < 0.5f ? 1 : 2;
+		if (bLog) UE_LOG(LogLeafline, Log, TEXT("Ant idle: %s grooms its %s antenna"), *IdleWho(), IdleEvent == 1 ? TEXT("left") : TEXT("right"));
+		return;
+	}
+	IdleEvent = 3;
+	const FTransform Xf = GetActorTransform();
+	const FVector HeadPos = Xf.TransformPosition(FVector(6.f, 0.f, 4.5f));
+	FVector Target = FVector::ZeroVector;
+	FString What = TEXT("nothing in reach");
+	bool bFound = false;
+	if (ATreeActor* Tree = GetTree())
+	{
+		const int32 Leaf = Tree->FindLeafNear(HeadPos, T.LookRadius);
+		if (Leaf != INDEX_NONE)
+		{
+			const FTreeLeaf& L = Tree->GetLeaves().Get(Leaf);
+			Target = L.Point(L.Length * 0.35f, 0.f);
+			What = FString::Printf(TEXT("leaf %d"), Leaf);
+			bFound = true;
+		}
+	}
+	ATrailNetwork* Trails = bFound ? nullptr : GetTrails();
+	if (Trails)
+	{
+		int32 Path = INDEX_NONE;
+		int32 Index = INDEX_NONE;
+		if (Trails->FindRideStart(HeadPos, T.LookRadius, Xf.GetUnitAxis(EAxis::X), Path, Index, PathIndex))
+		{
+			const FVector P = Trails->GetPoints(Path)[Index].Pos;
+			const FVector Feet = Movement ? Movement->GetSurfacePosition() : GetActorLocation();
+			if (FVector::DistSquared(P, Feet) > 25.0 * 25.0)
+			{
+				Target = P;
+				What = FString::Printf(TEXT("trail %d"), Path);
+				bFound = true;
+			}
+		}
+	}
+	const float MaxYaw = IdleRad(T.TurnMaxYawDeg);
+	const float MaxPitch = IdleRad(T.TurnMaxPitchDeg);
+	if (bFound)
+	{
+		const FVector Local = Xf.InverseTransformVectorNoScale(Target - HeadPos);
+		IdleTurnYaw = FMath::Clamp(float(FMath::Atan2(Local.Y, Local.X)), -MaxYaw, MaxYaw);
+		IdleTurnPitch = FMath::Clamp(float(FMath::Atan2(-Local.Z, FMath::Max(Local.Size2D(), 1.0))), -MaxPitch, MaxPitch);
+	}
+	else
+	{
+		IdleTurnYaw = (IdleRand.FRand() < 0.5f ? -1.f : 1.f) * IdleRand.FRandRange(0.4f, 0.9f) * MaxYaw;
+		IdleTurnPitch = 0.f;
+	}
+	if (bLog)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Ant idle: %s turns its head %.0f deg %s and %.0f deg %s, toward %s%s"), *IdleWho(),
+			FMath::Abs(FMath::RadiansToDegrees(IdleTurnYaw)), IdleTurnYaw >= 0.f ? TEXT("right") : TEXT("left"),
+			FMath::Abs(FMath::RadiansToDegrees(IdleTurnPitch)), IdleTurnPitch >= 0.f ? TEXT("down") : TEXT("up"), *What,
+			bFound ? *FString::Printf(TEXT(" (%.0f cm)"), FVector::Dist(Target, HeadPos)) : TEXT(""));
+	}
+}
+
+void AAntPawn::UpdateIdle(float Dt)
+{
+	if (!Movement || Dt <= 0.f) return;
+	const FAntIdleTuning& T = Idle;
+	const EAntState S = Movement->GetState();
+	const bool bStateOk = S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Returning || S == EAntState::WalkingHome;
+	const bool bStanding = T.bIdle && bStateOk && !IsCutting() && VanishTime < 0.f && SwingTime < 0.f &&
+		Movement->GetVelocity().SizeSquared() < FMath::Square(double(T.StandSpeed));
+	IdleStand = bStanding ? IdleStand + Dt : 0.f;
+	if (IdleStand >= T.StandDelay) IdleBlend = FMath::Min(1.f, IdleBlend + Dt / FMath::Max(T.FadeInSeconds, 0.01f));
+	else IdleBlend = FMath::Max(0.f, IdleBlend - Dt / FMath::Max(T.FadeOutSeconds, 0.01f));
+
+	if (IdleBlend <= 0.f)
+	{
+		// At rest (walking, cutting, or not yet standing long enough): the next idle starts from the beginning.
+		IdleClock = 0.f;
+		IdleEvent = 0;
+		IdleTapTime[0] = IdleTapTime[1] = -1.f;
+		IdleAntL = IdleAntR = IdleHead = IdleLeg = FVector::ZeroVector;
+	}
+	else
+	{
+		if (IdleClock <= 0.f)
+		{
+			IdleNextEvent = IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+			IdleNextTap[0] = IdleRand.FRandRange(0.2f, FMath::Max(0.2f, T.TapIntervalMax));
+			IdleNextTap[1] = IdleRand.FRandRange(0.2f, FMath::Max(0.2f, T.TapIntervalMax));
+		}
+		IdleClock += Dt;
+
+		// Now and then: groom an antenna or turn the head.
+		if (IdleEvent == 0 && IdleClock >= IdleNextEvent) StartIdleEvent();
+		float Env = 0.f;
+		if (IdleEvent != 0)
+		{
+			IdleEventTime += Dt;
+			const float Dur = IdleEvent == 3 ? T.TurnSeconds : T.GroomSeconds;
+			Env = FMath::SmoothStep(0.f, IdleEvent == 3 ? 0.4f : 0.5f, IdleEventTime) * (1.f - FMath::SmoothStep(Dur - 0.5f, Dur, IdleEventTime));
+			if (IdleEventTime >= Dur)
+			{
+				IdleEvent = 0;
+				Env = 0.f;
+				IdleNextEvent = IdleClock + IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+			}
+		}
+
+		// Antennae: a slow sweep, each on its own phase, and taps on the bark on their own random clocks.
+		const bool bLong = HasLongAntennaMesh();
+		const float TapPitch = IdleRad(bLong ? T.TapPitchDeg : T.TapPitchShortDeg);
+		const float TapFlex = IdleRad(bLong ? T.TapFlexDeg : T.TapFlexShortDeg);
+		const float RestPitch = IdleRad(T.AntennaPitchDeg);
+		const float W = 2.f * PI * T.SweepHz;
+		float Yaw[2], Pitch[2], Flex[2];
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const float Ph = IdlePhase + (i == 0 ? 0.f : 2.1f);
+			Yaw[i] = IdleRad(3.f) + IdleRad(T.SweepYawDeg) * (FMath::Sin(W * IdleClock + Ph) + 0.35f * FMath::Sin(1.7f * W * IdleClock + 1.3f * Ph + 0.5f)) / 1.35f;
+			float Tap = 0.f;
+			if (IdleTapTime[i] >= 0.f)
+			{
+				IdleTapTime[i] += Dt;
+				const float U = IdleTapTime[i] / FMath::Max(T.TapSeconds, 0.05f);
+				if (U >= 1.f)
+				{
+					IdleTapTime[i] = -1.f;
+					IdleNextTap[i] = IdleClock + IdleRand.FRandRange(T.TapIntervalMin, FMath::Max(T.TapIntervalMin, T.TapIntervalMax));
+				}
+				else
+				{
+					Tap = FMath::Square(FMath::Sin(PI * U));
+				}
+			}
+			else if (IdleClock >= IdleNextTap[i])
+			{
+				IdleTapTime[i] = 0.f;
+			}
+			Pitch[i] = RestPitch + Tap * (TapPitch - RestPitch);
+			Flex[i] = Tap * TapFlex;
+		}
+
+		float HeadYaw = 0.f;
+		float HeadPitch = IdleRad(T.HeadPitchDeg);
+		float Leg[2] = { 0.f, 0.f };
+		float Stroke = 0.f;
+		if (IdleEvent == 1 || IdleEvent == 2)
+		{
+			// One foreleg comes up to the face, that antenna bends down to it and the leg strokes along it.
+			const int32 Sd = IdleEvent == 1 ? 0 : 1;
+			const float St = FMath::Sin(2.f * PI * T.StrokeHz * FMath::Max(IdleEventTime - 0.5f, 0.f));
+			Yaw[Sd] = FMath::Lerp(Yaw[Sd], IdleRad(T.GroomAntYawDeg), Env);
+			Pitch[Sd] = FMath::Lerp(Pitch[Sd], IdleRad(T.GroomAntPitchDeg), Env);
+			Flex[Sd] = FMath::Lerp(Flex[Sd], IdleRad(T.GroomAntFlexDeg + T.GroomAntFlexStrokeDeg * St), Env);
+			Leg[Sd] = Env;
+			Stroke = St;
+			HeadYaw = (Sd == 0 ? -1.f : 1.f) * IdleRad(T.GroomHeadYawDeg) * Env; // the ant's left is -Y
+			HeadPitch = FMath::Lerp(HeadPitch, IdleRad(T.GroomHeadPitchDeg), Env);
+		}
+		else if (IdleEvent == 3)
+		{
+			// The head turns to what it looks at; the antennae lean that way too and stop tapping.
+			HeadYaw = IdleTurnYaw * Env;
+			HeadPitch = FMath::Lerp(HeadPitch, IdleTurnPitch, Env);
+			Yaw[1] = FMath::Lerp(Yaw[1], 0.4f * IdleTurnYaw, Env);  // yaw is outward: +Y for the right antenna,
+			Yaw[0] = FMath::Lerp(Yaw[0], -0.4f * IdleTurnYaw, Env); // -Y for the left one
+			for (int32 i = 0; i < 2; ++i)
+			{
+				Pitch[i] = FMath::Lerp(Pitch[i], IdleRad(4.f), Env);
+				Flex[i] = FMath::Lerp(Flex[i], 0.f, Env);
+			}
+		}
+		if (IsCarrying())
+		{
+			// The piece hangs from the mandibles, so the head stays put (and no foreleg comes up).
+			HeadYaw = HeadPitch = 0.f;
+			Leg[0] = Leg[1] = 0.f;
+			Stroke = 0.f;
+		}
+		const float Bl = IdleBlend;
+		IdleAntL = FVector(Yaw[0], Pitch[0], Flex[0]) * Bl;
+		IdleAntR = FVector(Yaw[1], Pitch[1], Flex[1]) * Bl;
+		IdleHead = FVector(HeadYaw, HeadPitch, 0.f) * Bl;
+		IdleLeg = FVector(Leg[0] * Bl, Leg[1] * Bl, (Leg[0] > 0.f || Leg[1] > 0.f) ? Stroke : 0.f);
+	}
+	PushIdle();
+
+	if (IdleLogging() && (IsPlayerControlled() || IdleStand > 0.f || IdleBlend > 0.f))
+	{
+		IdleLogTimer -= Dt;
+		if (IdleLogTimer <= 0.f)
+		{
+			IdleLogTimer = 0.25f;
+			static const TCHAR* EventNames[] = { TEXT("none"), TEXT("groomL"), TEXT("groomR"), TEXT("turn") };
+			UE_LOG(LogLeafline, Log, TEXT("AntIdle trace: %s stand=%.2f blend=%.2f clock=%.2f event=%s/%.2f antL=(%.3f,%.3f,%.3f) antR=(%.3f,%.3f,%.3f) head=(%.3f,%.3f) leg=(%.2f,%.2f,%.2f) drawn=%d mesh=%s"),
+				*IdleWho(), IdleStand, IdleBlend, IdleClock, EventNames[FMath::Min<int32>(IdleEvent, 3)], IdleEvent ? IdleEventTime : 0.f,
+				IdleAntL.X, IdleAntL.Y, IdleAntL.Z, IdleAntR.X, IdleAntR.Y, IdleAntR.Z, IdleHead.X, IdleHead.Y,
+				IdleLeg.X, IdleLeg.Y, IdleLeg.Z, bIdleMaterial ? 1 : 0, Body && Body->GetStaticMesh() ? *Body->GetStaticMesh()->GetName() : TEXT("none"));
+		}
 	}
 }
 
@@ -190,6 +483,87 @@ namespace
 				}
 			}
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.AntLook %d on %d ants"), GAntLookOverride, Count);
+		}));
+
+	/** The ant whose Idle the command edits: the controlled one, else any. */
+	AAntPawn* IdleTemplate(UWorld* World)
+	{
+		if (!World) return nullptr;
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (AAntPawn* Ant = Cast<AAntPawn>(PC->GetPawn())) return Ant;
+		}
+		TActorIterator<AAntPawn> It(World);
+		return It ? *It : nullptr;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdAntIdle(
+		TEXT("Leaf.AntIdle"),
+		TEXT("Leaf.AntIdle [0|1 | long 0|1 | log [seconds] | spawn [n]]: the idle ant (P7) on every ant: 1 on, 0 off (M_Ant2 and SM_Ant2 as before); long 0|1 the longer antennae of SM_Ant3; log: standing ants log their idle values every 0.25 s (default 20 s); spawn: n ants standing at the nest, unpossessed (test stand-ins for waiting ants). No argument logs the state."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			AAntPawn* From = IdleTemplate(World);
+			if (Args.Num() >= 1 && Args[0].Equals(TEXT("log"), ESearchCase::IgnoreCase))
+			{
+				const float Seconds = Args.Num() > 1 ? FMath::Max(1.f, FCString::Atof(*Args[1])) : 20.f;
+				GIdleLogUntil = FPlatformTime::Seconds() + Seconds;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle log: %.0f s"), Seconds);
+				return;
+			}
+			if (Args.Num() >= 1 && Args[0].Equals(TEXT("spawn"), ESearchCase::IgnoreCase))
+			{
+				ADayDirector* Director = ADayDirector::Get(World);
+				ATreeActor* Tree = ATreeActor::Get(World);
+				if (!World || !Tree) return;
+				const int32 N = Args.Num() > 1 ? FMath::Clamp(FCString::Atoi(*Args[1]), 1, 8) : 2;
+				const FTransform NestXf = Tree->GetNestTransform(0);
+				UClass* Class = Director && Director->WorkerClass ? *Director->WorkerClass : AAntPawn::StaticClass();
+				for (int32 i = 0; i < N; ++i)
+				{
+					// On the mound beside the entrance, facing out toward the trunk side (+X of the nest), spread sideways.
+					const FVector Local(18.0 + 6.0 * (i % 2), (i - 0.5 * (N - 1)) * 16.0, 40.0);
+					FActorSpawnParameters Params;
+					Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					Params.ObjectFlags |= RF_Transient;
+					AAntPawn* Ant = World->SpawnActor<AAntPawn>(Class, FTransform(NestXf.GetRotation(), NestXf.TransformPosition(Local)), Params);
+					if (Ant && Ant->GetAntMovement())
+					{
+						Ant->GetAntMovement()->TeleportTo(NestXf.TransformPosition(Local), NestXf.GetUnitAxis(EAxis::X));
+					}
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle spawn: %d ants standing at the nest"), N);
+				return;
+			}
+			if (Args.Num() >= 1 && From)
+			{
+				FAntIdleTuning T = From->Idle;
+				if (Args[0].Equals(TEXT("long"), ESearchCase::IgnoreCase))
+				{
+					T.bLongAntennae = Args.Num() < 2 || FCString::Atoi(*Args[1]) != 0;
+				}
+				else
+				{
+					T.bIdle = FCString::Atoi(*Args[0]) != 0;
+				}
+				From->Idle = T;
+				AAntPawn::ShareIdleTuning(From);
+			}
+			int32 Count = 0;
+			int32 Drawn = 0;
+			int32 Long = 0;
+			int32 Idling = 0;
+			if (World)
+			{
+				for (TActorIterator<AAntPawn> It(World); It; ++It)
+				{
+					++Count;
+					Drawn += It->IsIdleDrawn() ? 1 : 0;
+					Idling += It->GetIdleBlend() > 0.f ? 1 : 0;
+					Long += It->HasLongAntennaMesh() ? 1 : 0;
+				}
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle: %s, long antennae %s; %d ants, %d wear M_Ant3 (%d with SM_Ant3), %d idling now"),
+				From && From->Idle.bIdle ? TEXT("on") : TEXT("off"), From && From->Idle.bLongAntennae ? TEXT("on") : TEXT("off"), Count, Drawn, Long, Idling);
 		}));
 }
 
@@ -319,6 +693,8 @@ void AAntPawn::PushVisuals()
 		BodyMID->SetScalarParameterValue(TEXT("GaitPhase"), GaitPhase);
 		BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 	}
+	// Idle at the frame's real time step (purely visual, like the push itself).
+	if (bSimDriven && GetWorld()) UpdateIdle(GetWorld()->GetDeltaSeconds());
 	UpdateSounds();
 }
 
@@ -380,6 +756,8 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 			BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 		}
 	}
+	// Idle (P7), once per frame: here for ants on their own tick, in PushVisuals for those on the line system's clock.
+	if (bVisuals && !bSimDriven) UpdateIdle(DeltaSeconds);
 
 	// Recruits answer to the line system, which watches their progress itself.
 	if (bRecruit) return;
@@ -829,10 +1207,19 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();
+		// Nothing left to ride at a trail's very end (under 50 cm along it): holding F there started and finished a ride
+		// every frame (two state changes a frame in the log).
+		double Left = 0.0;
 		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
 		{
-			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding);
-			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d"), *GetName(), Path, Index, Trails->GetPoints(Path).Num());
+			const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
+			for (int32 i = Index + 1; i < Pts.Num() && Left < 50.0; ++i) Left += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+		}
+		if (Left >= 50.0)
+		{
+			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
+				Movement->IsRideRampOn() ? TEXT(" (speeding up)") : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -1047,6 +1434,10 @@ void AAntPawn::DropCarried()
 	ReattachFragment();
 	ClearFragment();
 	LastCut = FAntCutRecord(); // dropping makes no line; the next cut is the one a send-home builds from
+	if (!bRecruit)
+	{
+		if (ADayDirector* D = GetDirector()) D->OnScoutDroppedPiece(this);
+	}
 }
 
 void AAntPawn::UpdateSounds()
@@ -1086,13 +1477,45 @@ void AAntPawn::UpdateRecording()
 	ATrailNetwork* Trails = GetTrails();
 	if (PathIndex == INDEX_NONE || !Trails) return;
 	const EAntState State = Movement->GetState();
+	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends.
+	if (State == EAntState::Riding && RideLaid < 0)
+	{
+		RideLaid = 0;
+		RideLaidLength = 0.0;
+	}
+	else if (State != EAntState::Riding && RideLaid >= 0)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("%s: laid %d points of its own trail while riding, %.1f m (%.1f cm apart)"), *GetName(), RideLaid,
+			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
+		RideLaid = -1;
+	}
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
 	const FVector P = Movement->GetSurfacePosition();
 	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
 	{
+		// A fast ride (up to RideTopSpeed, P6) covers more than one spacing a frame: fill in points projected onto the bark,
+		// so the trail it lays is as dense as before. Ramped rides only, and only for a gap a ride makes (not a teleport).
+		const double Gap = FVector::Dist(P, LastRecordPos);
+		const int32 Fill = State == EAntState::Riding && Movement->IsRideRampOn() && Gap < Spacing * 10.0 && Trails->GetPoints(PathIndex).Num() > 0
+			? FMath::FloorToInt(Gap / Spacing) - 1 : 0;
+		const ATreeActor* Tree = Fill > 0 ? GetTree() : nullptr;
+		for (int32 k = 1; Tree && k <= Fill; ++k)
+		{
+			FVector Q = FMath::Lerp(LastRecordPos, P, double(k) / (Fill + 1)), N;
+			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight))
+			{
+				Trails->AddPoint(PathIndex, Q, N);
+				if (RideLaid >= 0) ++RideLaid;
+			}
+		}
 		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
+		if (RideLaid >= 0)
+		{
+			++RideLaid;
+			RideLaidLength += Gap;
+		}
 		LastRecordPos = P;
 	}
 }
@@ -1108,7 +1531,19 @@ void AAntPawn::StartReturn()
 	const ATreeActor* Tree = GetTree();
 	// The follower walks the straight line and projects onto the nearest bark: a jump is only taken where it stays on it.
 	auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree && Tree->StaysOnBark(A, B); };
-	Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	const ADayDirector* Dir = GetDirector();
+	if (Dir && Tree && Dir->Tuning.bShortLines)
+	{
+		// Short routes (P2): home the way its line goes, without the loops and side trips.
+		FShortRouteRules Rules;
+		Rules.Reach = Dir->Tuning.ShortcutReach;
+		Rules.Detour = Dir->Tuning.ShortcutDetour;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+	}
+	else
+	{
+		Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	}
 	const TArray<FTrailPoint>& Own = Trails->GetPoints(PathIndex);
 	auto Length = [](const TArray<FTrailPoint>& Pts)
 	{

@@ -146,8 +146,26 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	L.CutBranch = C.Branch;
 	L.Template = C.Size;
 	const ATreeActor* T = Tree;
-	Trails->BuildReturnRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f,
-		[T](const FVector& A, const FVector& B) { return T->StaysOnBark(A, B); }, L.Route);
+	auto CanCross = [T](const FVector& A, const FVector& B) { return T->StaysOnBark(A, B); };
+	const bool bShort = Director && Director->Tuning.bShortLines;
+	if (bShort)
+	{
+		// Short routes (P2): the scout's walk without its loops and side trips. The loops-only route is built too, for the log.
+		FShortRouteRules Rules;
+		Rules.Reach = Director->Tuning.ShortcutReach;
+		Rules.Detour = Director->Tuning.ShortcutDetour;
+		FShortRouteStats S;
+		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, Tree->GetField(), Rules, L.Route, &S);
+		TArray<FTrailPoint> LoopsOnly;
+		Trails->BuildReturnRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, LoopsOnly);
+		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, loops cut %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; %d steps tested%s, %d rejected; %.1f ms)"),
+			L.Number, S.Walked / 100.0, RouteLength(LoopsOnly) / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.Tests,
+			S.bCapped ? TEXT(", capped") : TEXT(""), S.Rejected, S.Ms);
+	}
+	else
+	{
+		Trails->BuildReturnRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, L.Route);
+	}
 	if (L.Route.Num() < 2)
 	{
 		UE_LOG(LogLeafline, Warning, TEXT("Line: no route home from worker %d's cut (leaf %d); no line"), L.Worker, C.Leaf);
@@ -217,6 +235,8 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
 		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
+	// The short route gets a trail of its own where it leaves the drawn trails (its straight steps), in the line's colour.
+	if (bShort) Trails->AddRoutePath(Added.Route);
 	bGlowDirty = true;
 	PreviewCache.Reset();
 }
@@ -740,7 +760,8 @@ void ALineSystem::UpdateRecruit(int32 Index, float Dt)
 				const int32 LineIdx = R.Line;
 				if (Director) Director->CreditHaul(Value, true);
 				RecordDelivery(Nest ? Nest->GetActorLocation() : M->GetSurfacePosition(), Value, LineIdx);
-				UE_LOG(LogLeafline, Log, TEXT("Recruit %d home with %.1f from line %d"), Index, Value, Lines.IsValidIndex(LineIdx) ? Lines[LineIdx].Number : 0);
+				UE_LOG(LogLeafline, Log, TEXT("Recruit %d home with %.1f from line %d after %.0f s out"), Index, Value,
+					Lines.IsValidIndex(LineIdx) ? Lines[LineIdx].Number : 0, SimTime - R.OutSince);
 				FinishTrip(Index, true);
 			}
 			else
