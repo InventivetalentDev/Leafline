@@ -27,15 +27,18 @@ Read in this order before doing anything:
 
 ## Environment
 
-- Agents run in WSL. The engine and editor run on Windows at `C:\Program Files\Epic Games\UE_5.8`. The project is `D:\UnrealProjects\AntTreeGame` (`/mnt/d/UnrealProjects/AntTreeGame`).
-- Toolchain: Visual Studio 2022 Build Tools, MSVC 14.44. Windows programs are reachable through `cmd.exe /c`.
-- Git, Git LFS and an authenticated `gh` are available in WSL.
+- Agents run natively on Windows (T3 Code, since 27 Nov); shells are Git Bash or PowerShell. The engine and editor are at `C:\Program Files\Epic Games\UE_5.8`. The project is `D:\UnrealProjects\AntTreeGame` (`D:/UnrealProjects/AntTreeGame` or `/d/UnrealProjects/AntTreeGame` in Git Bash). Worktrees live elsewhere; the scripts work on the checkout they are in.
+- The `.sh` scripts need Git Bash. In PowerShell, plain `bash` is WSL's launcher: call `& 'C:\Program Files\Git\bin\bash.exe' Scripts/unreal-lock.sh ...` instead.
+- Git Bash rewrites arguments that look like paths when it starts a Windows program: `/c` becomes `C:/`, `/FI` a path. At the prompt write `cmd //c ...`. Scripts set `MSYS_NO_PATHCONV=1` and write `cmd.exe /c` (with that variable set, `//c` reaches cmd unchanged and opens an interactive cmd that waits). `cygpath -w` and `cygpath -m` convert paths.
+- Python: `python3` is the Microsoft Store stub. Use `py -3` for the standard library, `uv run --with numpy python` (or `--with pillow`) when a package is needed. Windows Python is slow to start (about 0.2 s), so scripts do plain arithmetic in awk.
+- Toolchain: Visual Studio 2022 Build Tools, MSVC 14.44.
+- Git, Git LFS and an authenticated `gh` are available in Git Bash.
 - Drive D: is nearly full (57 GB free on 2026-11-12). Check free space before packaging.
 - Commit messages end with the attribution lines given in the session reminder.
 
 ## Building
 
-Create these two scripts in M0; always call them rather than passing quoted Windows paths through bash, which breaks the quoting.
+Create these two scripts in M0; always call them rather than passing quoted Windows paths through a shell and `cmd /c`, which breaks the quoting.
 
 `Scripts/build_editor.bat` (editor must be closed):
 ```
@@ -47,13 +50,13 @@ Create these two scripts in M0; always call them rather than passing quoted Wind
 "C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="D:\UnrealProjects\AntTreeGame\AntTreeGame.uproject" -platform=Win64 -clientconfig=Development -build -cook -stage -pak -prereqs -archive -archivedirectory="D:\UnrealProjects\AntTreeGame\Build" -noP4 -unattended -utf8output -WaitForUATMutex
 ```
 
-Run with `cmd.exe /c "D:\UnrealProjects\AntTreeGame\Scripts\build_editor.bat"`.
+Run from Git Bash with `cmd //c 'D:\UnrealProjects\AntTreeGame\Scripts\build_editor.bat'`.
 
-Builds, packaging and standalone runs go through the machine-wide lock wrapper (`docs/tools.md`): `Scripts/unreal-lock.sh <holder> -- cmd.exe /c "D:\UnrealProjects\AntTreeGame\Scripts\build_editor.bat"`. Check `Scripts/unreal-lock.sh --status` before launching the editor. `Scripts/RunGame.bat` starts the game standalone without packaging.
+Builds, packaging and standalone runs go through the machine-wide lock wrapper (`docs/tools.md`), in Git Bash: `Scripts/unreal-lock.sh <holder> -- cmd //c 'D:\UnrealProjects\AntTreeGame\Scripts\build_editor.bat'`. Check `Scripts/unreal-lock.sh --status` before launching the editor. `Scripts/RunGame.bat` starts the game standalone without packaging.
 
-Launch the editor detached, from `/mnt/c`, with the Bash tool's `run_in_background` (the command blocks until the editor exits). Keep `-ModelContextProtocolStartServer`: the plugin does not auto-start its server by default. Then wait for `Starting MCP server on port 8000` in `Saved/Logs/AntTreeGame.log`; unreal-mcp reconnects by itself.
+Launch the editor detached, from Git Bash, with the Bash tool's `run_in_background` (the call can stay open until the editor exits). Keep `-ModelContextProtocolStartServer`: the plugin does not auto-start its server by default. Then wait for `Starting MCP server on port 8000` in `Saved/Logs/AntTreeGame.log`; unreal-mcp reconnects by itself.
 ```
-cmd.exe /c start "" "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "D:\UnrealProjects\AntTreeGame\AntTreeGame.uproject" -ModelContextProtocolStartServer
+cmd //c start "" "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "D:\UnrealProjects\AntTreeGame\AntTreeGame.uproject" -ModelContextProtocolStartServer
 ```
 
 Closing the editor (only when the owner says so, or has said it is fine):

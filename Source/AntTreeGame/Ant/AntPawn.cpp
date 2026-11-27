@@ -25,8 +25,17 @@
 
 namespace
 {
+	constexpr float CleanCutValueMultiplier = 1.15f;
+	constexpr double CleanCutFlashSeconds = 0.30;
+
 	/** Leaf.AntLook: -1 = each pawn's DefaultLook. */
 	int32 GAntLookOverride = -1;
+	/** Leaf.AntIdle / Leaf.Tune idle: the idle tuning every ant takes from now on this session (unset: each pawn's own). */
+	TOptional<FAntIdleTuning> GIdleSession;
+	/** Leaf.AntIdle log: platform time until which standing ants log their idle values every 0.25 s. */
+	double GIdleLogUntil = 0.0;
+	bool IdleLogging() { return GIdleLogUntil > 0.0 && FPlatformTime::Seconds() < GIdleLogUntil; }
+	float IdleRad(float Deg) { return FMath::DegreesToRadians(Deg); }
 
 	UStaticMeshComponent* MakePart(AAntPawn* Owner, USceneComponent* Parent, const TCHAR* Name, UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale)
 	{
@@ -100,6 +109,11 @@ void AAntPawn::BeginPlay()
 	{
 		AntMesh = WithNeck;
 	}
+	// P7: SM_Ant3 is SM_Ant2 with longer antennae (Tools/blender/make_ant.py); ApplyLook puts it on only with M_Ant3.
+	AntMeshLong = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Leafline/Meshes/SM_Ant3.SM_Ant3"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (GIdleSession.IsSet()) Idle = GIdleSession.GetValue();
+	IdleRand.Initialize(int32(GetUniqueID() * 7919u + 17u));
+	IdlePhase = IdleRand.FRandRange(0.f, 2.f * PI);
 
 	if (AntMesh)
 	{
@@ -123,6 +137,8 @@ void AAntPawn::BeginPlay()
 void AAntPawn::ApplyLook(int32 Look)
 {
 	if (!AntMesh) return;
+	AppliedLook = Look;
+	bIdleMaterial = false;
 	if (!AntMaterial2 && Look > 0)
 	{
 		AntMaterial2 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Ant2.M_Ant2"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -135,8 +151,29 @@ void AAntPawn::ApplyLook(int32 Look)
 	}
 	if (Look > 0 && AntMaterial2)
 	{
+		// P7: the idle ant wears M_Ant3 (M_Ant2 plus the idle offset, Tools/materials/ant_idle.hlsl) once it exists.
+		UMaterialInterface* LookMaterial = AntMaterial2;
+		if (Idle.bIdle)
+		{
+			if (!AntMaterial3 && !bTriedMaterial3)
+			{
+				bTriedMaterial3 = true;
+				AntMaterial3 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Ant3.M_Ant3"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+				static bool bLogged3 = false;
+				if (!AntMaterial3 && !bLogged3)
+				{
+					bLogged3 = true;
+					UE_LOG(LogLeafline, Log, TEXT("AntIdle: M_Ant3 not found, the ant keeps M_Ant2 and SM_Ant2 (the idle pose is computed, not drawn)"));
+				}
+			}
+			if (AntMaterial3)
+			{
+				LookMaterial = AntMaterial3;
+				bIdleMaterial = true;
+			}
+		}
 		const FAntLookTuning& T = Look == 2 ? LookB : LookA;
-		BodyMID = UMaterialInstanceDynamic::Create(AntMaterial2, this);
+		BodyMID = UMaterialInstanceDynamic::Create(LookMaterial, this);
 		BodyMID->SetVectorParameterValue(TEXT("HeadThoraxColor"), T.HeadThoraxColor);
 		BodyMID->SetVectorParameterValue(TEXT("GasterColor"), T.GasterColor);
 		BodyMID->SetVectorParameterValue(TEXT("LegColor"), T.LegColor);
@@ -149,7 +186,10 @@ void AAntPawn::ApplyLook(int32 Look)
 		BodyMID = UMaterialInstanceDynamic::Create(AntMaterial, this);
 		BodyMID->SetVectorParameterValue(TEXT("BodyColor"), BodyColor);
 	}
-	else if (BasicMaterial)
+	// The long antennae only together with the idle material, so without M_Ant3 the ant is exactly today's.
+	UStaticMesh* WantMesh = (bIdleMaterial && Idle.bLongAntennae && AntMeshLong) ? AntMeshLong.Get() : AntMesh.Get();
+	if (Body->GetStaticMesh() != WantMesh) Body->SetStaticMesh(WantMesh);
+	if (!(Look > 0 && AntMaterial2) && !AntMaterial && BasicMaterial)
 	{
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BasicMaterial, this);
 		MID->SetVectorParameterValue(TEXT("Color"), BodyColor);
@@ -161,6 +201,262 @@ void AAntPawn::ApplyLook(int32 Look)
 		BodyMID->SetScalarParameterValue(TEXT("GaitPhase"), GaitPhase);
 		BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 		Body->SetMaterial(0, BodyMID);
+		bIdleZeroPushed = false;
+		PushIdle();
+	}
+}
+
+bool AAntPawn::HasLongAntennaMesh() const
+{
+	return AntMeshLong && Body && Body->GetStaticMesh() == AntMeshLong;
+}
+
+void AAntPawn::RefreshIdleAssets()
+{
+	ApplyLook(AppliedLook >= 0 ? AppliedLook : (GAntLookOverride >= 0 ? GAntLookOverride : DefaultLook));
+}
+
+void AAntPawn::ShareIdleTuning(const AAntPawn* From)
+{
+	if (!From) return;
+	GIdleSession = From->Idle;
+	UWorld* World = From->GetWorld();
+	if (!World) return;
+	for (TActorIterator<AAntPawn> It(World); It; ++It)
+	{
+		if (*It != From) It->Idle = From->Idle;
+		It->RefreshIdleAssets();
+	}
+}
+
+FString AAntPawn::IdleWho() const
+{
+	if (IsPlayerControlled()) return FString::Printf(TEXT("worker %d (controlled)"), WorkerIndex);
+	if (bRecruit) return FString::Printf(TEXT("recruit %s"), *GetName());
+	if (WorkerIndex != INDEX_NONE) return FString::Printf(TEXT("worker %d"), WorkerIndex);
+	return GetName();
+}
+
+void AAntPawn::PushIdle()
+{
+	if (!bIdleMaterial || !BodyMID) return;
+	const bool bZero = IdleAntL.IsZero() && IdleAntR.IsZero() && IdleHead.IsZero() && IdleLeg.IsZero();
+	if (bZero && bIdleZeroPushed) return;
+	auto Col = [](const FVector& V) { return FLinearColor(float(V.X), float(V.Y), float(V.Z), 0.f); };
+	BodyMID->SetVectorParameterValue(TEXT("IdleAntL"), Col(IdleAntL));
+	BodyMID->SetVectorParameterValue(TEXT("IdleAntR"), Col(IdleAntR));
+	BodyMID->SetVectorParameterValue(TEXT("IdleHead"), Col(IdleHead));
+	BodyMID->SetVectorParameterValue(TEXT("IdleLeg"), Col(IdleLeg));
+	bIdleZeroPushed = bZero;
+}
+
+void AAntPawn::StartIdleEvent()
+{
+	const FAntIdleTuning& T = Idle;
+	IdleNextEvent = IdleClock + IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+	// A piece in the jaws: no grooming and no head turn (the piece hangs from the mandibles); the antennae still work.
+	if (IsCarrying()) return;
+	IdleEventTime = 0.f;
+	const bool bLog = IsPlayerControlled() || IdleLogging();
+	if (IdleRand.FRand() < T.GroomShare)
+	{
+		IdleEvent = IdleRand.FRand() < 0.5f ? 1 : 2;
+		if (bLog) UE_LOG(LogLeafline, Log, TEXT("Ant idle: %s grooms its %s antenna"), *IdleWho(), IdleEvent == 1 ? TEXT("left") : TEXT("right"));
+		return;
+	}
+	IdleEvent = 3;
+	const FTransform Xf = GetActorTransform();
+	const FVector HeadPos = Xf.TransformPosition(FVector(6.f, 0.f, 4.5f));
+	FVector Target = FVector::ZeroVector;
+	FString What = TEXT("nothing in reach");
+	bool bFound = false;
+	if (ATreeActor* Tree = GetTree())
+	{
+		const int32 Leaf = Tree->FindLeafNear(HeadPos, T.LookRadius);
+		if (Leaf != INDEX_NONE)
+		{
+			const FTreeLeaf& L = Tree->GetLeaves().Get(Leaf);
+			Target = L.Point(L.Length * 0.35f, 0.f);
+			What = FString::Printf(TEXT("leaf %d"), Leaf);
+			bFound = true;
+		}
+	}
+	ATrailNetwork* Trails = bFound ? nullptr : GetTrails();
+	if (Trails)
+	{
+		int32 Path = INDEX_NONE;
+		int32 Index = INDEX_NONE;
+		if (Trails->FindRideStart(HeadPos, T.LookRadius, Xf.GetUnitAxis(EAxis::X), Path, Index, PathIndex))
+		{
+			const FVector P = Trails->GetPoints(Path)[Index].Pos;
+			const FVector Feet = Movement ? Movement->GetSurfacePosition() : GetActorLocation();
+			if (FVector::DistSquared(P, Feet) > 25.0 * 25.0)
+			{
+				Target = P;
+				What = FString::Printf(TEXT("trail %d"), Path);
+				bFound = true;
+			}
+		}
+	}
+	const float MaxYaw = IdleRad(T.TurnMaxYawDeg);
+	const float MaxPitch = IdleRad(T.TurnMaxPitchDeg);
+	if (bFound)
+	{
+		const FVector Local = Xf.InverseTransformVectorNoScale(Target - HeadPos);
+		IdleTurnYaw = FMath::Clamp(float(FMath::Atan2(Local.Y, Local.X)), -MaxYaw, MaxYaw);
+		IdleTurnPitch = FMath::Clamp(float(FMath::Atan2(-Local.Z, FMath::Max(Local.Size2D(), 1.0))), -MaxPitch, MaxPitch);
+	}
+	else
+	{
+		IdleTurnYaw = (IdleRand.FRand() < 0.5f ? -1.f : 1.f) * IdleRand.FRandRange(0.4f, 0.9f) * MaxYaw;
+		IdleTurnPitch = 0.f;
+	}
+	if (bLog)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Ant idle: %s turns its head %.0f deg %s and %.0f deg %s, toward %s%s"), *IdleWho(),
+			FMath::Abs(FMath::RadiansToDegrees(IdleTurnYaw)), IdleTurnYaw >= 0.f ? TEXT("right") : TEXT("left"),
+			FMath::Abs(FMath::RadiansToDegrees(IdleTurnPitch)), IdleTurnPitch >= 0.f ? TEXT("down") : TEXT("up"), *What,
+			bFound ? *FString::Printf(TEXT(" (%.0f cm)"), FVector::Dist(Target, HeadPos)) : TEXT(""));
+	}
+}
+
+void AAntPawn::UpdateIdle(float Dt)
+{
+	if (!Movement || Dt <= 0.f) return;
+	const FAntIdleTuning& T = Idle;
+	const EAntState S = Movement->GetState();
+	const bool bStateOk = S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Returning || S == EAntState::WalkingHome;
+	const bool bStanding = T.bIdle && bStateOk && !IsCutting() && VanishTime < 0.f && SwingTime < 0.f &&
+		Movement->GetVelocity().SizeSquared() < FMath::Square(double(T.StandSpeed));
+	IdleStand = bStanding ? IdleStand + Dt : 0.f;
+	if (IdleStand >= T.StandDelay) IdleBlend = FMath::Min(1.f, IdleBlend + Dt / FMath::Max(T.FadeInSeconds, 0.01f));
+	else IdleBlend = FMath::Max(0.f, IdleBlend - Dt / FMath::Max(T.FadeOutSeconds, 0.01f));
+
+	if (IdleBlend <= 0.f)
+	{
+		// At rest (walking, cutting, or not yet standing long enough): the next idle starts from the beginning.
+		IdleClock = 0.f;
+		IdleEvent = 0;
+		IdleTapTime[0] = IdleTapTime[1] = -1.f;
+		IdleAntL = IdleAntR = IdleHead = IdleLeg = FVector::ZeroVector;
+	}
+	else
+	{
+		if (IdleClock <= 0.f)
+		{
+			IdleNextEvent = IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+			IdleNextTap[0] = IdleRand.FRandRange(0.2f, FMath::Max(0.2f, T.TapIntervalMax));
+			IdleNextTap[1] = IdleRand.FRandRange(0.2f, FMath::Max(0.2f, T.TapIntervalMax));
+		}
+		IdleClock += Dt;
+
+		// Now and then: groom an antenna or turn the head.
+		if (IdleEvent == 0 && IdleClock >= IdleNextEvent) StartIdleEvent();
+		float Env = 0.f;
+		if (IdleEvent != 0)
+		{
+			IdleEventTime += Dt;
+			const float Dur = IdleEvent == 3 ? T.TurnSeconds : T.GroomSeconds;
+			Env = FMath::SmoothStep(0.f, IdleEvent == 3 ? 0.4f : 0.5f, IdleEventTime) * (1.f - FMath::SmoothStep(Dur - 0.5f, Dur, IdleEventTime));
+			if (IdleEventTime >= Dur)
+			{
+				IdleEvent = 0;
+				Env = 0.f;
+				IdleNextEvent = IdleClock + IdleRand.FRandRange(T.EventMinSeconds, FMath::Max(T.EventMinSeconds, T.EventMaxSeconds));
+			}
+		}
+
+		// Antennae: a slow sweep, each on its own phase, and taps on the bark on their own random clocks.
+		const bool bLong = HasLongAntennaMesh();
+		const float TapPitch = IdleRad(bLong ? T.TapPitchDeg : T.TapPitchShortDeg);
+		const float TapFlex = IdleRad(bLong ? T.TapFlexDeg : T.TapFlexShortDeg);
+		const float RestPitch = IdleRad(T.AntennaPitchDeg);
+		const float W = 2.f * PI * T.SweepHz;
+		float Yaw[2], Pitch[2], Flex[2];
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const float Ph = IdlePhase + (i == 0 ? 0.f : 2.1f);
+			Yaw[i] = IdleRad(3.f) + IdleRad(T.SweepYawDeg) * (FMath::Sin(W * IdleClock + Ph) + 0.35f * FMath::Sin(1.7f * W * IdleClock + 1.3f * Ph + 0.5f)) / 1.35f;
+			float Tap = 0.f;
+			if (IdleTapTime[i] >= 0.f)
+			{
+				IdleTapTime[i] += Dt;
+				const float U = IdleTapTime[i] / FMath::Max(T.TapSeconds, 0.05f);
+				if (U >= 1.f)
+				{
+					IdleTapTime[i] = -1.f;
+					IdleNextTap[i] = IdleClock + IdleRand.FRandRange(T.TapIntervalMin, FMath::Max(T.TapIntervalMin, T.TapIntervalMax));
+				}
+				else
+				{
+					Tap = FMath::Square(FMath::Sin(PI * U));
+				}
+			}
+			else if (IdleClock >= IdleNextTap[i])
+			{
+				IdleTapTime[i] = 0.f;
+			}
+			Pitch[i] = RestPitch + Tap * (TapPitch - RestPitch);
+			Flex[i] = Tap * TapFlex;
+		}
+
+		float HeadYaw = 0.f;
+		float HeadPitch = IdleRad(T.HeadPitchDeg);
+		float Leg[2] = { 0.f, 0.f };
+		float Stroke = 0.f;
+		if (IdleEvent == 1 || IdleEvent == 2)
+		{
+			// One foreleg comes up to the face, that antenna bends down to it and the leg strokes along it.
+			const int32 Sd = IdleEvent == 1 ? 0 : 1;
+			const float St = FMath::Sin(2.f * PI * T.StrokeHz * FMath::Max(IdleEventTime - 0.5f, 0.f));
+			Yaw[Sd] = FMath::Lerp(Yaw[Sd], IdleRad(T.GroomAntYawDeg), Env);
+			Pitch[Sd] = FMath::Lerp(Pitch[Sd], IdleRad(T.GroomAntPitchDeg), Env);
+			Flex[Sd] = FMath::Lerp(Flex[Sd], IdleRad(T.GroomAntFlexDeg + T.GroomAntFlexStrokeDeg * St), Env);
+			Leg[Sd] = Env;
+			Stroke = St;
+			HeadYaw = (Sd == 0 ? -1.f : 1.f) * IdleRad(T.GroomHeadYawDeg) * Env; // the ant's left is -Y
+			HeadPitch = FMath::Lerp(HeadPitch, IdleRad(T.GroomHeadPitchDeg), Env);
+		}
+		else if (IdleEvent == 3)
+		{
+			// The head turns to what it looks at; the antennae lean that way too and stop tapping.
+			HeadYaw = IdleTurnYaw * Env;
+			HeadPitch = FMath::Lerp(HeadPitch, IdleTurnPitch, Env);
+			Yaw[1] = FMath::Lerp(Yaw[1], 0.4f * IdleTurnYaw, Env);  // yaw is outward: +Y for the right antenna,
+			Yaw[0] = FMath::Lerp(Yaw[0], -0.4f * IdleTurnYaw, Env); // -Y for the left one
+			for (int32 i = 0; i < 2; ++i)
+			{
+				Pitch[i] = FMath::Lerp(Pitch[i], IdleRad(4.f), Env);
+				Flex[i] = FMath::Lerp(Flex[i], 0.f, Env);
+			}
+		}
+		if (IsCarrying())
+		{
+			// The piece hangs from the mandibles, so the head stays put (and no foreleg comes up).
+			HeadYaw = HeadPitch = 0.f;
+			Leg[0] = Leg[1] = 0.f;
+			Stroke = 0.f;
+		}
+		const float Bl = IdleBlend;
+		IdleAntL = FVector(Yaw[0], Pitch[0], Flex[0]) * Bl;
+		IdleAntR = FVector(Yaw[1], Pitch[1], Flex[1]) * Bl;
+		IdleHead = FVector(HeadYaw, HeadPitch, 0.f) * Bl;
+		IdleLeg = FVector(Leg[0] * Bl, Leg[1] * Bl, (Leg[0] > 0.f || Leg[1] > 0.f) ? Stroke : 0.f);
+	}
+	PushIdle();
+
+	if (IdleLogging() && (IsPlayerControlled() || IdleStand > 0.f || IdleBlend > 0.f))
+	{
+		IdleLogTimer -= Dt;
+		if (IdleLogTimer <= 0.f)
+		{
+			IdleLogTimer = 0.25f;
+			static const TCHAR* EventNames[] = { TEXT("none"), TEXT("groomL"), TEXT("groomR"), TEXT("turn") };
+			UE_LOG(LogLeafline, Log, TEXT("AntIdle trace: %s stand=%.2f blend=%.2f clock=%.2f event=%s/%.2f antL=(%.3f,%.3f,%.3f) antR=(%.3f,%.3f,%.3f) head=(%.3f,%.3f) leg=(%.2f,%.2f,%.2f) drawn=%d mesh=%s"),
+				*IdleWho(), IdleStand, IdleBlend, IdleClock, EventNames[FMath::Min<int32>(IdleEvent, 3)], IdleEvent ? IdleEventTime : 0.f,
+				IdleAntL.X, IdleAntL.Y, IdleAntL.Z, IdleAntR.X, IdleAntR.Y, IdleAntR.Z, IdleHead.X, IdleHead.Y,
+				IdleLeg.X, IdleLeg.Y, IdleLeg.Z, bIdleMaterial ? 1 : 0, Body && Body->GetStaticMesh() ? *Body->GetStaticMesh()->GetName() : TEXT("none"));
+		}
 	}
 }
 
@@ -187,6 +483,87 @@ namespace
 				}
 			}
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.AntLook %d on %d ants"), GAntLookOverride, Count);
+		}));
+
+	/** The ant whose Idle the command edits: the controlled one, else any. */
+	AAntPawn* IdleTemplate(UWorld* World)
+	{
+		if (!World) return nullptr;
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (AAntPawn* Ant = Cast<AAntPawn>(PC->GetPawn())) return Ant;
+		}
+		TActorIterator<AAntPawn> It(World);
+		return It ? *It : nullptr;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdAntIdle(
+		TEXT("Leaf.AntIdle"),
+		TEXT("Leaf.AntIdle [0|1 | long 0|1 | log [seconds] | spawn [n]]: the idle ant (P7) on every ant: 1 on, 0 off (M_Ant2 and SM_Ant2 as before); long 0|1 the longer antennae of SM_Ant3; log: standing ants log their idle values every 0.25 s (default 20 s); spawn: n ants standing at the nest, unpossessed (test stand-ins for waiting ants). No argument logs the state."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			AAntPawn* From = IdleTemplate(World);
+			if (Args.Num() >= 1 && Args[0].Equals(TEXT("log"), ESearchCase::IgnoreCase))
+			{
+				const float Seconds = Args.Num() > 1 ? FMath::Max(1.f, FCString::Atof(*Args[1])) : 20.f;
+				GIdleLogUntil = FPlatformTime::Seconds() + Seconds;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle log: %.0f s"), Seconds);
+				return;
+			}
+			if (Args.Num() >= 1 && Args[0].Equals(TEXT("spawn"), ESearchCase::IgnoreCase))
+			{
+				ADayDirector* Director = ADayDirector::Get(World);
+				ATreeActor* Tree = ATreeActor::Get(World);
+				if (!World || !Tree) return;
+				const int32 N = Args.Num() > 1 ? FMath::Clamp(FCString::Atoi(*Args[1]), 1, 8) : 2;
+				const FTransform NestXf = Tree->GetNestTransform(0);
+				UClass* Class = Director && Director->WorkerClass ? *Director->WorkerClass : AAntPawn::StaticClass();
+				for (int32 i = 0; i < N; ++i)
+				{
+					// On the mound beside the entrance, facing out toward the trunk side (+X of the nest), spread sideways.
+					const FVector Local(18.0 + 6.0 * (i % 2), (i - 0.5 * (N - 1)) * 16.0, 40.0);
+					FActorSpawnParameters Params;
+					Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					Params.ObjectFlags |= RF_Transient;
+					AAntPawn* Ant = World->SpawnActor<AAntPawn>(Class, FTransform(NestXf.GetRotation(), NestXf.TransformPosition(Local)), Params);
+					if (Ant && Ant->GetAntMovement())
+					{
+						Ant->GetAntMovement()->TeleportTo(NestXf.TransformPosition(Local), NestXf.GetUnitAxis(EAxis::X));
+					}
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle spawn: %d ants standing at the nest"), N);
+				return;
+			}
+			if (Args.Num() >= 1 && From)
+			{
+				FAntIdleTuning T = From->Idle;
+				if (Args[0].Equals(TEXT("long"), ESearchCase::IgnoreCase))
+				{
+					T.bLongAntennae = Args.Num() < 2 || FCString::Atoi(*Args[1]) != 0;
+				}
+				else
+				{
+					T.bIdle = FCString::Atoi(*Args[0]) != 0;
+				}
+				From->Idle = T;
+				AAntPawn::ShareIdleTuning(From);
+			}
+			int32 Count = 0;
+			int32 Drawn = 0;
+			int32 Long = 0;
+			int32 Idling = 0;
+			if (World)
+			{
+				for (TActorIterator<AAntPawn> It(World); It; ++It)
+				{
+					++Count;
+					Drawn += It->IsIdleDrawn() ? 1 : 0;
+					Idling += It->GetIdleBlend() > 0.f ? 1 : 0;
+					Long += It->HasLongAntennaMesh() ? 1 : 0;
+				}
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.AntIdle: %s, long antennae %s; %d ants, %d wear M_Ant3 (%d with SM_Ant3), %d idling now"),
+				From && From->Idle.bIdle ? TEXT("on") : TEXT("off"), From && From->Idle.bLongAntennae ? TEXT("on") : TEXT("off"), Count, Drawn, Long, Idling);
 		}));
 }
 
@@ -314,10 +691,12 @@ void AAntPawn::PushVisuals()
 		BodyMID->SetScalarParameterValue(TEXT("GaitPhase"), GaitPhase);
 		BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 	}
+	// Idle at the frame's real time step (purely visual, like the push itself).
+	if (bSimDriven && GetWorld()) UpdateIdle(GetWorld()->GetDeltaSeconds());
 	UpdateSounds();
 }
 
-void AAntPawn::StartAutoCut(int32 Leaf, float Size)
+void AAntPawn::StartAutoCut(int32 Leaf, float Size, float CleanRoll)
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || IsCarrying() || IsCutting()) return;
@@ -325,6 +704,7 @@ void AAntPawn::StartAutoCut(int32 Leaf, float Size)
 	CutSize = 0.f;
 	CutCap = FMath::Max(Size, Cut.MinSize);
 	bAutoCut = true;
+	AutoCutCleanRoll = CleanRoll;
 	if (Movement->GetState() == EAntState::Riding || Movement->GetState() == EAntState::Returning) Movement->StopFollow();
 	Movement->SetState(EAntState::Cutting);
 }
@@ -356,6 +736,7 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 	UpdateGrip();
 	UpdateRecording();
 	UpdateWind(DeltaSeconds);
+	UpdateWindPush();
 	if (bVisuals) UpdateSounds();
 
 	// Gait: the legs cycle with distance walked (GaitStrideCm per cycle, at most GaitMaxHz) and settle when the ant stops.
@@ -373,6 +754,8 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 			BodyMID->SetScalarParameterValue(TEXT("GaitAmount"), GaitAmount);
 		}
 	}
+	// Idle (P7), once per frame: here for ants on their own tick, in PushVisuals for those on the line system's clock.
+	if (bVisuals && !bSimDriven) UpdateIdle(DeltaSeconds);
 
 	// Recruits answer to the line system, which watches their progress itself.
 	if (bRecruit) return;
@@ -432,7 +815,20 @@ void AAntPawn::UpdateCutting(float Dt)
 	}
 	else if (bCutHeld && IsPlayerControlled())
 	{
+		const float OldSize = CutSize;
 		CutSize = FMath::Min(CutCap, CutSize + Cut.CutRate * CutRateMultiplier * Dt);
+		// A long frame (a hitch, or a fast cut at high Mandibles) must not jump over a whole vein window: stop this
+		// frame's growth inside the first window the step would skip, so it lights for at least one frame.
+		FCutVeinWindows Windows;
+		GetCutVeinWindows(Windows);
+		for (const FCutVeinWindow& Window : Windows)
+		{
+			if (Window.Start > OldSize && Window.End < CutSize)
+			{
+				CutSize = Window.Center;
+				break;
+			}
+		}
 	}
 	else
 	{
@@ -441,40 +837,125 @@ void AAntPawn::UpdateCutting(float Dt)
 	bPrevCutHeld = bCutHeld;
 }
 
+float AAntPawn::MandiblesLevel01() const
+{
+	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	return GI ? float(GI->GetUpgradeLevel(ELeaflineUpgrade::Mandibles)) / LeaflineUpgrades::MaxLevel : 0.f;
+}
+
+void AAntPawn::BuildCutVeinWindows(const FLeafSet& Leaves, const FCleanCutTuning& Tuning, int32 Leaf, float Cap,
+	FCutVeinWindows& Out) const
+{
+	TArray<float, TInlineAllocator<4>> Sizes;
+	Leaves.FindCutVeinSizes(Leaf, Cut.MinSize, Cap, Cut.DiameterMin, Cut.DiameterMax, Sizes);
+	const float HalfWidth = FMath::Max(0.f, FMath::Lerp(Tuning.BaseHalfWidth, Tuning.MaxHalfWidth, MandiblesLevel01()));
+	for (int32 i = 0; i < Sizes.Num(); ++i)
+	{
+		const float Center = Sizes[i];
+		float Width = HalfWidth;
+		if (i > 0) Width = FMath::Min(Width, 0.45f * (Center - Sizes[i - 1]));
+		if (i + 1 < Sizes.Num()) Width = FMath::Min(Width, 0.45f * (Sizes[i + 1] - Center));
+		Out.Add({ Center, FMath::Max(Center - Width, Cut.MinSize), FMath::Min(Center + Width, Cap) });
+	}
+}
+
+void AAntPawn::GetCutVeinWindows(FCutVeinWindows& Out) const
+{
+	Out.Reset();
+	const ADayDirector* Director = ADayDirector::Get(this);
+	if (!Director || !Director->CleanCut.bCleanCut) return;
+	const ATreeActor* Tree = Director->GetTree();
+	if (!Tree) return;
+	const float Cap = FMath::Min(CutCap, Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut));
+	BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, CuttingLeaf, Cap, Out);
+}
+
+float AAntPawn::GetCarriedValueMultiplier() const
+{
+	// A clean piece cut before the switch went off is credited without the bonus, like every piece after it.
+	const ADayDirector* Director = ADayDirector::Get(this);
+	const bool bCleanOn = Director && Director->CleanCut.bCleanCut;
+	return CarriedRichness * (bCleanOn ? CarriedCutMultiplier : 1.f);
+}
+
+float AAntPawn::GetCutFlashAlpha() const
+{
+	const ADayDirector* Director = ADayDirector::Get(this);
+	if (CutFlash.Leaf == INDEX_NONE || !GetWorld() || !Director || !Director->CleanCut.bCleanCut) return 0.f;
+	return float(FMath::Clamp((CutFlash.EndsAt - GetWorld()->GetTimeSeconds()) / CleanCutFlashSeconds, 0.0, 1.0));
+}
+
+bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
+{
+	ATreeActor* Tree = GetTree();
+	if (!Tree || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return false;
+	ADayDirector* Director = GetDirector();
+	bool bClean = false;
+	if (Director && Director->CleanCut.bCleanCut)
+	{
+		if (bAnimate && bAutoCut)
+		{
+			const FCleanCutTuning& Tuning = Director->CleanCut;
+			const float Chance = FMath::Lerp(Tuning.BaseRecruitChance, Tuning.MaxRecruitChance, MandiblesLevel01());
+			bClean = AutoCutCleanRoll < FMath::Clamp(Chance, 0.f, 1.f);
+		}
+		else if (!bAnimate || IsPlayerControlled())
+		{
+			FCutVeinWindows Windows;
+			BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, Leaf, Cap, Windows);
+			bClean = Windows.ContainsByPredicate([Size](const FCutVeinWindow& Window) { return Window.Contains(Size); });
+		}
+	}
+	// Where the piece comes out, taken before the bite changes the leaf.
+	FVector2f BiteC = FVector2f::ZeroVector;
+	float BiteR = 0.f;
+	const float Diameter = DiameterForSize(Size);
+	Tree->GetLeaves().PlanBite(Leaf, Diameter, BiteC, BiteR);
+	const FTreeLeaf& Source = Tree->GetLeaves().Get(Leaf);
+	if (!Tree->BiteLeaf(Leaf, Size, Diameter, Cut.LeafUsePerCut)) return false;
+	if (Director) Director->NoteCut(Leaf, bClean, bRecruit);
+
+	CarriedRichness = FMath::Max(Source.Richness, 1.f);
+	CarriedCutMultiplier = bClean ? CleanCutValueMultiplier : 1.f;
+	FragmentLeaf = Leaf;
+	FragmentBite = BiteC;
+	SetFragment(Size);
+	LastCut.Leaf = Leaf;
+	LastCut.Branch = Movement->GetCurrentBranch();
+	LastCut.Pos = Movement->GetSurfacePosition();
+	LastCut.Normal = Movement->GetSurfaceNormal();
+	LastCut.Size = Size;
+	LastCut.Richness = CarriedRichness;
+	if (!bRecruit && bClean)
+	{
+		LeafSound::Play(this, TEXT("cut_clean"), 0.7f);
+		CutFlash = { Leaf, BiteC, BiteR, GetWorld()->GetTimeSeconds() + CleanCutFlashSeconds };
+	}
+	else if (!bRecruit && bAnimate)
+	{
+		LeafSound::Play(this, TEXT("cut_done"), 0.7f);
+	}
+	if (bAnimate)
+	{
+		// The pickup sound plays when the swing lands (UpdateCutVisuals).
+		StartFragmentSwing(Source.Point(BiteC.X, BiteC.Y), Source.Dir, Source.Normal);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("%s: %s cut (%s) from leaf %d, size %.3f, mass %.3f, rich x%.3f, base value %.3f, value %.3f"),
+		*GetName(), bClean ? TEXT("clean") : TEXT("normal"), bRecruit ? TEXT("recruit") : TEXT("scout"),
+		Leaf, Size, CarriedMass, CarriedRichness, CarriedMass * CarriedRichness, GetCarriedValue());
+	return true;
+}
+
 void AAntPawn::FinishCut()
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || CuttingLeaf == INDEX_NONE) return;
-	// Where the piece comes out, taken before the bite changes the leaf.
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(CuttingLeaf, DiameterForSize(CutSize), BiteC, BiteR);
-	const FTreeLeaf LeafBefore = Tree->GetLeaves().Get(CuttingLeaf);
 	// Someone else may have bitten this leaf since the cut began: never take more than it still allows. A recruit
 	// cuts its line's size or nothing.
 	const float CapNow = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
 	if (bAutoCut && CapNow < CutSize - 0.001f) CutSize = 0.f;
 	CutSize = FMath::Min(CutSize, CapNow);
-	if (CutSize >= Cut.MinSize && Tree->BiteLeaf(CuttingLeaf, CutSize, DiameterForSize(CutSize), Cut.LeafUsePerCut))
-	{
-		if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(CuttingLeaf);
-		CarriedRichness = FMath::Max(LeafBefore.Richness, 1.f);
-		FragmentLeaf = CuttingLeaf;
-		FragmentBite = BiteC;
-		SetFragment(CutSize);
-		LastCut.Leaf = CuttingLeaf;
-		LastCut.Branch = Movement->GetCurrentBranch();
-		LastCut.Pos = Movement->GetSurfacePosition();
-		LastCut.Normal = Movement->GetSurfaceNormal();
-		LastCut.Size = CutSize;
-		LastCut.Richness = CarriedRichness;
-		// The tear now; the pickup sound plays when the piece lands on the back (UpdateCutVisuals).
-		if (!bRecruit) LeafSound::Play(this, TEXT("cut_done"), 0.7f);
-		StartFragmentSwing(LeafBefore.Point(BiteC.X, BiteC.Y), LeafBefore.Dir, LeafBefore.Normal);
-		UE_LOG(LogLeafline, Log, TEXT("%s: cut a fragment of size %.2f (mass %.1f, rich x%.2f, %.0f cm) from leaf %d"),
-			*GetName(), CutSize, CarriedMass, CarriedRichness, DiameterForSize(CutSize), CuttingLeaf);
-	}
-	else
+	if (CutSize < Cut.MinSize || !TakeBite(CuttingLeaf, CutSize, FMath::Min(CapNow, CutCap), true))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: cut cancelled at size %.2f"), *GetName(), CutSize);
 	}
@@ -681,51 +1162,18 @@ bool AAntPawn::DebugCutNow(float Size01)
 	if (!Tree || IsCarrying()) return false;
 	const int32 Leaf = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach);
 	if (Leaf == INDEX_NONE) return false;
-	const float Size = FMath::Min(Size01, Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut));
-	const float Richness = FMath::Max(Tree->GetLeaves().Get(Leaf).Richness, 1.f);
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(Leaf, DiameterForSize(Size), BiteC, BiteR);
-	if (!Tree->BiteLeaf(Leaf, Size, DiameterForSize(Size), Cut.LeafUsePerCut)) return false;
-	if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(Leaf);
-	CarriedRichness = Richness;
-	FragmentLeaf = Leaf;
-	FragmentBite = BiteC;
-	SetFragment(Size);
-	LastCut.Leaf = Leaf;
-	LastCut.Branch = Movement->GetCurrentBranch();
-	LastCut.Pos = Movement->GetSurfacePosition();
-	LastCut.Normal = Movement->GetSurfaceNormal();
-	LastCut.Size = Size;
-	LastCut.Richness = Richness;
-	UE_LOG(LogLeafline, Log, TEXT("%s: cut a fragment of size %.2f (mass %.1f) from leaf %d"), *GetName(), Size, CarriedMass, Leaf);
-	return true;
+	const float Cap = Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut);
+	return TakeBite(Leaf, FMath::Min(Size01, Cap), Cap, false);
 }
 
 bool AAntPawn::DebugCutLeaf(int32 Leaf, float Size01)
 {
 	ATreeActor* Tree = GetTree();
 	if (!Tree || IsCarrying() || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return false;
-	const float Size = FMath::Min(Size01, Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut));
-	const FTreeLeaf& L = Tree->GetLeaves().Get(Leaf);
-	const float Richness = FMath::Max(L.Richness, 1.f);
-	const int32 Branch = L.Branch;
-	FVector2f BiteC(0.f, 0.f);
-	float BiteR = 0.f;
-	Tree->GetLeaves().PlanBite(Leaf, DiameterForSize(Size), BiteC, BiteR);
-	if (Size < Cut.MinSize || !Tree->BiteLeaf(Leaf, Size, DiameterForSize(Size), Cut.LeafUsePerCut)) return false;
-	if (ADayDirector* D = ADayDirector::Get(this)) D->NoteCut(Leaf);
-	CarriedRichness = Richness;
-	FragmentLeaf = Leaf;
-	FragmentBite = BiteC;
-	SetFragment(Size);
-	LastCut.Leaf = Leaf;
-	LastCut.Branch = Movement->GetCurrentBranch() != INDEX_NONE ? Movement->GetCurrentBranch() : Branch;
-	LastCut.Pos = Movement->GetSurfacePosition();
-	LastCut.Normal = Movement->GetSurfaceNormal();
-	LastCut.Size = Size;
-	LastCut.Richness = Richness;
-	UE_LOG(LogLeafline, Log, TEXT("%s: test cut of size %.2f (mass %.1f, rich x%.2f) from leaf %d"), *GetName(), Size, CarriedMass, Richness, Leaf);
+	const float Cap = Tree->LeafSizeCap(Leaf, Cut.LeafUsePerCut);
+	const float Size = FMath::Min(Size01, Cap);
+	if (Size < Cut.MinSize || !TakeBite(Leaf, Size, Cap, false)) return false;
+	if (LastCut.Branch == INDEX_NONE) LastCut.Branch = Tree->GetLeaves().Get(Leaf).Branch;
 	return true;
 }
 
@@ -842,6 +1290,42 @@ void AAntPawn::UpdateWind(float Dt)
 	if (Force > Hold) BlowOff(Force, Hold, Exposure);
 }
 
+void AAntPawn::UpdateWindPush()
+{
+	// P3: wind you can feel without a piece. Only the controlled ant, empty, walking on the tree (not the ground), feels
+	// it; it is a separate term in the movement component, never a blow-off. The exposure is the one sampled five times
+	// a second for the in-world cues (UpdateCutVisuals).
+	if (bRecruit || !Movement) return;
+	const AWindSystem* Wind = AWindSystem::Get(this);
+	if (!Wind) return;
+	float Ratio = 0.f;
+	FVector Push = Wind->EmptyPushVelocity(Movement->GetSurfaceNormal(), FeltExposure, GetGripMultiplier(), &Ratio);
+	const bool bApplies = IsPlayerControlled() && !IsCarrying() && !IsCutting() && Movement->GetState() == EAntState::Walking
+		&& Movement->GetCurrentBranch() != INDEX_NONE;
+	if (!bApplies) Push = FVector::ZeroVector;
+	Movement->SetWindPush(Push, Wind->Tuning.EmptyPushRate, FeltExposure, bApplies ? Ratio : 0.f, Wind->GetDirection());
+
+	const float Drift = (float)Movement->GetWindPush().Size();
+	const float Threshold = FMath::Max(Wind->Tuning.EmptyPushPrompt, 1.f);
+	if (!bWindPushed && Drift > Threshold)
+	{
+		bWindPushed = true;
+		WindPushPeak = Drift;
+		UE_LOG(LogLeafline, Log, TEXT("%s: pushed along the bark by the gust (drift %.0f cm/s, exposure %.2f, force/hold %.2f, branch %d)"),
+			*GetName(), Drift, FeltExposure, Ratio, Movement->GetCurrentBranch());
+	}
+	else if (bWindPushed)
+	{
+		WindPushPeak = FMath::Max(WindPushPeak, Drift);
+		if (Drift < 0.5f * Threshold)
+		{
+			bWindPushed = false;
+			UE_LOG(LogLeafline, Log, TEXT("%s: the gust's push eased (strongest drift %.0f cm/s, now %s)"), *GetName(), WindPushPeak,
+				Movement->GetState() == EAntState::Gripping ? TEXT("gripping") : *UEnum::GetValueAsString(Movement->GetState()));
+		}
+	}
+}
+
 void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause)
 {
 	if (!bRecruit) LeafSound::Play(this, TEXT("blown_off"), 0.8f);
@@ -908,6 +1392,10 @@ void AAntPawn::DropCarried()
 	ReattachFragment();
 	ClearFragment();
 	LastCut = FAntCutRecord(); // dropping makes no line; the next cut is the one a send-home builds from
+	if (!bRecruit)
+	{
+		if (ADayDirector* D = GetDirector()) D->OnScoutDroppedPiece(this);
+	}
 }
 
 void AAntPawn::UpdateSounds()
@@ -1001,7 +1489,19 @@ void AAntPawn::StartReturn()
 	const ATreeActor* Tree = GetTree();
 	// The follower walks the straight line and projects onto the nearest bark: a jump is only taken where it stays on it.
 	auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree && Tree->StaysOnBark(A, B); };
-	Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	const ADayDirector* Dir = GetDirector();
+	if (Dir && Tree && Dir->Tuning.bShortLines)
+	{
+		// Short routes (P2): home the way its line goes, without the loops and side trips.
+		FShortRouteRules Rules;
+		Rules.Reach = Dir->Tuning.ShortcutReach;
+		Rules.Detour = Dir->Tuning.ShortcutDetour;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+	}
+	else
+	{
+		Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+	}
 	const TArray<FTrailPoint>& Own = Trails->GetPoints(PathIndex);
 	auto Length = [](const TArray<FTrailPoint>& Pts)
 	{
@@ -1032,6 +1532,7 @@ void AAntPawn::ClearFragment()
 	CarriedSize = 0.f;
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;
+	CarriedCutMultiplier = 1.f;
 	if (Movement) Movement->CarriedMass = 0.f;
 	FragmentMesh->SetVisibility(false);
 }

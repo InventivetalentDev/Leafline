@@ -178,6 +178,17 @@ def cut_done():
         cr[p:p + ln] += k[: len(cr[p:p + ln])] * (0.3 + r.random())
     return norm(fade(y + 0.6 * cr, 0.002, 0.05), -9.0)
 
+def cut_clean():
+    rng = rng_for("cut_clean")
+    n = N(0.24)
+    t = tarr(n)
+    snap = band(noise(n, rng), 1200, 8500, 2) * env_ad(n, 0.0007, 0.023)
+    stem = tone(1070, n, (1.0, 0.24, 0.11)) * env_ad(n, 0.001, 0.064)
+    tip = bell(note(E4 + 24), 0.19, 0.12, 0.3)
+    y = 0.65 * snap + 0.46 * stem
+    place(y, tip, 0.031)
+    return norm(fade(y, 0.0005, 0.027), -9.0)
+
 # ---------- tonal one-shots ----------
 def pickup():
     n = N(0.5); y = np.zeros(n)
@@ -341,7 +352,7 @@ def main():
     write("wind_calm_loop", wind_calm()); write("wind_gust_loop", wind_gust())
     write("gust_warning", gust_warning()); write("leaves_rustle_loop", leaves_rustle())
     for i in range(1, 7): write(f"step_{i:02d}", step(i))
-    for fn in (cut_loop, cut_done, pickup, send_home, shift_whoosh, deposit, blown_off, grip, stamina_low,
+    for fn in (cut_loop, cut_done, cut_clean, pickup, send_home, shift_whoosh, deposit, blown_off, grip, stamina_low,
                ui_move, ui_confirm, ui_deny, upgrade, milestone, day_end):
         write(fn.__name__, fn())
     write("ambient_pad_loop", pad())

@@ -33,17 +33,24 @@
 #
 # Environment: SEED (default 517192; spire, ant and end use SPIRE_SEED, default 15161), DUMP_AT / DUMP_LEN (override
 # the shot's window, seconds of game time), EXTRA (more console commands, comma separated, run at the start), AUDIO,
-# SHOTS_ALL, WIND_AIM / WIND_PIECE (the wind shot's camera and piece size).
+# SHOTS_ALL, WIND_AIM / WIND_PIECE (the wind shot's camera and piece size), ROOT (default this script's checkout).
+# Runs in Git Bash, with the Windows ffmpeg and py -3 on PATH.
 set -euo pipefail
-ROOT=/mnt/d/UnrealProjects/AntTreeGame
-ROOT_WIN='D:\UnrealProjects\AntTreeGame'
+HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this checkout, as C:/... or D:/... (read by Git Bash and Windows)
+ROOT=$(cygpath -m "${ROOT:-$HERE}")
+ROOT_WIN=$(cygpath -w "$ROOT")
 OUT=$ROOT/Saved/VideoCap/shots
 FRAMEDIR=$ROOT/Saved/Screenshots/WindowsEditor
 SAVE=$ROOT/Saved/SaveGames/Leafline.sav
-FONT="/mnt/c/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Medium.ttf"
+# The HUD's font, for ffmpeg's drawtext: inside a filter the drive's colon is escaped.
+FONT='C\:/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Medium.ttf'
 SHOTS="spire ant tree climb climb2 cut wind colony ride harvest recap recap2 bird move end"
 SHOTS_ALL=${SHOTS_ALL:-"spire ant tree climb cut wind recap end"}   # what `all` films (owner, 14 Nov: ride, harvest,
                                                                     # move and bird left out)
+
+# calc <awk expression> [decimals]: the value rounded (default 6 decimals), printed like Python would. Sums run in awk:
+# each start of the Windows Python takes about 0.2 s, and a shot needs a dozen of them.
+calc() { awk "BEGIN { v = $1; m = 10 ^ ${2:-6}; print int(v * m + (v < 0 ? -0.5 : 0.5)) / m }"; }
 
 # A shot: DAY, POOL (recruit pool forced for the day, empty = none), PRE (commands before Leaf.StartDay), CALM (1 =
 # long calm spells, so no gust streaks cross a calm shot), HUD (1 = visible, 0 = Leaf.Cinematic 1), STEPS
@@ -106,9 +113,9 @@ shot_def() {
 			# recap's game time (from --probe recap2: the "Recap, day 1" line).
 			HUD=1; POOL=${VIDEO_POOL-}; CALM=1; local r=${RECAP_AT:-9.7}   # probe, 15 Nov (two recruits from day 1): the recap starts at 9.73 s
 			STEPS=("2|Leaf.TestLines ${LINES:-3 0.7 climb}" "6|Leaf.Harvest" "6.5|Leaf.SkipHarvest"
-				"$(python3 -c "print($r+3.8)")|Leaf.Hold grip 0.2" "$(python3 -c "print($r+5.3)")|Leaf.Buy 4"
-				"$(python3 -c "print($r+5.3)")|Leaf.Sound upgrade 0.75")   # the console purchase is silent: the game's own
-			DUMP_AT=$(python3 -c "print($r+0.2)"); DUMP_LEN=8 ;;          # purchase sound at the menu's volume (DayDirector)
+				"$(calc "$r+3.8")|Leaf.Hold grip 0.2" "$(calc "$r+5.3")|Leaf.Buy 4"
+				"$(calc "$r+5.3")|Leaf.Sound upgrade 0.75")   # the console purchase is silent: the game's own
+			DUMP_AT=$(calc "$r+0.2"); DUMP_LEN=8 ;;          # purchase sound at the menu's volume (DayDirector)
 		bird) # 9 (only if the bird ships): a laden ant on exposed bark, the bird sent at once, the camera toward it
 			POOL=2; STEPS=("1.5|Leaf.FaceWind exposed" "1.6|Leaf.Carry 0.8" "1.7|Leaf.Tune cam SurfaceFollow 0" "3|Leaf.BirdNow"
 				"3.3|Leaf.BirdInfo aim"); DUMP_AT=3; DUMP_LEN=8 ;;
@@ -122,11 +129,11 @@ shot_def() {
 	DUMP_AT=${DUMP_AT_OVERRIDE:-$DUMP_AT}; DUMP_LEN=${DUMP_LEN_OVERRIDE:-$DUMP_LEN}
 	# Sound-pass marker: three clicks just after the window. (Before it they were lost: the game's first two seconds
 	# play no sound, and game time and the clock only run together once the startup hitches are over.)
-	MARK_AT=$(python3 -c "print(round($DUMP_AT+$DUMP_LEN+0.6,3))")
-	FRAMES=$(python3 -c "print(round($DUMP_LEN*60))")
+	MARK_AT=$(calc "$DUMP_AT+$DUMP_LEN+0.6" 3)
+	FRAMES=$(calc "$DUMP_LEN*60" 0)
 	local last=0 s t
-	for s in "${STEPS[@]}"; do t=${s%%|*}; last=$(python3 -c "print(max($last,$t))"); done
-	END=$(python3 -c "print(round(max($DUMP_AT+$DUMP_LEN,$last)+1.5,2))")
+	for s in "${STEPS[@]}"; do t=${s%%|*}; last=$(calc "($t > $last ? $t : $last)"); done
+	END=$(calc "($DUMP_AT+$DUMP_LEN > $last ? $DUMP_AT+$DUMP_LEN : $last) + 1.5" 2)
 	[[ -n "${RUN_FOR:-}" ]] && END=$RUN_FOR   # probes and stills: run this long (game seconds) instead
 	return 0
 }
@@ -151,8 +158,8 @@ build_cmds() {
 	fi
 	if [[ "$2" == 2 ]]; then
 		local k t
-		for k in 0 1 2; do t=$(python3 -c "print(round($MARK_AT+$k*$MARK_GAP,3))"); cmds+=",Leaf.Delay $t Leaf.Sound ui_confirm 8"; done   # loud: a rising gust masked the third click at volume 3
-		cmds+=",Leaf.QuitAfter $(python3 -c "print(round(max($END,$MARK_AT+2*$MARK_GAP+1.5),2))")"
+		for k in 0 1 2; do t=$(calc "$MARK_AT+$k*$MARK_GAP" 3); cmds+=",Leaf.Delay $t Leaf.Sound ui_confirm 8"; done   # loud: a rising gust masked the third click at volume 3
+		cmds+=",Leaf.QuitAfter $(calc "($END > $MARK_AT+2*$MARK_GAP+1.5 ? $END : $MARK_AT+2*$MARK_GAP+1.5)" 2)"
 	else
 		cmds+=",Leaf.QuitAfter $END"
 	fi
@@ -193,21 +200,22 @@ run_game() {
 	{
 		printf '@echo off\r\nrem Written by Tools/video_capture.sh for shot %s.\r\n' "$shot"
 		(( dump == 2 )) && printf 'start "" /b ffmpeg -hide_banner -loglevel error -y -f dshow -audio_buffer_size 20 -i audio="CABLE Output (VB-Audio Virtual Cable)" -t %s -ac 2 -ar 48000 "%s"\r\n' \
-			"$(python3 -c "print(round($END+50))")" "$rec"
+			"$(calc "$END+50" 0)" "$rec"
 		printf '"C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Binaries\\Win64\\UnrealEditor.exe" "%s\\AntTreeGame.uproject" %s -ExecCmds="%s"\r\n' \
 			"$ROOT_WIN" "$flags" "$cmds"
 		(( dump == 2 )) && printf ':wait\r\ntasklist /fi "imagename eq ffmpeg.exe" | find /i "ffmpeg.exe" >nul && (ping -n 2 127.0.0.1 >nul & goto wait)\r\n'
 		true
 	} > "$bat"
 	local before; before=$(save_sig)
-	(cd /mnt/c && timeout $((1200 + FRAMES / 2)) bash "$ROOT/Scripts/unreal-lock.sh" "video-$shot" -- \
+	# MSYS_NO_PATHCONV: Git Bash passes /c to cmd.exe as written. The lock is machine-wide.
+	(MSYS_NO_PATHCONV=1 timeout $((1200 + FRAMES / 2)) bash "$HERE/Scripts/unreal-lock.sh" "video-$shot" -- \
 		cmd.exe /c "$ROOT_WIN\\Saved\\VideoCap\\run_$shot.bat") >"$ROOT/Saved/VideoCap/run_$shot.lock.log" 2>&1 || true
 	if [[ "$(save_sig)" != "$before" ]]; then echo "STOP: the owner's save $SAVE changed during the run." >&2; exit 3; fi
 }
 
 # LogLeafline lines with game time (the frame counter in the log wraps at 1000; 60 frames per second).
 events() {
-	python3 - "$1" <<'PY'
+	py -3 - "$1" <<'PY'
 import re, sys
 wraps, prev = 0, 0
 for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
@@ -222,7 +230,7 @@ PY
 
 # Finds the three marker clicks in a recording (onsets MARK_GAP apart) and prints the first one's time in seconds.
 align() {
-	python3 - "$1" "$MARK_GAP" <<'PY'
+	py -3 - "$1" "$MARK_GAP" <<'PY'
 import array, sys, wave
 path, gap = sys.argv[1], float(sys.argv[2])
 w = wave.open(path)
@@ -258,10 +266,10 @@ sound_pass() {
 	run_game "$shot" "VideoSound-$shot.log" 2 "$ROOT_WIN\\Saved\\VideoCap\\audio\\$name.rec.wav"
 	[[ -s "$adir/$name.rec.wav" ]] || { echo "  sound pass: nothing recorded (Saved/VideoCap/run_$shot.lock.log)" >&2; return 1; }
 	t0=$(align "$adir/$name.rec.wav") || { echo "  sound pass: marker clicks not found; recording kept: $adir/$name.rec.wav" >&2; return 1; }
-	start=$(python3 -c "print(round($t0+$DUMP_AT-$MARK_AT,4))")
+	start=$(calc "$t0+$DUMP_AT-$MARK_AT" 4)
 	ffmpeg -hide_banner -loglevel error -y -i "$adir/$name.rec.wav" -ss "$start" -t "$DUMP_LEN" -c:a pcm_s16le "$adir/$name.wav"
 	got=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$adir/$name.wav")
-	python3 -c "import sys; sys.exit(0 if abs($got-$DUMP_LEN) < 0.05 else 1)" || { echo "  sound pass: only $got s of sound (the recording ended early)" >&2; return 1; }
+	awk "BEGIN { d = $got - $DUMP_LEN; exit !(d < 0.05 && d > -0.05) }" || { echo "  sound pass: only $got s of sound (the recording ended early)" >&2; return 1; }
 	ffmpeg -hide_banner -loglevel error -y -i "$OUT/$name.mp4" -i "$adir/$name.wav" -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k \
 		-shortest -movflags +faststart "$OUT/$name.tmp.mp4" && mv "$OUT/$name.tmp.mp4" "$OUT/$name.mp4"
 	echo "  sound: markers at $t0 s in the recording; the clip's sound is also in Saved/VideoCap/audio/$name.wav"
@@ -271,7 +279,7 @@ sound_pass() {
 	local sched="" s
 	for s in "${STEPS[@]}"; do sched+="${s%%|*}|${s#*|}"$'\n'; done
 	sched+="$MARK_AT|Leaf.Sound ui_confirm 8"
-	python3 - "$ROOT/Saved/Logs/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" "$sched" <<'PY'
+	py -3 - "$ROOT/Saved/Logs/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" "$sched" <<'PY'
 import re, sys
 from datetime import datetime
 path, t0, t1 = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
@@ -304,7 +312,7 @@ capture() {
 	mkdir -p "$OUT"
 	if [[ -z "$label" ]]; then while [[ -e "$OUT/$shot-take$n.mp4" ]]; do n=$((n + 1)); done; label=take$n; fi
 	local name=$shot-$label
-	local free_mb need_mb; free_mb=$(df -m --output=avail /mnt/d | tail -1); need_mb=$((FRAMES * 4 + 1500))
+	local free_mb need_mb; free_mb=$(df -m --output=avail "$ROOT" | tail -1); need_mb=$((FRAMES * 4 + 1500))
 	(( free_mb > need_mb )) || { echo "STOP: D: has $free_mb MB free, this shot needs about $need_mb MB of frames." >&2; exit 4; }
 	local old; old=$(find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' 2>/dev/null | wc -l)
 	if (( old > 0 )); then echo "Removing $old leftover MovieFrame PNGs from an earlier dump."; find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' -delete; fi
@@ -317,7 +325,7 @@ capture() {
 		exit 5
 	fi
 	local first=$(( ${#frames[@]} - FRAMES )) size
-	size=$(python3 -c "import struct,sys; h=open(sys.argv[1],'rb').read(24); print('%dx%d' % struct.unpack('>II', h[16:24]))" "${frames[$first]}")
+	size=$(py -3 -c "import struct,sys; h=open(sys.argv[1],'rb').read(24); print('%dx%d' % struct.unpack('>II', h[16:24]))" "${frames[$first]}")
 	[[ "$size" == 1920x1080 ]] || { echo "STOP: frames are $size, not 1920x1080 (frames kept in $FRAMEDIR)." >&2; exit 6; }
 	local startnum; startnum=$(basename "${frames[$first]}" .png); startnum=$((10#${startnum#MovieFrame}))
 	ffmpeg -hide_banner -loglevel error -y -framerate 60 -start_number "$startnum" -i "$FRAMEDIR/MovieFrame%05d.png" -frames:v "$FRAMES" \
@@ -336,7 +344,7 @@ reel() {
 	local list=() s f tmp
 	for s in $SHOTS; do for f in "$OUT/$s"-*.mp4; do [[ -e "$f" ]] && list+=("$f"); done; done
 	(( ${#list[@]} )) || { echo "No takes in $OUT yet." >&2; exit 2; }
-	tmp=$(mktemp -d); local concat=$tmp/list.txt i=0
+	tmp=$(cygpath -m "$(mktemp -d)"); local concat=$tmp/list.txt i=0
 	for f in "${list[@]}"; do
 		local label; label=$(basename "$f" .mp4)
 		ffmpeg -hide_banner -loglevel error -y -i "$f" -vf "drawtext=fontfile='$FONT':text='$label':x=40:y=40:fontsize=42:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=14" \
@@ -358,7 +366,7 @@ case ${1:-} in
 	--stills) # --stills <shot> "<t1 t2 ...>" [label]: one frame at each game time, as one labelled sheet (fast: no
 		# continuous dump), to find a shot's framing and timing before filming it
 		shot_def "${2:?shot}"; STILLS=$(for t in ${3:?times}; do echo "$t"; done | sort -n | tr '\n' ' ')
-		END=${RUN_FOR:-$(python3 -c "print(max(float(t) for t in '$STILLS'.split())+1)")}
+		END=${RUN_FOR:-$(printf '%s\n' $STILLS | awk 'NR == 1 || $1 > m { m = $1 } END { print m + 1 }')}
 		find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' -delete 2>/dev/null || true
 		run_game "$2" "VideoStills-$2.log" 1
 		mapfile -t frames < <(find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' | sort)
@@ -367,7 +375,7 @@ case ${1:-} in
 		(( ${#frames[@]} > ${#times[@]} )) && frames=("${frames[@]: -${#times[@]}}")
 		(( ${#frames[@]} == ${#times[@]} )) || echo "note: ${#frames[@]} frames for ${#times[@]} times (labels may be off)" >&2
 		(( ${#frames[@]} )) || { echo "no frames (Saved/VideoCap/run_$2.lock.log)" >&2; exit 5; }
-		sdir=$ROOT/Saved/VideoCap/stills; mkdir -p "$sdir"; tmp=$(mktemp -d)
+		sdir=$ROOT/Saved/VideoCap/stills; mkdir -p "$sdir"; tmp=$(cygpath -m "$(mktemp -d)")
 		for i in "${!frames[@]}"; do
 			ffmpeg -hide_banner -loglevel error -y -i "${frames[$i]}" -vf "scale=640:-1,drawtext=fontfile='$FONT':text='$2 ${times[$i]:-?} s':x=8:y=8:fontsize=22:fontcolor=yellow:box=1:boxcolor=black@0.6" "$tmp/$(printf '%03d' "$i").png"
 		done
