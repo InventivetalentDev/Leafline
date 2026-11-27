@@ -21,7 +21,7 @@ ROOT="$PWD" HOLDER=<your-name> Tools/tree_test.sh auto20
 
 `-NoHotReloadFromIDE` lets a worktree build while the editor on main runs Live Coding (each worktree builds into its own Binaries). Do not set `MSYS_NO_PATHCONV` for the build: `cmd //c` then reaches cmd literally and only opens a prompt.
 
-**Disk.** T3 makes worktrees on C:, which is nearly full. Before your first build, ask main to point your worktree's `Intermediate`, `Binaries` and `Saved` at `D:\UnrealProjects\wt\build\<worktree>\` with junctions (main does it in a minute), unless main already said it has. Check `df -h /c` before every build or run and stop if C: has under 8 GB free (the overseer's floor).
+**Disk.** T3 makes worktrees on C:, which is nearly full. Before your first build, ask main to point your worktree's `Intermediate`, `Binaries` and `Saved` at `D:\UnrealProjects\wt\build\<worktree>\` with junctions (main does it in a minute), unless main already said it has. Check `df -h /c` before every build or run and stop if C: has under 8 GB free (the overseer's floor; 5 GB once your Intermediate, Binaries and Saved are all junctioned to D:, since your runs then barely write to C:).
 
 (check the exact forms in `docs/tools.md` after the port; `Scripts/unreal-lock.sh --status` shows who holds the slots). The first build in a fresh worktree compiles the whole game module; later builds are incremental. Disk is short (C: and D: have about 30 GB each): do not package, and do not keep extra copies of builds.
 
