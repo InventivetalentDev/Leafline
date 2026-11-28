@@ -160,7 +160,7 @@ struct FDayTuning
 	 *  trail shows the short route and the wandering stays faint. Off: only loops closer than 35 cm are skipped, as before.
 	 *  Leaf.Tune day bShortLines 0|1: read when a day starts (ADayDirector::AreShortLinesOn), so a change takes effect the
 	 *  next day; a day never mixes the two. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = true;
 	/** Short routes: the longest straight step over bark the scout did not walk (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutReach = 150.f;
 	/** Short routes: a straight step is only taken where the walk between its two ends is at least this many times longer. */
