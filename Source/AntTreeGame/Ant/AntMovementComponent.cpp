@@ -177,6 +177,18 @@ void UAntMovementComponent::SetState(EAntState NewState)
 		*UEnum::GetValueAsString(State), *UEnum::GetValueAsString(NewState));
 	if (State == EAntState::Riding) LogRideEnd(NewState);
 	State = NewState;
+	// A ride, grip, cut or fall in between is no crossing, and an active correction does not resume after it.
+	ResetJunctionSteer();
+}
+
+void UAntMovementComponent::ResetJunctionSteer()
+{
+	JunctionLastBranch = INDEX_NONE;
+	JunctionChild = JunctionParent = INDEX_NONE;
+	JunctionAfter = 0.f;
+	JunctionRearm = 0.f;
+	bJunctionSpent = false;
+	JunctionWeightUsed = 0.f;
 }
 
 void UAntMovementComponent::TeleportTo(const FVector& Location, const FVector& Facing)
@@ -184,6 +196,7 @@ void UAntMovementComponent::TeleportTo(const FVector& Location, const FVector& F
 	Pos = Location;
 	Forward = Facing.GetSafeNormal();
 	bPlaced = false;
+	ResetJunctionSteer();
 	SnapToSurface();
 }
 
@@ -340,23 +353,28 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 		FVector EF, ER, LF, LR;
 		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER, Mode == 2);
 		const float W = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
+		if (Mode < 0) ReadFit = Fit;
 		if (W >= 1.f)
 		{
 			OutFwd = EF;
 			OutRight = ER;
-			return;
 		}
-		MakeScreenBasis(N, Axis, LF, LR, 0);
-		if (W <= 0.f)
+		else
 		{
-			OutFwd = LF;
-			OutRight = LR;
-			return;
+			MakeScreenBasis(N, Axis, LF, LR, 0);
+			if (W <= 0.f)
+			{
+				OutFwd = LF;
+				OutRight = LR;
+			}
+			else
+			{
+				OutFwd = FMath::Lerp(LF, EF, (double)W).GetSafeNormal();
+				OutRight = FMath::Lerp(LR, ER, (double)W).GetSafeNormal();
+				if (OutFwd.IsNearlyZero()) OutFwd = W >= 0.5f ? EF : LF;
+				if (OutRight.IsNearlyZero()) OutRight = W >= 0.5f ? ER : LR;
+			}
 		}
-		OutFwd = FMath::Lerp(LF, EF, (double)W).GetSafeNormal();
-		OutRight = FMath::Lerp(LR, ER, (double)W).GetSafeNormal();
-		if (OutFwd.IsNearlyZero()) OutFwd = W >= 0.5f ? EF : LF;
-		if (OutRight.IsNearlyZero()) OutRight = W >= 0.5f ? ER : LR;
 		return;
 	}
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
@@ -432,6 +450,24 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 	OutRight = R.GetSafeNormal();
 }
 
+FString UAntMovementComponent::DescribeReading() const
+{
+	if (!Tuning.bExactScreenDir) return TEXT("old rule (bExactScreenDir off)");
+	FString Out;
+	const float W = ReadFit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), ReadFit);
+	if (W >= 1.f) Out = FString::Printf(TEXT("exact (fit %.2f)"), ReadFit);
+	else if (W <= 0.f) Out = ReadFit <= 0.f ? FString(TEXT("old rule (bark edge-on or seen through the wood)")) : FString::Printf(TEXT("old rule (fit %.2f, grazing view)"), ReadFit);
+	else Out = FString::Printf(TEXT("exact %d%% / old rule %d%% (fit %.2f)"), FMath::RoundToInt(W * 100.f), 100 - FMath::RoundToInt(W * 100.f), ReadFit);
+	return Out;
+}
+
+FString UAntMovementComponent::ReadingTag() const
+{
+	if (!Tuning.bExactScreenDir) return FString();
+	const float W = ReadFit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), ReadFit);
+	return W < 0.5f ? FString(TEXT(" (old rule)")) : FString();
+}
+
 void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FVector& Axis)
 {
 	if (State != EAntState::Walking)
@@ -439,10 +475,7 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		HeldFwd = HeldRight = FVector::ZeroVector;
 		SnapChoice = -1;
 		HeldIdle = 0.f;
-		JunctionAfter = 0.f;
-		bJunctionSpent = false;
-		JunctionWeightUsed = 0.f;
-		JunctionLastBranch = CurrentBranch;
+		ResetJunctionSteer();
 		return;
 	}
 	if (MoveInput.SizeSquared() <= 0.01)
@@ -453,8 +486,7 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		{
 			HeldFwd = HeldRight = FVector::ZeroVector;
 			SnapChoice = -1;
-			JunctionAfter = 0.f;
-			bJunctionSpent = false;
+			ResetJunctionSteer();
 		}
 		JunctionWeightUsed = 0.f;
 		JunctionLastBranch = CurrentBranch;
@@ -469,17 +501,17 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 	if (bNew)
 	{
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
+		HeldTag = ReadingTag();
 		SnapChoice = -1;
-		JunctionAfter = 0.f; // a fresh reading: nothing to correct
-		JunctionWeightUsed = 0.f;
+		ResetJunctionSteer(); // a fresh reading: nothing to correct
 		JunctionLastBranch = CurrentBranch;
 	}
 	else if (Tuning.bHeldFollowsLook && bPlayerLooking)
 	{
 		// The player is turning the camera: the held direction follows their look (not the camera's own roll).
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
-		JunctionAfter = 0.f;
-		JunctionWeightUsed = 0.f;
+		HeldTag = ReadingTag();
+		ResetJunctionSteer();
 		JunctionLastBranch = CurrentBranch;
 	}
 	else
@@ -489,36 +521,16 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 	HeldStickDir = Dir;
 }
 
-float UAntMovementComponent::JunctionWeightAt(const FVector& P) const
+int32 UAntMovementComponent::SteerJunctionChild(int32 A, int32 B) const
 {
-	if (!Tree.IsValid()) return 0.f;
+	if (!Tree.IsValid() || A == B) return INDEX_NONE;
 	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
-	if (!Br.IsValidIndex(CurrentBranch)) return 0.f;
-	const float Scale = FMath::Max(Tuning.JunctionZoneScale, 0.f);
-	float Best = 0.f;
-	auto Zone = [&](const FTreeBranch& C)
-	{
-		if (!Br.IsValidIndex(C.Parent) || C.FilletOuter <= 0.f || C.SampleRadius.Num() == 0 || C.SampleRadius[0] < Tuning.JunctionMinRadius) return;
-		const float In = C.FilletInner * Scale, Out = FMath::Max(C.FilletOuter * Scale, In + 1.f);
-		const float D = (float)FVector::Dist(P, C.FilletCenter);
-		if (D < Out) Best = FMath::Max(Best, 1.f - FMath::SmoothStep(In, Out, D));
-	};
-	// The current branch's own junction with its parent, and the junctions of its children.
-	Zone(Br[CurrentBranch]);
-	for (const FTreeBranch& C : Br)
-	{
-		if (C.Parent == CurrentBranch) Zone(C);
-	}
-	return Best;
-}
-
-bool UAntMovementComponent::IsSteerJunction(int32 A, int32 B) const
-{
-	if (!Tree.IsValid() || A == B) return false;
-	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
-	if (!Br.IsValidIndex(A) || !Br.IsValidIndex(B)) return false;
+	if (!Br.IsValidIndex(A) || !Br.IsValidIndex(B)) return INDEX_NONE;
 	const int32 Child = Br[B].Parent == A ? B : (Br[A].Parent == B ? A : INDEX_NONE);
-	return Child != INDEX_NONE && Br[Child].SampleRadius.Num() > 0 && Br[Child].SampleRadius[0] >= Tuning.JunctionMinRadius;
+	if (Child == INDEX_NONE) return INDEX_NONE;
+	// Roots are left out: where they meet the trunk at the ground the ant is near home and the views are low and odd.
+	if (Br[A].Level < 0 || Br[B].Level < 0) return INDEX_NONE;
+	return Br[Child].SampleRadius.Num() > 0 && Br[Child].SampleRadius[0] >= Tuning.JunctionMinRadius ? Child : INDEX_NONE;
 }
 
 void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis)
@@ -526,27 +538,50 @@ void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, cons
 	JunctionWeightUsed = 0.f;
 	const int32 Last = JunctionLastBranch;
 	JunctionLastBranch = CurrentBranch;
-	if (!Tuning.bJunctionSteer || HeldFwd.IsNearlyZero() || State != EAntState::Walking)
+	if (!Tuning.bJunctionSteer || HeldFwd.IsNearlyZero() || State != EAntState::Walking || !Tree.IsValid())
+	{
+		ResetJunctionSteer();
+		JunctionLastBranch = CurrentBranch;
+		return;
+	}
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	// A crossing between a branch and its parent or child starts the follow: the carried direction has just been bent
+	// through the junction's curve, and the screen reading says where the stick points now. Before the crossing nothing
+	// changes (the walks measured were right up to it).
+	const int32 Child = (Last != INDEX_NONE && CurrentBranch != Last) ? SteerJunctionChild(Last, CurrentBranch) : INDEX_NONE;
+	if (Child != INDEX_NONE)
+	{
+		const bool bSameJunction = Child == JunctionChild;
+		// The same junction again (back across its seam, a gust's push) neither restarts a running follow nor fires again
+		// before the ant has been away from it; another junction restarts the follow with its own reading.
+		if (!bSameJunction || (!bJunctionSpent && JunctionAfter <= 0.f))
+		{
+			const FTreeBranch& C = Br[Child];
+			JunctionChild = Child;
+			JunctionParent = C.Parent;
+			JunctionAnchor = Pos;
+			const float Base = C.SampleRadius.Num() > 0 ? C.SampleRadius[0] : 0.f;
+			JunctionRearm = FMath::Max3(C.FilletOuter, 3.f * Base, 150.f) + FMath::Max(Tuning.JunctionRearmCm, 0.f);
+			JunctionAfter = Tuning.JunctionAfterSeconds;
+			bJunctionSpent = true;
+		}
+	}
+	// Used up: re-armed for that junction once the ant is well away from where it fired.
+	if (bJunctionSpent && JunctionAfter <= 0.f && FVector::Dist(Pos, JunctionAnchor) > JunctionRearm)
+	{
+		bJunctionSpent = false;
+		JunctionChild = JunctionParent = INDEX_NONE;
+	}
+	if (JunctionAfter <= 0.f) return;
+	// The follow belongs to that junction's two branches: onto a third (a twig, the next limb) it stops.
+	if (CurrentBranch != JunctionChild && CurrentBranch != JunctionParent)
 	{
 		JunctionAfter = 0.f;
-		bJunctionSpent = false;
 		return;
 	}
-	// A crossing between a branch and its parent or child starts the follow, once per junction: the carried direction has
-	// just been bent through the junction's curve, and the screen reading says where the stick points now. Before the
-	// crossing nothing changes (the walks measured were right up to it).
-	if (Last != INDEX_NONE && CurrentBranch != Last && !bJunctionSpent && JunctionAfter <= 0.f && IsSteerJunction(Last, CurrentBranch))
-	{
-		JunctionAfter = Tuning.JunctionAfterSeconds;
-		bJunctionSpent = true;
-	}
-	if (JunctionAfter <= 0.f)
-	{
-		// Used up: re-armed once the ant is away from every junction zone of the branch it is on.
-		if (bJunctionSpent && JunctionWeightAt(Pos) <= 0.f) bJunctionSpent = false;
-		return;
-	}
-	JunctionAfter = FMath::Max(JunctionAfter - Dt, 0.f);
+	// The last tick follows only for the time that was left.
+	const float Step = FMath::Min(Dt, JunctionAfter);
+	JunctionAfter -= Step;
 	// The live camera's reading of the stick, trusted as far as the bark is seen well (the exact mapping's fit); where it
 	// is not (edge-on, a rolled grazing view) the carried direction stays.
 	FVector F, R;
@@ -561,25 +596,27 @@ void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, cons
 		MakeScreenBasis(N, Axis, F, R, 0);
 	}
 	if (Trust <= 0.f || F.IsNearlyZero() || R.IsNearlyZero()) return;
+	// Where the held stick points now, carried and as read; the basis turns as one rotation about the normal by the
+	// fraction of the angle between them, so its two axes keep their angle and never meet. A reading that is mirrored
+	// against the carried basis (seen through the wood) is not copied: only the held stick's direction converges, the
+	// carried handedness stays, so a diagonal never cancels or flips mid-turn.
+	const FVector HeldWish = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+	const FVector ReadWish = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
+	if (HeldWish.IsNearlyZero() || ReadWish.IsNearlyZero()) return;
+	const FVector A = ProjectOnPlane(HeldWish, N).GetSafeNormal(), B = ProjectOnPlane(ReadWish, N).GetSafeNormal();
+	if (A.IsNearlyZero() || B.IsNearlyZero()) return;
+	const double Angle = FMath::Atan2(FVector::DotProduct(FVector::CrossProduct(A, B), N), FVector::DotProduct(A, B));
 	if (Tuning.bJunctionGate)
 	{
 		// Only as far as the carried direction disagrees with the reading: one that is already right stays as it is.
-		const FVector HeldWish = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
-		const FVector ReadWish = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
-		if (HeldWish.IsNearlyZero() || ReadWish.IsNearlyZero()) return;
-		const float Off = (float)FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(HeldWish, ReadWish), -1.0, 1.0)));
-		Trust *= FMath::SmoothStep(Tuning.JunctionGateFromDeg, FMath::Max(Tuning.JunctionGateFullDeg, Tuning.JunctionGateFromDeg + 1.f), Off);
+		Trust *= FMath::SmoothStep(Tuning.JunctionGateFromDeg, FMath::Max(Tuning.JunctionGateFullDeg, Tuning.JunctionGateFromDeg + 1.f), (float)FMath::RadiansToDegrees(FMath::Abs(Angle)));
 		if (Trust <= 0.f) return;
 	}
-	const double Alpha = (1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Dt)) * Trust;
-	auto TurnToward = [&](FVector& V, const FVector& Goal)
-	{
-		const FVector T = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(V, Goal), Alpha).RotateVector(V);
-		const FVector OnBark = ProjectOnPlane(T, N).GetSafeNormal();
-		if (!OnBark.IsNearlyZero()) V = OnBark;
-	};
-	TurnToward(HeldFwd, F);
-	TurnToward(HeldRight, R);
+	// Exponential in time with the trust inside the rate, so the share closed per second does not depend on the frame rate.
+	const double Alpha = 1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Trust * Step);
+	const FQuat Turn(N, Angle * Alpha);
+	HeldFwd = ProjectOnPlane(Turn.RotateVector(HeldFwd), N).GetSafeNormal();
+	HeldRight = ProjectOnPlane(Turn.RotateVector(HeldRight), N).GetSafeNormal();
 	JunctionWeightUsed = Trust;
 }
 
@@ -701,7 +738,7 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 		if (BranchBlend >= 0.99f) { Rule = FString::Printf(TEXT("screen direction, branch: %s"), Snap); RuleColor = FColor::Orange; }
 		else if (BranchBlend > 0.01f) { Rule = FString::Printf(TEXT("screen direction, %d%% branch (%s)"), FMath::RoundToInt(BranchBlend * 100.f), Snap); RuleColor = FColor::Yellow; }
 		else { Rule = TEXT("screen direction, free"); }
-		if (Tuning.bExactScreenDir) Rule += TEXT(", exact (trial)");
+		if (Tuning.bExactScreenDir) Rule += TEXT(", exact mapping");
 	}
 	else if (bWantsMove && !bWheel && ThinBlend > 0.01f) { Rule = TEXT("thin-branch rules (gentle stick)"); RuleColor = FColor::Magenta; }
 	else if (BranchBlend >= 0.99f) { Rule = TEXT("steering wheel"); RuleColor = FColor::Orange; }
@@ -826,10 +863,16 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 	if (bWalking)
 	{
 		const FColor Dim(RuleColor.R / 2 + 40, RuleColor.G / 2 + 40, RuleColor.B / 2 + 40);
-		DrawPath(FwdPreview, RuleColor, 4.f, TEXT("W"));
-		DrawPath(PreviewWish(FVector2D(0.0, -1.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("S"));
-		DrawPath(PreviewWish(FVector2D(-1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("A"));
-		DrawPath(PreviewWish(FVector2D(1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("D"));
+		// The labels say which reading the paths come from when it is not the exact mapping: the held one (taken at the
+		// press) while the stick is held, else what a press now would read; so in a fallback the W path and its label
+		// show where the ant will go and why.
+		FVector LiveF, LiveR;
+		MakeScreenBasis(N, Axis, LiveF, LiveR);
+		const FString Tag = (bScreen && !HeldFwd.IsNearlyZero()) ? HeldTag : (bScreen ? ReadingTag() : FString());
+		DrawPath(FwdPreview, RuleColor, 4.f, *(FString(TEXT("W")) + Tag));
+		DrawPath(PreviewWish(FVector2D(0.0, -1.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("S")) + Tag));
+		DrawPath(PreviewWish(FVector2D(-1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("A")) + Tag));
+		DrawPath(PreviewWish(FVector2D(1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("D")) + Tag));
 		if (bWantsMove)
 		{
 			DrawPath(LastWish, FColor::White, 5.f, nullptr);
@@ -849,6 +892,13 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere, Axis);
 	LeafDebug::InputVizColor = RuleColor;
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("Input view (F3): %s"), *Rule));
+	if (bScreen)
+	{
+		FVector LiveF, LiveR;
+		MakeScreenBasis(N, Axis, LiveF, LiveR);
+		LeafDebug::InputVizLines.Add(FString::Printf(TEXT("a press now reads: %s%s"), *DescribeReading(),
+			HeldFwd.IsNearlyZero() ? TEXT("") : *FString::Printf(TEXT("   held since the press:%s"), HeldTag.IsEmpty() ? TEXT(" exact") : *HeldTag)));
+	}
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("branch %d (level %d), radius %.0f cm   branch rules %d%%   snapshot %s"),
 		CurrentBranch, Level, RadiusHere, FMath::RoundToInt(BranchBlend * 100.f), bScreen ? (HeldFwd.IsNearlyZero() ? TEXT("none (live camera)") : TEXT("held")) : TEXT("n/a")));
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("stick (%.2f, %.2f)   camera turning %.0f deg/s   ControlStyle %d, snap on branches %s"),

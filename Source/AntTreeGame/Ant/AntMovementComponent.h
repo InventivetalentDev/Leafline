@@ -135,8 +135,9 @@ struct FAntMoveTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionFollowRate = 10.f;
 	/** Junction steer: how long after the crossing it follows the screen reading (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionAfterSeconds = 1.f;
-	/** Junction steer: the zones that re-arm it are the fillet zones (to FilletOuter) times this. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionZoneScale = 1.f;
+	/** Junction steer: it re-arms for the same junction once the ant is this far beyond the junction's zone (the fillet
+	 *  zone to FilletOuter, at least 3 base radii and 150 cm) from where it fired (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionRearmCm = 50.f;
 	/** Junction steer: follow only as far as the carried direction disagrees with the reading: not at all within
 	 *  JunctionGateFromDeg of it, fully from JunctionGateFullDeg (a carried direction that is already right stays as it is).
 	 *  Off by default: measured (P8), it spared 2 of 9 walks the steer made worse but cut its gain from 38 % to 30 %. */
@@ -351,11 +352,15 @@ private:
 	/** Exact screen direction: fills the tangent directions whose screen image points up and right; returns the fit
 	 *  (see ExactMinFit), 0 when the bark is seen edge-on or there is no camera. */
 	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind = false) const;
-	/** Junction steer: 0..1, how deep P lies in the zone of a junction of the current branch (its own with its parent, or one
-	 *  of its children's): 1 within the fillet's inner radius, 0 beyond its outer radius (both times JunctionZoneScale). */
-	float JunctionWeightAt(const FVector& P) const;
-	/** Junction steer: A and B are a branch and its parent, the child at least JunctionMinRadius at its base. */
-	bool IsSteerJunction(int32 A, int32 B) const;
+	/** The input view: what the live reading is made of (exact, the old rule, or a blend) in words. */
+	FString DescribeReading() const;
+	/** The input view's label tag for the live reading: empty for the exact mapping, else what is in charge. */
+	FString ReadingTag() const;
+	/** Junction steer: A and B are a branch and its parent, the child at least JunctionMinRadius at its base and neither a
+	 *  root; returns the child (INDEX_NONE when not such a junction). */
+	int32 SteerJunctionChild(int32 A, int32 B) const;
+	/** Junction steer: forget the junction bookkeeping (any state change, a teleport, a fresh reading). */
+	void ResetJunctionSteer();
 	/** Junction steer: after a crossing, turn the held directions toward the screen reading (called from UpdateHeldInput). */
 	void SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis);
 	/** Along / around candidates on a branch for a direction, with the current snap kept unless another fits clearly better. */
@@ -452,12 +457,21 @@ private:
 	float HeldIdle = 0.f;
 	bool bPlayerLooking = false;
 	int32 SnapChoice = -1;
-	// Junction steer: the branch last frame (a crossing is a change between a branch and its parent or child), the time
-	// left to follow the screen reading, whether this junction's follow is used up, and the weight used this frame (debug).
+	// Junction steer: the branch last walking frame (a crossing is a change between a branch and its parent or child); the
+	// junction it fired at (its child and parent), where, and how far from there it re-arms; the time left to follow the
+	// screen reading; whether that junction's follow is used up; the weight used this frame (debug).
 	int32 JunctionLastBranch = INDEX_NONE;
+	int32 JunctionChild = INDEX_NONE;
+	int32 JunctionParent = INDEX_NONE;
+	FVector JunctionAnchor = FVector::ZeroVector;
+	float JunctionRearm = 0.f;
 	float JunctionAfter = 0.f;
 	bool bJunctionSpent = false;
 	float JunctionWeightUsed = 0.f;
+	// The last live reading (MakeScreenBasis, mode -1), for the input view: the exact mapping's fit (-1 none).
+	mutable float ReadFit = -1.f;
+	/** ReadingTag() of the reading the held directions were taken with (at the press). */
+	FString HeldTag;
 
 	float FollowWait = 0.f;
 	double FollowLag = 0.0;
