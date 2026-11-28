@@ -141,6 +141,53 @@ struct FFliesTuning
 	 *  (FDayTuning::RideReach). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float RowOnTrailReach = 0.f;
 
+	/** O8 (overseer, 28 Nov: flies found in the world, not by a HUD marker). The screen-edge fly pointer with its distance
+	 *  (Leaf.Tune flies bFlyPointer). Off by default: the swarm is found by how it looks and sounds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bFlyPointer = false;
+	/** O8: a swarm that reads at play distance (Leaf.Tune flies bSwarmReads): more and larger specks in a looser, wider
+	 *  ball that circles faster, flies darting out and back, a bright wing glint and a faint shadow of the ball on the
+	 *  bark. Off: the O2 look (the values above). Visual only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bSwarmReads = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 ReadSpecksMin = 16;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 ReadSpecksMax = 22;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadBallRadius = 110.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadHoverHeight = 75.f;
+	/** Body and wings this many times the O2 size, never thinner than ReadMinBodyPixels. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadBodyScale = 1.35f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadMinBodyPixels = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadCircleSpeed = 1.6f;
+	/** Darting: each speck starts a dart about this often (per second), out this far and back over this long. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadDartRate = 0.35f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadDartDistance = 70.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadDartSeconds = 0.45f;
+	/** The wing glint: alpha up by this at the top of a beat, the colour toward ReadGlintColor (M_Exposure's gain makes
+	 *  0.15 near white). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadWingGlint = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor ReadGlintColor = FLinearColor(0.11f, 0.11f, 0.105f, 1.f);
+	/** The ball's shadow on the bark (M_ContactShadow): its radius, and its alpha at the centre (0 turns it off). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadShadowRadius = 95.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadShadowAlpha = 0.65f;
+	/** O8: the hum carries (Leaf.Tune flies bHumCarries): its volume follows the listener's distance to the ball as
+	 *  HumCarryVolume x min(1, HumCarryRef / d), fading to silence over the last 30% before HumCarryMax, so it is heard
+	 *  over the wind bed and the music from about 15 m and grows as the ant nears. Off: the O2 hum (HumVolume, linear
+	 *  from HumInner to HumInner + HumFalloff). The clinging share and pitch apply both ways. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bHumCarries = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryVolume = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryRef = 400.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryMax = 4000.f;
+	/** O8 (overseer, 28 Nov: "what do flies actually do?"), the harm shown (Leaf.Tune flies bShowPester): while a laden ant
+	 *  is pestered the flies close in tight round its piece, the ant tosses its head and the piece wobbles harder toward
+	 *  the drop, and the shake as it lets go is longer and larger. Visual only (the ant keeps walking: stopping it would
+	 *  be a sim change). Off: the O2 look (the ball drifts toward the ant, a short shake at the drop). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bShowPester = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float PesterBallShare = 0.28f;
+	/** O8, the harm said once (Leaf.Tune flies bHarmHints): the first-fly hint says what flies do and the answer; the gust
+	 *  line is its own later hint, the first time a swarm is down in a gust within sight. Off: the O2 hint. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bHarmHints = true;
+	/** O8 (Leaf.Tune flies bGuardsNote): on the nest screen after the first fly day, "Pieces lost to flies: N" stands
+	 *  above the Guards row, so the purchase explains itself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bGuardsNote = true;
+
 	/** Guards (tier 2): the small ant on a guarded piece, as a share of the ant's size. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guards") float GuardScale = 0.33f;
 };
@@ -220,6 +267,9 @@ public:
 	/** The colony has met the flies: from day FirstFlyDay (bFliesFromDay); old rule: one tree from stage FirstFlyStage,
 	 *  else from day FirstFlyDayNoOneTree. */
 	bool HasColonyMetFlies() const;
+	/** O8 (bHarmHints): the gust hint is due: the swarms are down in this gust and one has been in sight (on screen within
+	 *  HintSeeDistance of the camera, or within HintNearDistance of the controlled ant). The HUD shows it once a session. */
+	bool ShouldShowGustHint() const { return Tuning.bFlies && Tuning.bHarmHints && AreSwarmsDown() && bGustSeen; }
 	/** bClingInGust: the swarms are down on the bark in a gust (seen, harmless). */
 	bool AreSwarmsDown() const { return Tuning.bFlies && Tuning.bClingInGust && IsHiddenByWind(); }
 	/** O2: the rows for the wind panel, nearest swarm first, at most two: swarms present on a trail (also while they
@@ -286,7 +336,14 @@ private:
 		int32 VisSerial = -1;
 		int32 VisScatterSerial = 0;
 		struct FSpeck { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FVector Phase = FVector::ZeroVector; FVector Freq = FVector::OneVector; float Wing = 0.f; float WingHz = 0.f; FVector Out = FVector::ZeroVector;
-			FVector Spot = FVector::ZeroVector; FVector SpotN = FVector::UpVector; float Along = 0.5f; float Across = 0.f; int32 SpotSerial = -1; };
+			FVector Spot = FVector::ZeroVector; FVector SpotN = FVector::UpVector; float Along = 0.5f; float Across = 0.f; int32 SpotSerial = -1;
+			float DartT = 0.f; FVector DartDir = FVector::ZeroVector; };
+		// O8 (bHumCarries): the hum was started flat (its volume set from the distance here), and the last values (FliesInfo).
+		bool bHumCarry = false;
+		float HumDist = 0.f, HumVol = 0.f;
+		// O8 (bSwarmReads): the shadow disc, projected onto the bark round ShadowAt.
+		FVector ShadowAt = FVector(1e9);
+		TArray<FVector> ShadowPts;
 		float VisDown = 0.f;           // bClingInGust: 0 flying, 1 down on the bark (eased)
 		// O2b: on one of yesterday's trails (no line; OldRoute is that trail's points, nest first).
 		bool bOld = false;
@@ -330,6 +387,9 @@ private:
 	/** Logs, for a line laid on a fly day, whether its route has a stretch 15 m (MinFromPatch) and 12 m from the patch,
 	 *  needs the fallback, or has none (Tools/n3_line_check.py counts them). */
 	void LogLineCheck(int32 LineIdx) const;
+	/** O8, log only: does the scout's way up this line (its route, nest first) pass within sight of a present swarm
+	 *  (within 12 m, with a clear line from above the trail to the ball)? Logs the nearest approach either way. */
+	void LogSeenCheck(int32 LineIdx) const;
 	/** A line still in use: pieces left, a recruit out on it (walking out, cutting or coming home), or the scout's piece
 	 *  on its way home. A swarm leaves a line only when this ends ("its trail ran dry"). */
 	bool IsLineBusy(int32 Line) const;
@@ -347,6 +407,11 @@ private:
 	/** O2b: display; the hint waits until a swarm has been seen (UpdateHintSeen). */
 	void UpdateHintSeen();
 	bool bHintSeen = false;
+	/** O8: a swarm down in the current gust has been in sight (reset when the gust is over). */
+	bool bGustSeen = false;
+	/** O8, the seen check: where each swarm hovered when the day started (on yesterday's trails), so the day's first line
+	 *  is judged against where the swarm was while its scout walked up, not where it flew once the line was laid. */
+	TArray<FVector> DayStartBall;
 	bool bEarlyDone = false;
 	/** Waiting slots try to find a stretch (start of a shift, or a re-form). */
 	void TryPlaceWaiting(const TCHAR* Why, bool bQuiet = false);
@@ -389,6 +454,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Flies") TObjectPtr<UProceduralMeshComponent> Mesh;
 	UPROPERTY() TObjectPtr<UMaterialInterface> SoftMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInterface> ShadowMaterial;
+	int32 BuiltShadowVerts = 0;
+	bool bShadowParked = true;
+	int32 LastShadows = 0;
 	UPROPERTY(Transient) TObjectPtr<ATreeActor> Tree;
 	UPROPERTY(Transient) TObjectPtr<AWindSystem> Wind;
 	UPROPERTY(Transient) TObjectPtr<ADayDirector> Director;

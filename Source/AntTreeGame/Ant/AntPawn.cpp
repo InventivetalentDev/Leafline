@@ -483,17 +483,39 @@ void AAntPawn::UpdateIdle(float Dt)
 	{
 		// Flies: a quick shake of the head (and a flick of the antennae) as the piece goes. Visual only.
 		FliesShakeTime += Dt;
-		constexpr float ShakeSeconds = 0.8f;
+		// O8 (bShowPester): a longer, harder shake as it lets go, so the drop reads.
+		const float ShakeSeconds = bStrongFliesShake ? 1.3f : 0.8f;
+		const float ShakeAmp = bStrongFliesShake ? 0.6f : 0.38f;
 		if (FliesShakeTime >= ShakeSeconds)
 		{
 			FliesShakeTime = -1.f;
+			bStrongFliesShake = false;
 		}
 		else
 		{
-			const float Shake = FMath::Sin(FliesShakeTime * 2.f * PI * 5.f) * 0.38f * FMath::Sin(PI * FliesShakeTime / ShakeSeconds);
+			const float Shake = FMath::Sin(FliesShakeTime * 2.f * PI * 5.f) * ShakeAmp * FMath::Sin(PI * FliesShakeTime / ShakeSeconds);
 			IdleHead.X += Shake;
 			IdleAntL.X += 0.6f * Shake;
 			IdleAntR.X -= 0.6f * Shake;
+		}
+	}
+	// O8 (bShowPester): while flies pester it, the ant tosses its head and flicks its antennae, faster and wider as the
+	// two seconds run out (eased in and out; lapses when the fly system stops setting it). Visual only.
+	{
+		if (PesterShown > 0.01f && FliesShakeTime < 0.f)
+		{
+			const float Amp = PesterShown * (0.22f + 0.3f * PesterShown);
+			const float Toss = FMath::Sin(VisTime * 2.f * PI * (4.f + 3.f * PesterShown)) * Amp;
+			IdleHead.X += Toss;
+			IdleHead.Y += 0.35f * Amp * FMath::Sin(VisTime * 2.f * PI * 2.7f);
+			IdleAntL.X += 0.9f * Toss;
+			IdleAntR.X -= 0.9f * Toss;
+			IdleAntL.Y += 0.5f * Amp * FMath::Sin(VisTime * 2.f * PI * 9.f);
+			IdleAntR.Y += 0.5f * Amp * FMath::Sin(VisTime * 2.f * PI * 9.f + 1.7f);
+		}
+		else if (PesterShown <= 0.01f && FliesShakeTime < 0.f && VisTime - PesterSetAt > 3.f)
+		{
+			bStrongFliesShake = false; // passed untouched (or scattered): the next drop starts from the plain shake
 		}
 	}
 	PushIdle();
@@ -1421,6 +1443,8 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	// It drives in-world cues: the carried piece shakes, the body leans and shivers; sheltered spots stay calm.
 	const AWindSystem* Wind = AWindSystem::Get(this);
 	VisTime += Dt;
+	// O8 (bShowPester): how pestered the ant looks (eased; lapses when the fly system stops setting it).
+	PesterShown = FMath::Lerp(VisTime - PesterSetAt < 0.2f ? PesterShare : 0.f, PesterShown, FMath::Exp(-8.f * Dt));
 	FeltTimer -= Dt;
 	if (FeltTimer <= 0.f && Wind && Movement)
 	{
@@ -1489,6 +1513,20 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 			Rot.Roll += T.GaitRollDeg * GaitAmount * FMath::Sin(GaitPhase + 0.6f);
 			Loc.Z += T.GaitBobCm * GaitAmount * FMath::Abs(FMath::Cos(GaitPhase));
 		}
+		// O8 (bShowPester): pestered, the whole body jerks and twists as it tries to shake the flies off, harder toward
+		// the drop; and as it lets go, the shudder of the head shake (visual only).
+		{
+			const float SinceDrop = VisTime - PesterDropAt;
+			const float ShakeK = SinceDrop >= 0.f && SinceDrop < 1.3f ? FMath::Sin(PI * SinceDrop / 1.3f) : 0.f;
+			const float P = FMath::Max(PesterShown, ShakeK);
+			if (P > 0.01f)
+			{
+				Rot.Yaw += 9.f * P * FMath::Sin(VisTime * 2.f * PI * 6.5f);
+				Rot.Roll += 7.f * P * FMath::Sin(VisTime * 2.f * PI * 5.1f + 0.8f);
+				Rot.Pitch += 4.f * P * FMath::Sin(VisTime * 2.f * PI * 3.7f + 2.f);
+				Loc.Y += 0.5f * P * FMath::Sin(VisTime * 2.f * PI * 6.5f + 1.2f);
+			}
+		}
 		// Gripping: pressed flat to the bark with the legs spread, trembling with the wind.
 		if (VisState == EAntState::Gripping)
 		{
@@ -1531,8 +1569,15 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 	{
 		const float A = 2.f + 28.f * WindFeel;
 		const float F = 2.5f + 4.f * WindFeel;
-		const FRotator Shake(A * 0.6f * FMath::Sin(VisTime * 2.f * PI * F), A * 0.35f * FMath::Sin(VisTime * 2.f * PI * F * 0.73f + 1.3f),
+		FRotator Shake(A * 0.6f * FMath::Sin(VisTime * 2.f * PI * F), A * 0.35f * FMath::Sin(VisTime * 2.f * PI * F * 0.73f + 1.3f),
 			A * FMath::Sin(VisTime * 2.f * PI * F * 1.21f + 0.4f));
+		if (PesterShown > 0.01f)
+		{
+			// O8: pestered, the piece jerks with the head and works loose (degrees, growing toward the drop).
+			const float W = PesterShown * (8.f + 22.f * PesterShown);
+			Shake += FRotator(W * 0.7f * FMath::Sin(VisTime * 2.f * PI * 6.3f), W * 0.5f * FMath::Sin(VisTime * 2.f * PI * 4.1f + 0.9f),
+				W * FMath::Sin(VisTime * 2.f * PI * 5.2f + 2.1f));
+		}
 		FragmentMesh->SetRelativeRotation(FragmentRestRotation + Shake);
 	}
 
@@ -1852,6 +1897,7 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 			FlutterTime = 0.f;
 		}
 		FliesShakeTime = 0.f;
+		if (bStrongFliesShake) PesterDropAt = VisTime; // O8: the body shudders as it lets go
 		if (bRecruit)
 		{
 			if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece, Cause);
