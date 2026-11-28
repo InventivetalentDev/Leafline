@@ -1,0 +1,29 @@
+# L1 leaf material 2, final check: the two nest views (backlit leaves), off and on alternated twice, same camera; 28 s after the evening sun change so exposure has settled.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.CrownTop 1
+0|Leaf.Tune look SunTimeOverride 0.5
+4|Leaf.Cinematic 1
+4|Leaf.Goto -420 1900 10 -77 50
+11|Leaf.Tune look bLeafMaterial2 False
+13|SHOT nestup-n-off1
+14|Leaf.Tune look bLeafMaterial2 True
+16|SHOT nestup-n-on1
+17|Leaf.Tune look bLeafMaterial2 False
+19|SHOT nestup-n-off2
+20|Leaf.Tune look bLeafMaterial2 True
+22|SHOT nestup-n-on2
+23|Leaf.Tune look SunTimeOverride 1
+51|Leaf.Tune look bLeafMaterial2 False
+53|SHOT nestup-e-off1
+54|Leaf.Tune look bLeafMaterial2 True
+56|SHOT nestup-e-on1
+57|Leaf.Tune look bLeafMaterial2 False
+59|SHOT nestup-e-off2
+60|Leaf.Tune look bLeafMaterial2 True
+62|SHOT nestup-e-on2
+63|Leaf.QuitAfter 1
