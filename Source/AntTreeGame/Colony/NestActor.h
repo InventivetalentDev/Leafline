@@ -75,6 +75,14 @@ protected:
 	/** The colony grows: polls the colony and the nest's place, rebuilds when they change (stage and Brood changes wait
 	 *  until no shift or harvest is running), sways the idle ants and counts ants that walk through a tall added thing. */
 	void UpdateGrowth(float DeltaTime);
+	/** U1 round 2: the file of ants between the mound and the trunk's foot (Colony/NestFile.cpp, FDayTuning::bNestFile). */
+	void UpdateNestFile(float DeltaTime);
+	void BuildNestFile();
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> FileAntParts;
+	UPROPERTY()
+	TArray<TObjectPtr<class UMaterialInstanceDynamic>> FileAntMIDs;
+	TArray<float> FileAntS;
 	void BuildGrowth(int32 Stage, int32 Ants);
 	void ClearGrowth();
 	void CountAntsInside();

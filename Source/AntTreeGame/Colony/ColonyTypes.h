@@ -240,6 +240,11 @@ struct FDayTuning
 	 *  trail's swatch) and "Bird diving!" or "Flies ahead" only while urgent. The text HUD (Leaf.HudIcons 0) keeps short
 	 *  words, one per row. False: the panel as before (sentences per row). Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bLeanWindPanel = true;
+	/** U1 round 2 (overseer, 28 Nov): nothing said twice on screen. The wind panel's urgent line only while the prompt line
+	 *  shows something else; no knot hint while the ant is inside the knot; trail rows as swatch, bar and Home/Lost; no
+	 *  "next milestone at N" under the colony bar; the worker row as number and icon (icon HUD); no "empty" beside the
+	 *  carry read-out's faint leaf (icon HUD); panel icons at least 24 screen px. False: all as before. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bLeanPanels = true;
 	/** U1 (owner, 28 Nov: the nest is "kinda hard to find sometimes" on the way down): a nest icon at the screen edge
 	 *  toward the entrance, no distance, while the controlled ant carries a leaf piece or walks home after a fall, and is
 	 *  within NestPointerRange of the nest (straight line) or on the ground or a root. With the nest on screen the icon
@@ -254,6 +259,9 @@ struct FDayTuning
 	 *  Published to MPC_View (NestPos, NestTrailKeep, NestContrast) by AAntCamera::PublishView; M_Trail, M_TrailSmoke and
 	 *  M_NestSoil read them (main builds those from the brief). False: both as before. Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bNestFindable = true;
+	/** U1 round 2: a thin file of three ants walking between the mound and the trunk's foot all day, on the worn path when
+	 *  it is on (Colony/NestFile.cpp). Display only: no collision, nothing in the walking field or the colony. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bNestFile = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestTrailKeep = 1000.f;
 	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
 	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger

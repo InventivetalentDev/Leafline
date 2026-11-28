@@ -129,6 +129,7 @@ void ANestActor::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	UpdateGrowth(DeltaTime);
+	UpdateNestFile(DeltaTime);
 	if (Pulse <= 0.f) return;
 	Pulse = FMath::Max(0.f, Pulse - DeltaTime * 1.5f);
 	// SM_Nest follows the walking surface: a sideways pulse lifts the rim off it (about 1 cm even at 0.05), and deposits

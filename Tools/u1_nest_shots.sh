@@ -25,9 +25,9 @@ for tree in 1 2 3; do
 		add $t "Leaf.Bird 0"; t=$((t + 1))
 	fi
 	add $t "Leaf.TestLines 2 0.4 any"; t=$((t + 12))
-	for h in 20 10 5; do
+	for h in ${HEIGHTS:-20 10 5}; do
 		for deg in 0 90 180 270; do
-			add $t "Leaf.WindSpot $deg $((h * 100))"
+			add $t "Leaf.WindSpot $deg $(awk "BEGIN{print int($h*100)}")"
 			[ "${LADEN:-0}" = 1 ] && add $t "Leaf.Carry 0.4"
 			add "$t.6" "Leaf.Aim down $PITCH"
 			add $((t + 2)) "HighResShot ${RX}x${RY}"
