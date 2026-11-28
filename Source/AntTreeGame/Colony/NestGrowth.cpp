@@ -22,7 +22,7 @@ namespace NestGrowth
 	// The engine shapes are smooth and catch the low sun, so these are a little darker than the shader's colours.
 	const FLinearColor PelletTones[3] = { FLinearColor(0.085f, 0.056f, 0.034f), FLinearColor(0.12f, 0.078f, 0.047f), FLinearColor(0.155f, 0.1f, 0.06f) };
 	const FLinearColor HeapTones[2] = { FLinearColor(0.075f, 0.05f, 0.03f), FLinearColor(0.1f, 0.066f, 0.04f) };
-	const FLinearColor MoundTone = FLinearColor(0.065f, 0.044f, 0.027f);
+	const FLinearColor MoundTone = FLinearColor(0.06f, 0.04f, 0.025f); // under the pellet piles, so darker
 	// The mound's own scrap green (ANestActor's ScrapMID) and a drier, yellower one.
 	const FLinearColor ScrapTones[2] = { FLinearColor(0.07f, 0.13f, 0.035f), FLinearColor(0.12f, 0.125f, 0.04f) };
 	// Idle ant places (cm from the entrance centre, degrees from the trunk direction): behind the entrance, two rows.
@@ -145,8 +145,11 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 	FRandomStream Rng(Seed);
 	int32 NumPellets = 0, NumHeaps = 0, NumScraps = 0, NumMounds = 0;
 
-	// The second and third spoil mounds: a low dome each, from milestone 1 and 2, both a quarter larger at milestone 3.
-	struct FMound { FVector2D C = FVector2D::ZeroVector; float Rad = 0.f; float H = 0.f; float Yaw = 0.f; float Squash = 1.f; float Z = 0.f; };
+	// The second and third spoil mounds (milestone 1 and 2, a quarter larger at 3): heaps of dug earth, not domes. Each is
+	// five to seven low overlapping domes (an uneven outline) under the same dug pellets as the rim, with spoil trailing
+	// toward the entrance. Single smooth domes, and lumps on them, read as eggs from above.
+	struct FDome { FVector2D C = FVector2D::ZeroVector; float Rad = 0.f; float Asp = 1.f; float Yaw = 0.f; float H = 0.f; float Z = 0.f; };
+	struct FMound { FVector2D C = FVector2D::ZeroVector; float Rad = 0.f; float H = 0.f; TArray<FDome> Domes; };
 	const float Grow3 = Stage >= 3 ? 1.25f : 1.f;
 	FMound Mounds[2];
 	Mounds[0].C = Polar(R + 58.f * Grow3, 150.f);
@@ -155,58 +158,76 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 	Mounds[1].C = Polar(R + 68.f * Grow3, -142.f);
 	Mounds[1].Rad = Tuning.ThirdMound.X * Grow3;
 	Mounds[1].H = Tuning.ThirdMound.Y * Grow3;
-	for (FMound& M : Mounds)
+	for (int32 m = 0; m < 2; ++m)
 	{
-		M.Yaw = Rng.FRandRange(0.f, 180.f);
-		M.Squash = Rng.FRandRange(0.78f, 0.92f);
+		FMound& M = Mounds[m];
+		FRandomStream DR(Seed + 31 * (m + 1));
+		const int32 N = DR.RandRange(5, 7);
+		for (int32 k = 0; k < N; ++k)
+		{
+			FDome D;
+			D.C = M.C + (k == 0 ? FVector2D::ZeroVector : Polar(DR.FRandRange(0.3f, 0.62f) * M.Rad, DR.FRandRange(-180.f, 180.f)));
+			D.Rad = (k == 0 ? 0.5f : DR.FRandRange(0.26f, 0.42f)) * M.Rad;
+			D.Asp = DR.FRandRange(0.65f, 1.f);
+			D.Yaw = DR.FRandRange(0.f, 180.f);
+			D.H = (k == 0 ? 0.8f : DR.FRandRange(0.35f, 0.6f)) * M.H;
+			M.Domes.Add(D);
+		}
 	}
+	// A dome's top over a point (cm above its foot), or below zero outside it. The sphere is sunk by 0.3 of its height.
+	auto DomeTop = [](const FDome& D, const FVector2D& P)
+	{
+		const FVector2D L = (P - D.C).GetRotated(-D.Yaw);
+		const float U = FMath::Square(L.X / D.Rad) + FMath::Square(L.Y / (D.Rad * D.Asp));
+		return U >= 1.f ? -1.f : -0.3f * D.H + 1.3f * D.H * FMath::Sqrt(1.f - U);
+	};
+	auto MoundTop = [&DomeTop](const FMound& M, const FVector2D& P, float& OutZ)
+	{
+		bool bOn = false;
+		for (const FDome& D : M.Domes)
+		{
+			const float T = DomeTop(D, P);
+			if (T > 0.05f && (!bOn || D.Z + T > OutZ))
+			{
+				OutZ = D.Z + T;
+				bOn = true;
+			}
+		}
+		return bOn;
+	};
 	for (int32 m = 0; m < 2; ++m)
 	{
 		FMound& M = Mounds[m];
 		if (Stage < m + 1 || M.Rad <= 0.f || M.H <= 0.f) continue;
-		M.Z = SurfaceZ(M.C.X, M.C.Y);
-		// A sphere sunk by 0.3 of its height shows a dome M.H high meeting the ground at a low angle.
-		const FVector Scale(M.Rad / 50.f, M.Rad * M.Squash / 50.f, 1.3f * M.H / 50.f);
-		MoundPart->AddInstance(FTransform(FRotator(0.f, M.Yaw, 0.f), FVector(M.C.X, M.C.Y, M.Z - 0.3f * M.H), Scale));
-		// Lumps of dumped soil over the dome, so it reads as a spoil heap and not a smooth stone.
-		FRandomStream LR(Seed + 31 * (m + 1));
-		for (int32 k = 0; k < 34; ++k)
+		for (FDome& D : M.Domes)
 		{
-			const float Rho = 0.9f * FMath::Sqrt(LR.FRand()), Th = LR.FRandRange(0.f, 2.f * PI);
-			const FVector2D U(Rho * FMath::Cos(Th) * M.Rad, Rho * FMath::Sin(Th) * M.Rad * M.Squash);
-			const FVector2D P = M.C + U.GetRotated(M.Yaw);
-			const float Z = M.Z - 0.3f * M.H + 1.3f * M.H * FMath::Sqrt(FMath::Max(0.f, 1.f - Rho * Rho));
-			const float LRad = LR.FRandRange(0.1f, 0.22f) * M.Rad, LH = LR.FRandRange(0.18f, 0.4f) * M.H;
-			HeapParts[LR.RandRange(0, 1)]->AddInstance(FTransform(FRotator(0.f, LR.FRandRange(0.f, 180.f), 0.f), FVector(P.X, P.Y, Z - 0.45f * LH),
-				FVector(LRad / 50.f, LRad * LR.FRandRange(0.65f, 1.f) / 50.f, 1.4f * LH / 50.f)));
+			D.Z = SurfaceZ(D.C.X, D.C.Y);
+			MoundPart->AddInstance(FTransform(FRotator(0.f, D.Yaw, 0.f), FVector(D.C.X, D.C.Y, D.Z - 0.3f * D.H),
+				FVector(D.Rad / 50.f, D.Rad * D.Asp / 50.f, 1.3f * D.H / 50.f)));
+			TallThings.Add({ D.C, D.Rad, D.H, m == 0 ? TEXT("second mound") : TEXT("third mound") });
+			AllThings.Add(TallThings.Last());
 		}
-		TallThings.Add({ M.C, M.Rad, M.H, m == 0 ? TEXT("second mound") : TEXT("third mound") });
-		AllThings.Add(TallThings.Last());
 		++NumMounds;
 	}
 
 	// Spoil heaps: low clumps of fresh soil round the far rim, past the mound's blend into the ground.
 	const int32 HeapMax = CountFor(Tuning.Heaps, 3), HeapCount = CountFor(Tuning.Heaps, Stage);
 	TArray<FVector2D> HeapAt;
+	struct FPile { FVector2D C; float Rad; float Asp; float Yaw; float H; float Z; int32 Seed; };
+	TArray<FPile> HeapPiles;
 	for (int32 i = 0; i < HeapMax; ++i)
 	{
 		const float Dist = R + Rng.FRandRange(6.f, 30.f);
 		const FVector2D P = Polar(Dist, BackAngle(Rng, Tuning.ClearAngle + 8.f));
-		const float Rad = Rng.FRandRange(4.5f, 10.f), Aspect = Rng.FRandRange(0.7f, 1.f), H = Rng.FRandRange(1.5f, 3.2f), Yaw = Rng.FRandRange(0.f, 180.f);
+		const float Rad = Rng.FRandRange(4.5f, 10.f), Aspect = Rng.FRandRange(0.7f, 1.f), H = Rng.FRandRange(1.2f, 2.4f), Yaw = Rng.FRandRange(0.f, 180.f);
 		const int32 ToneIndex = Rng.RandRange(0, 1);
 		HeapAt.Add(P);
 		if (i >= HeapCount) continue;
-		// A clump of three to six lumps, the biggest in the middle.
-		FRandomStream LR(Seed * 13 + i);
-		const int32 Lumps = LR.RandRange(3, 6);
-		for (int32 k = 0; k < Lumps; ++k)
-		{
-			const FVector2D Q = P + (k == 0 ? FVector2D::ZeroVector : Polar(LR.FRandRange(0.3f, 0.75f) * Rad, LR.FRandRange(-180.f, 180.f)));
-			const float LRad = (k == 0 ? 0.6f : LR.FRandRange(0.3f, 0.5f)) * Rad, LH = (k == 0 ? 1.f : LR.FRandRange(0.45f, 0.75f)) * H;
-			const float Z = SurfaceZ(Q.X, Q.Y);
-			HeapParts[(ToneIndex + k) % 2]->AddInstance(FTransform(FRotator(0.f, Yaw + 47.f * k, 0.f), FVector(Q.X, Q.Y, Z - 0.3f * LH),
-				FVector(LRad / 50.f, LRad * Aspect / 50.f, 1.3f * LH / 50.f)));
-		}
+		// A low dark base (hidden under the pile) and a pile of pellets over it: leafcutter spoil is dug pellets.
+		const float Z = SurfaceZ(P.X, P.Y);
+		HeapParts[0]->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), FVector(P.X, P.Y, Z - 0.3f * 0.7f * H),
+			FVector(0.85f * Rad / 50.f, 0.85f * Rad * Aspect / 50.f, 1.3f * 0.7f * H / 50.f)));
+		HeapPiles.Add({ P, Rad, Aspect, Yaw, H, Z, ToneIndex });
 		TallThings.Add({ P, Rad, H, TEXT("spoil heap") });
 		AllThings.Add(TallThings.Last());
 		++NumHeaps;
@@ -224,6 +245,31 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		AllThings.Add({ P, Rad, H, TEXT("pellet") });
 		++NumPellets;
 	};
+	// A pellet in a spoil pile: a little bigger than the loose ones (the pile is a tall thing anyway).
+	auto AddPile = [&](const FVector2D& P, float Z, FRandomStream& S)
+	{
+		const float Rad = S.FRandRange(0.7f, 1.4f), Aspect = S.FRandRange(0.7f, 1.f), H = S.FRandRange(0.5f, 1.f), Yaw = S.FRandRange(0.f, 180.f);
+		PelletParts[S.RandRange(0, 2)]->AddInstance(FTransform(FRotator(S.FRandRange(-20.f, 20.f), Yaw, S.FRandRange(-20.f, 20.f)), FVector(P.X, P.Y, Z - 0.25f * H),
+			FVector(Rad / 50.f, Rad * Aspect / 50.f, 1.2f * H / 50.f)));
+		++NumPellets;
+	};
+	// The rim heaps' piles.
+	for (int32 h = 0; h < HeapPiles.Num(); ++h)
+	{
+		const FPile& Pl = HeapPiles[h];
+		FRandomStream HR(Seed * 13 + h);
+		const int32 N = FMath::RoundToInt(PI * Pl.Rad * Pl.Rad * Pl.Asp / 5.f);
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float Rho = FMath::Sqrt(HR.FRand()), Th = HR.FRandRange(0.f, 2.f * PI);
+			const FVector2D L(Rho * FMath::Cos(Th) * Pl.Rad, Rho * FMath::Sin(Th) * Pl.Rad * Pl.Asp);
+			const FVector2D P = Pl.C + L.GetRotated(Pl.Yaw);
+			// A cone-ish pile: full height in the middle, down to the ground at the edge.
+			const float Z = Pl.Z + Pl.H * (1.f - Rho) * HR.FRandRange(0.7f, 1.f);
+			FRandomStream S(Seed * 83 + h * 1000 + i);
+			AddPile(P, Z, S);
+		}
+	}
 	for (int32 i = 0; i < PelletMax; ++i)
 	{
 		FVector2D P;
@@ -241,22 +287,47 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		FRandomStream S(Seed * 31 + i);
 		if (i < PelletCount && AbsAngle(P) >= Tuning.FlatClearAngle) AddPellet(P, nullptr, S);
 	}
-	// More pellets strewn on the extra mounds (in the mound's own unit disc, so they follow its size).
+	// The extra mounds' surface: dug pellets all over (the rim's look), and spoil trailing from each toward the entrance.
 	for (int32 m = 0; m < 2; ++m)
 	{
 		const FMound& M = Mounds[m];
+		if (Stage < m + 1 || M.Rad <= 0.f || M.H <= 0.f) continue;
 		FRandomStream MR(Seed + 101 * (m + 1));
-		const int32 N = Stage >= 3 ? 70 : 45;
-		for (int32 i = 0; i < 70; ++i)
+		// A pile of pellets over the low base domes: about one per 6 cm2 of footprint, three deep at the top.
+		const int32 OnMound = FMath::RoundToInt((Stage >= 3 ? 1.2f : 1.f) * PI * M.Rad * M.Rad / 6.f);
+		for (int32 i = 0, Tries = 0; i < OnMound && Tries < OnMound * 6; ++Tries)
 		{
-			const float Rho = 0.95f * FMath::Sqrt(MR.FRand()), Th = MR.FRandRange(0.f, 2.f * PI);
+			const FVector2D P = M.C + Polar(1.05f * M.Rad * FMath::Sqrt(MR.FRand()), MR.FRandRange(-180.f, 180.f));
+			float Z = 0.f;
+			if (!MoundTop(M, P, Z)) continue;
+			// Piled up: the base's top plus up to the pile's own depth where the base is high.
+			const float Ground = SurfaceZ(P.X, P.Y);
+			Z += MR.FRandRange(0.f, 0.6f) * FMath::Max(0.f, Z - Ground);
 			FRandomStream S(Seed * 57 + m * 1000 + i);
-			if (Stage < m + 1 || i >= N) continue;
-			const FVector2D U(Rho * FMath::Cos(Th) * M.Rad, Rho * FMath::Sin(Th) * M.Rad * M.Squash);
-			const FVector2D P = M.C + U.GetRotated(M.Yaw);
-			// On the dome: the sunk sphere's surface over that point.
-			const float Z = M.Z - 0.3f * M.H + 1.3f * M.H * FMath::Sqrt(FMath::Max(0.f, 1.f - Rho * Rho));
-			AddPellet(P, &Z, S);
+			AddPile(P, Z, S);
+			++i;
+		}
+		// The trail: from the heap's near side to 30 cm from the entrance, thinning out, a few low lumps at the heap end.
+		const FVector2D Dir = (-M.C).GetSafeNormal(), Side(-Dir.Y, Dir.X);
+		const FVector2D From = M.C + Dir * 0.7f * M.Rad, To = M.C.GetSafeNormal() * 30.f;
+		const int32 Trail = Stage >= 3 ? 110 : 75;
+		for (int32 i = 0; i < Trail; ++i)
+		{
+			const float T = FMath::Pow(MR.FRand(), 1.7f);
+			const FVector2D P = FMath::Lerp(From, To, T) + Side * MR.FRandRange(-1.f, 1.f) * (4.f + 12.f * (1.f - T));
+			FRandomStream S(Seed * 71 + m * 1000 + i);
+			if (AbsAngle(P) >= Tuning.FlatClearAngle) AddPellet(P, nullptr, S);
+		}
+		for (int32 k = 0; k < 4; ++k)
+		{
+			const float T = MR.FRandRange(0.f, 0.22f);
+			const FVector2D P = FMath::Lerp(From, To, T) + Side * MR.FRandRange(-6.f, 6.f);
+			const float LRad = MR.FRandRange(2.5f, 4.f), LH = MR.FRandRange(1.1f, 1.7f);
+			const float Z = SurfaceZ(P.X, P.Y);
+			HeapParts[k % 2]->AddInstance(FTransform(FRotator(0.f, MR.FRandRange(0.f, 180.f), 0.f), FVector(P.X, P.Y, Z - 0.3f * LH),
+				FVector(LRad / 50.f, LRad * MR.FRandRange(0.65f, 1.f) / 50.f, 1.3f * LH / 50.f)));
+			TallThings.Add({ P, LRad, LH, TEXT("trail lump") });
+			AllThings.Add(TallThings.Last());
 		}
 	}
 

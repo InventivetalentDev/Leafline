@@ -324,9 +324,10 @@ struct FNestGrowthTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Pellets = { 0, 90, 180, 300 };
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Heaps = { 0, 6, 12, 20 };
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Scraps = { 0, 8, 16, 28 };
-	/** The second and third spoil mounds (radius and height, cm), from milestone 1 and 2; both 1.25 times at milestone 3. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D SecondMound = FVector2D(42.f, 8.f);
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D ThirdMound = FVector2D(36.f, 7.f);
+	/** The second and third spoil mounds (reach and height, cm), from milestone 1 and 2; both 1.25 times at milestone 3.
+	 *  Each is five to seven overlapping low domes under dug pellets, the middle one half the reach across. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D SecondMound = FVector2D(46.f, 6.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D ThirdMound = FVector2D(40.f, 5.f);
 	/** Idle ants at the entrance: IdleAntsBase plus one per Brood level, at most IdleAntsMax. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsBase = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsMax = 9;
