@@ -356,8 +356,8 @@ void ALeaflineHUD::DrawHUD()
 			// A new colony has recruits from day 1: they set out along the first trail while this goal shows.
 			const bool bRecruitsOut = D->AreRecruitsOn() && Lines && (Lines->NumOut() > 0 || Lines->TripsLeft() > 0);
 			Goal = bRecruitsOut
-				? TEXT("Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up")
-				: TEXT("Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up");
+				? TEXT("Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the blue-green trail to ride it up")
+				: TEXT("Your first worker walks home on its own. Hold {Follow} on the blue-green trail to ride it up");
 		}
 		if (!Goal.IsEmpty())
 		{
@@ -381,7 +381,7 @@ void ALeaflineHUD::DrawHUD()
 		float FlyMetres = 0.f;
 		if (Flies && Flies->GetPointerTarget(Ant, FlyAt, FlyMetres))
 		{
-			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FString::Printf(TEXT("%d m"), FMath::RoundToInt(FlyMetres)), 1, Scale);
+			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FlyMetres * 100.f, FLinearColor(0.95f, 0.95f, 0.9f, 0.95f), 1, Scale);
 		}
 		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
@@ -407,7 +407,8 @@ void ALeaflineHUD::DrawHUD()
 			if (NowP < PuffHintUntil)
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
-				DrawTextPanel(TEXT("Puffballs are out on the uncut boughs. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
+				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}
 		}
@@ -432,6 +433,7 @@ void ALeaflineHUD::DrawHUD()
 		DrawStamina(Ant, Scale, Dt);
 		DrawCutArc(Ant, Scale);
 		DrawLeafTarget(Ant, Scale);
+		DrawPuffballPointer(Ant, D, Scale);
 		DrawCutLine(Ant, Scale);
 		DrawPatchPreview(Ant, Lines, Scale);
 	}
@@ -452,14 +454,34 @@ namespace
 	/** The day hint a showed (hint c waits for a later day). */
 	int32 GBirdHintADay = -1;
 
-	/** The HUD bird line while it circles over old lines, for the controlled ant (ABirdSystem::GetHuntBandFor): the full
-	 *  words, and a shorter form where the panel is too narrow. */
-	const TCHAR* BirdBandWords(int32 Band, bool bShort)
+	/** The HUD bird line while it circles over old lines, for the controlled ant (ABirdSystem::GetHuntBandFor). The short
+	 *  form at every resolution (28 Nov, overseer). */
+	const TCHAR* BirdBandWords(int32 Band)
 	{
-		if (Band == 0) return TEXT("watching this bough");
-		if (bShort) return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
-		return Band == 1 ? TEXT("watching the boughs below you") : Band == 2 ? TEXT("watching the boughs around you") : TEXT("watching the boughs above you");
+		if (Band == 0) return TEXT("watching this branch");
+		return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
 	}
+
+	/** O4: whether the shift tag beside the worker pips showed last frame (its changes are logged). */
+	bool GShiftTagShown = false;
+	/** O4: the large shift prompt (once per save): the ant it shows for, and until when (real seconds). */
+	TWeakObjectPtr<const AAntPawn> GShiftBigAnt;
+	float GShiftBigUntil = -1.f;
+}
+
+void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y, float Scale)
+{
+	// The cycle key's icon and "shift", in its own small tag right of the day panel, while the key would switch ants.
+	const bool bShow = D && D->Tuning.bShiftHints && D->CanCycleWorker();
+	if (bShow != GShiftTagShown)
+	{
+		GShiftTagShown = bShow;
+		UE_LOG(LogLeafline, Log, TEXT("Shift icon %s beside the worker pips"), bShow ? TEXT("shown") : TEXT("hidden"));
+	}
+	if (!bShow) return;
+	const FString Text = TEXT("{Cycle}  shift");
+	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
+	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
 }
 
 bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
@@ -507,8 +529,8 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 	else if (GBirdHint == 1)
 	{
 		const bool bBait = Bird && Bird->IsBaitOn(), bCover = Bird && Bird->Tuning.bDiveFromAbove;
-		Text = bCover && bBait ? TEXT("{Grip} Grip, get under a bough, or {Drop} drop your piece to draw it away.")
-			: bCover ? TEXT("{Grip} Grip, or get under a bough.")
+		Text = bCover && bBait ? TEXT("{Grip} Grip, get under a branch, or {Drop} drop your piece to draw it away.")
+			: bCover ? TEXT("{Grip} Grip, or get under a branch.")
 			: bBait ? TEXT("{Grip} Grip, or {Drop} drop your piece to draw it away.")
 			: TEXT("{Grip} Grip when it dives.");
 	}
@@ -566,6 +588,7 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	// within a second or two the next worker the camera hands over to, so it shows for six seconds whichever ant is under
 	// control, and again whenever the player watches that worker walk home with its piece.
 	FString AfterAll;
+	FLinearColor Swatch = FLinearColor::Transparent;
 	const float NowReal = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 	if (const ALineSystem* LS = ALineSystem::Get(this))
 	{
@@ -579,21 +602,27 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 			if (L.bWorseAtCommit && L.Number > AfterAllLine)
 			{
 				AfterAllLine = L.Number;
-				AfterAllText = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
+				AfterAllText = FString::Printf(TEXT("Too big for the %s trail after all"), AFlySystem::GetTrailColourName(L.Number));
+				AfterAllSwatch = LS->GetLineColor(L.Number, 0.f);
 				AfterAllUntil = NowReal + 6.f;
 				UE_LOG(LogLeafline, Log, TEXT("HUD: \"%s\" shown (worker %d sent home)"), *AfterAllText, L.Worker + 1);
 			}
 			if (Watched && L.Worker == Watched->GetWorkerIndex() && L.bScoutPieceInFlight && L.bWorseAtCommit && Watched->GetAntMovement() &&
 				Watched->GetAntMovement()->GetState() == EAntState::Returning)
 			{
-				AfterAll = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
+				AfterAll = FString::Printf(TEXT("Too big for the %s trail after all"), AFlySystem::GetTrailColourName(L.Number));
+				Swatch = LS->GetLineColor(L.Number, 0.f);
 			}
 		}
 	}
-	if (AfterAll.IsEmpty() && NowReal < AfterAllUntil) AfterAll = AfterAllText;
+	if (AfterAll.IsEmpty() && NowReal < AfterAllUntil)
+	{
+		AfterAll = AfterAllText;
+		Swatch = AfterAllSwatch;
+	}
 	if (!AfterAll.IsEmpty())
 	{
-		DrawTextPanel(AfterAll, CX, Y, Style.CutDanger, SecondaryText(Scale), Scale);
+		DrawTextPanel(AfterAll, CX, Y, Style.CutDanger, SecondaryText(Scale), Scale, 1.f, 900.f, Swatch);
 	}
 	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
 	else if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
@@ -912,10 +941,12 @@ float ALeaflineHUD::WrappedHeight(const FString& Text, float Width, float TextSc
 }
 
 void ALeaflineHUD::DrawTextPanel(const FString& Text, float CX, float Y, const FLinearColor& Color,
-	float TextScale, float Scale, float Alpha, float MaxWidth)
+	float TextScale, float Scale, float Alpha, float MaxWidth, const FLinearColor& Swatch)
 {
 	UFont* Font = GEngine->GetMediumFont();
-	const float Limit = FMath::Min(MaxWidth * Scale, Canvas->ClipX - 2.f * (Style.Edge + Style.Padding) * Scale);
+	// A trail's swatch takes a column left of the text (the rows wrap narrower by as much).
+	const float SwW = Swatch.A > 0.f ? (16.f + 8.f) * Scale : 0.f;
+	const float Limit = FMath::Min(MaxWidth * Scale, Canvas->ClipX - 2.f * (Style.Edge + Style.Padding) * Scale) - SwW;
 	const TArray<FString> Rows = WrapText(Text, Limit, TextScale);
 	float W = 0.f, H = 0.f;
 	for (const FString& Row : Rows)
@@ -926,12 +957,27 @@ void ALeaflineHUD::DrawTextPanel(const FString& Text, float CX, float Y, const F
 	}
 	if (Rows.Num() == 0) return;
 	H -= Style.Gap * Scale;
-	DrawPanel(CX - W * 0.5f, Y, W, H, Scale, Alpha, LeafSkin::EKind::Tag);
+	DrawPanel(CX - (W + SwW) * 0.5f, Y, W + SwW, H, Scale, Alpha, LeafSkin::EKind::Tag);
+	if (SwW > 0.f) DrawTrailSwatch(Swatch, CX - (W + SwW) * 0.5f, Y + 0.5f * MeasureText(Rows[0], Font, TextScale).Y, Scale, Alpha);
+	const float TX = CX + 0.5f * SwW;
 	for (const FString& Row : Rows)
 	{
-		DrawTextCentered(Row, CX, Y, Color, TextScale, Font);
+		DrawTextCentered(Row, TX, Y, Color, TextScale, Font);
 		Y += MeasureText(Row, Font, TextScale).Y + Style.Gap * Scale;
 	}
+}
+
+void ALeaflineHUD::DrawTrailSwatch(const FLinearColor& Color, float X, float CY, float Scale, float Alpha)
+{
+	// A filled square in the trail's own colour (owner, 28 Nov: "how do I know which trail is 1?"), edged so the blue reads
+	// on the dark panel.
+	const float Sw = 16.f * Scale, SwY = CY - 0.5f * Sw, SwT = Style.Stroke * Scale;
+	DrawRect(FLinearColor(Color.R, Color.G, Color.B, Alpha), X, SwY, Sw, Sw);
+	const FLinearColor Edge(TextColor.R, TextColor.G, TextColor.B, 0.5f * Alpha);
+	DrawRect(Edge, X - SwT, SwY - SwT, Sw + 2.f * SwT, SwT);
+	DrawRect(Edge, X - SwT, SwY + Sw, Sw + 2.f * SwT, SwT);
+	DrawRect(Edge, X - SwT, SwY, SwT, Sw);
+	DrawRect(Edge, X + Sw, SwY, SwT, Sw);
 }
 
 void ALeaflineHUD::DrawArc(float CX, float CY, float Radius, float From01, float To01, const FLinearColor& Color, float Thickness)
@@ -1045,6 +1091,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		}
 		DrawTextAt(FString::Printf(TEXT("%d %s"), i + 1, Label), PX + Pip + 6.f * Scale, PY, C, SecondaryText(Scale), Font);
 	}
+	DrawShiftTag(D, X + W, PY, Scale);
 	if (const AAntPawn* Ant = Cast<AAntPawn>(GetOwningPawn())) DrawCarry(Ant, Scale);
 	// Wind gauge, top right.
 	if (const AWindSystem* Wind = D->GetWind())
@@ -1145,8 +1192,15 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 				const int32 Band = Bird->IsGoneForDay() || Bird->IsDiving() || !M ? -1 : Bird->GetHuntBandFor(M->GetSurfacePosition());
 				if (Band >= 0)
 				{
-					BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, false));
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, true));
+					BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band));
+				}
+				// O3: the nearest whole puffball while it circles, as in the icon version (Leaf.Tune bird bPuffballPointer).
+				FVector PuffTop;
+				float PuffDist = 0.f;
+				if (M && !Bird->IsGoneForDay() && !Bird->IsDiving() && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				{
+					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
+					BirdText += TEXT("  -  ") + Puff;
 				}
 				DrawTextAt(BirdText, GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, TextColor, SecondaryText(Scale), Font);
 			}
@@ -1475,8 +1529,11 @@ void ALeaflineHUD::DrawLineRows(const ADayDirector* D, const ALineSystem* Lines,
 		const float Dim = L.IsLive() ? 1.f : 0.7f;
 		const FLinearColor Text(TextColor.R, TextColor.G, TextColor.B, Dim);
 		const FLinearColor LC = Lines->GetLineColor(L.Number, 0.3f); // the line's own colour, as on its trail
-		DrawRect(FLinearColor(LC.R, LC.G, LC.B, Dim), X - 10.f * Scale, Y + 3.f * Scale, 4.f * Scale, 50.f * Scale);
-		DrawTextAt(FString::Printf(TEXT("Trail %d"), L.Number), X, Y, FLinearColor(LC.R, LC.G, LC.B, Dim), SecondaryText(Scale), Font);
+		// The trail's swatch (DrawTrailSwatch), then its name in the lighter text tint; the number stays here, beside its
+		// colour (28 Nov: every other line names a trail by its colour).
+		const float Sw = 16.f * Scale;
+		DrawTrailSwatch(Lines->GetLineColor(L.Number, 0.f), X, Y + 0.5f * Style.SecondaryHeight * Scale, Scale, Dim);
+		DrawTextAt(FString::Printf(TEXT("Trail %d"), L.Number), X + Sw + 7.f * Scale, Y, FLinearColor(LC.R, LC.G, LC.B, Dim), SecondaryText(Scale), Font);
 		DrawTextAt(FString::Printf(TEXT("Home %d   Lost %d"), L.PiecesHome, L.PiecesLost), X + 115.f * Scale, Y,
 			L.PiecesLost > 0 ? FLinearColor(StaminaLockedColor.R, StaminaLockedColor.G, StaminaLockedColor.B, Dim) : Text, SecondaryText(Scale), Font);
 		const float BY = Y + Style.Row * Scale, BW = 100.f * Scale, BH = Style.Bar * Scale;
@@ -1497,6 +1554,8 @@ void ALeaflineHUD::DrawLineRows(const ADayDirector* D, const ALineSystem* Lines,
 void ALeaflineHUD::DrawPatchPreview(const AAntPawn* Ant, const ALineSystem* Lines, float Scale)
 {
 	if (Ant->IsCarrying()) return;
+	// The large shift prompt (O4) sits where the read-out goes, for its few seconds.
+	if (GShiftBigAnt.IsValid() && GShiftBigAnt.Get() == Ant) return;
 	int32 Leaf = Ant->GetLeafInReach();
 	if (Leaf == INDEX_NONE && Ant->IsCutting()) Leaf = Ant->GetCuttingLeaf();
 	// The read-out is measured at the mouth, like the cut reach. No cuttable leaf there but a spent one: the bough is stripped.
@@ -1552,60 +1611,21 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 	DrawTextCentered(Title, CX, Y, AccentColor, PrimaryText(Scale), Font);
 	DrawTextCentered(Speed, CX, Y + (Style.PrimaryHeight + Style.Gap) * Scale, TextColor, SecondaryText(Scale), Font);
 	const bool bLineViews = Lines && Lines->NumLiveLines() > 0;
-	if (!D->IsSkippingHarvest()) DrawTextPanel(bLineViews ? TEXT("{Grip}: skip      {Cycle}: next trail") : TEXT("{Grip}: skip"),
-		CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale);
-}
-
-void ALeaflineHUD::DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale)
-{
-	// O2 (the flies; O3 builds the puffball's the same way): an icon with its distance, on the target when it is on screen
-	// (just above it, the distance beside it), else at the screen edge toward it (the distance below it, or above it at
-	// the bottom edge). Slot stacks pointers that meet at one edge, along the edge. Self-contained: icon, world target,
-	// label, slot.
-	const APlayerController* PC = GetOwningPlayerController();
-	if (!Canvas || !PC || !PC->PlayerCameraManager) return;
-	const FVector CamPos = PC->PlayerCameraManager->GetCameraLocation();
-	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
-	const FVector Local = CamRot.UnrotateVector(World - CamPos); // X forward, Y right, Z up
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	const float Size = 34.f * Scale, Margin = 56.f * Scale, Step = 64.f * Scale;
-	const FLinearColor IconC(0.95f, 0.95f, 0.9f, 0.95f);
-	FVector2D At;
-	bool bOnScreen = false;
-	if (Local.X > 10.0)
+	FString Help = bLineViews ? TEXT("{Grip}: skip      {Cycle}: next trail") : TEXT("{Grip}: skip");
+	FLinearColor Swatch = FLinearColor::Transparent;
+	if (D->Tuning.bHarvestCycleAnts)
 	{
-		const FVector P = Canvas->Project(World);
-		if (P.X >= Margin && P.X <= W - Margin && P.Y >= Margin && P.Y <= H - Margin)
-		{
-			bOnScreen = true;
-			At = FVector2D(P.X, P.Y - 0.9f * Size);
-		}
+		// O6: the cycle key steps through the ants still out before the trails; the line names what the camera shows.
+		bool bNextAnt = false;
+		const bool bMore = D->HasOtherHarvestViews(&bNextAnt);
+		int32 LabelLine = 0;
+		const FString Label = D->GetHarvestViewLabel(&LabelLine);
+		Help = (Label.IsEmpty() ? FString() : Label + TEXT("      ")) + TEXT("{Grip}: skip")
+			+ (bMore ? (bNextAnt ? TEXT("      {Cycle}: next ant") : TEXT("      {Cycle}: next trail")) : TEXT(""));
+		// A label that names a trail by its colour gets the trail's swatch before it.
+		if (LabelLine > 0 && Lines) Swatch = Lines->GetLineColor(LabelLine, 0.f);
 	}
-	if (!bOnScreen)
-	{
-		// The direction on screen from the middle (behind the camera: the same side, pushed to the edge).
-		FVector2D Dir((float)Local.Y, (float)-Local.Z);
-		if (Local.X > 10.0)
-		{
-			const FVector P = Canvas->Project(World);
-			Dir = FVector2D(P.X - 0.5f * W, P.Y - 0.5f * H);
-		}
-		if (Dir.IsNearlyZero()) Dir = FVector2D(0.f, 1.f);
-		Dir.Normalize();
-		const float HX = 0.5f * W - Margin, HY = 0.5f * H - Margin;
-		const float T = FMath::Min(Dir.X != 0.f ? HX / FMath::Abs(Dir.X) : 1e9f, Dir.Y != 0.f ? HY / FMath::Abs(Dir.Y) : 1e9f);
-		At = FVector2D(0.5f * W, 0.5f * H) + Dir * T;
-		// Stack along the edge it sits on: down a side edge, inward along the top or bottom.
-		const bool bSide = FMath::Abs(FMath::Abs(At.X - 0.5f * W) - HX) < 1.f;
-		if (bSide) At.Y = FMath::Clamp(At.Y + Slot * Step * (At.Y > 0.5f * H ? -1.f : 1.f), Margin, H - Margin);
-		else At.X = FMath::Clamp(At.X + Slot * Step * (At.X > 0.5f * W ? -1.f : 1.f), Margin, W - Margin);
-	}
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.35f), At.X - 0.6f * Size, At.Y - 0.6f * Size, 1.2f * Size, 1.2f * Size);
-	DrawIcon(Icon, At.X, At.Y, Size, IconC);
-	UFont* Font = GEngine->GetMediumFont();
-	const FVector2D TS = MeasureText(Label, Font, SecondaryText(Scale));
-	if (bOnScreen) DrawTextAt(Label, At.X + 0.75f * Size, At.Y - 0.5f * TS.Y, IconC, SecondaryText(Scale), Font);
-	else DrawTextAt(Label, At.X - 0.5f * TS.X, At.Y > 0.5f * H ? At.Y - 0.65f * Size - TS.Y : At.Y + 0.65f * Size, IconC, SecondaryText(Scale), Font);
+	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 900.f, Swatch);
 }
 
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
@@ -1633,6 +1653,30 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
 		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
 		FString OwnFlies;
+		// O4: the large shift prompt, once per save, the first time the cycle key would switch ants with this ant walking or
+		// riding away from the nest (the nest is the ride prompt's moment); 7 s, or until the player shifts.
+		bool bShiftBig = false;
+		if (D && M && D->Tuning.bShiftHints)
+		{
+			const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+			if (GShiftBigAnt.IsValid() && (GShiftBigAnt.Get() != Ant || Now > GShiftBigUntil || !D->CanCycleWorker()))
+			{
+				GShiftBigAnt.Reset();
+				UE_LOG(LogLeafline, Log, TEXT("Large shift prompt ended"));
+			}
+			if (!GShiftBigAnt.IsValid() && !BigRideAnt.IsValid() && (S == EAntState::Walking || S == EAntState::Riding)
+				&& !Ant->IsCutting() && !D->IsNearNest(M->GetSurfacePosition()) && D->CanCycleWorker())
+			{
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (GI && !GI->HasSeenShiftPrompt())
+				{
+					GI->MarkShiftPromptSeen();
+					GShiftBigAnt = Ant;
+					GShiftBigUntil = Now + 7.f;
+				}
+			}
+			bShiftBig = GShiftBigAnt.Get() == Ant;
+		}
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
 			: Pestered != INDEX_NONE
@@ -1645,7 +1689,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
 		else if (Pestered != INDEX_NONE)
 			Prompt = FString::Printf(TEXT("Flies wait on Worker %d's way home.   {Cycle}: shift to it and walk through them"), Pestered + 1);
-		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
+		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: shift to another ant");
 		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
 		// Only with a piece (carried or being cut) is there something to lose: without one the wind panel's warning is enough.
@@ -1663,11 +1707,16 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (!(OwnFlies = OwnFliesPrompt(this, Ant, D)).IsEmpty()) Prompt = OwnFlies;
 		else if (S == EAntState::Returning) Prompt = bWatched
 			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
-			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
+			: FString(TEXT("Heading home on the trail.   {Cycle}: shift to another ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		// A puffball within reach (N2): the cut button bursts it, carrying or not.
 		else if (Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
+		else if (bShiftBig)
+		{
+			Prompt = TEXT("{Cycle}: shift to another ant");
+			bBigPrompt = true;
+		}
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -1777,12 +1826,16 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 			const float RY = Y + i * Style.Row * Scale;
 			const FLinearColor T(TextColor.R, TextColor.G, TextColor.B, Fade);
 			const FLinearColor LC = LineSys->GetLineColor(L.Number, 0.3f);
-			DrawTextAt(FString::Printf(TEXT("Trail %d"), L.Number), X, RY, FLinearColor(LC.R, LC.G, LC.B, Fade), SecondaryText(Scale), Font);
-			DrawTextAt(FString::Printf(TEXT("Home %d"), FMath::RoundToInt(L.PiecesHome * K)), X + 140.f * Scale, RY, T, SecondaryText(Scale), Font);
-			DrawTextAt(FString::Printf(TEXT("Lost %d"), FMath::RoundToInt(L.PiecesLost * K)), X + 330.f * Scale, RY,
+			// The trail by its colour, swatch and name, as on the bark ("Blue-green trail"; owner, 28 Nov).
+			DrawTrailSwatch(LineSys->GetLineColor(L.Number, 0.f), X, RY + 0.5f * LineH, Scale, Fade);
+			FString Name = FString::Printf(TEXT("%s trail"), AFlySystem::GetTrailColourName(L.Number));
+			Name[0] = FChar::ToUpper(Name[0]);
+			DrawTextAt(Name, X + 24.f * Scale, RY, FLinearColor(LC.R, LC.G, LC.B, Fade), SecondaryText(Scale), Font);
+			DrawTextAt(FString::Printf(TEXT("Home %d"), FMath::RoundToInt(L.PiecesHome * K)), X + 220.f * Scale, RY, T, SecondaryText(Scale), Font);
+			DrawTextAt(FString::Printf(TEXT("Lost %d"), FMath::RoundToInt(L.PiecesLost * K)), X + 390.f * Scale, RY,
 				L.PiecesLost > 0 ? FLinearColor(StaminaLockedColor.R, StaminaLockedColor.G, StaminaLockedColor.B, Fade) : T, SecondaryText(Scale), Font);
-			DrawTextAt(FString::Printf(TEXT("Left %d"), FMath::Max(L.PatchRemaining + L.Reserved, 0)), X + 490.f * Scale, RY, T, SecondaryText(Scale), Font);
-			DrawTextAt(FString::Printf(TEXT("Hauled %.1f"), L.MassHome * K), X + 750.f * Scale, RY,
+			DrawTextAt(FString::Printf(TEXT("Left %d"), FMath::Max(L.PatchRemaining + L.Reserved, 0)), X + 540.f * Scale, RY, T, SecondaryText(Scale), Font);
+			DrawTextAt(FString::Printf(TEXT("Hauled %.1f"), L.MassHome * K), X + 770.f * Scale, RY,
 				FLinearColor(Style.Delivery.R, Style.Delivery.G, Style.Delivery.B, Fade), SecondaryText(Scale), Font);
 		}
 		Y += Shown * Style.Row * Scale;
@@ -1862,7 +1915,7 @@ void ALeaflineHUD::DrawTitle(const ADayDirector* D, float Scale)
 	const TArray<FString> Controls = {
 		TEXT("{Move} move      {Look} look      {Sprint} sprint"),
 		TEXT("{Cut} cut (hold)      {Send} send home      {Follow} ride a trail (hold)"),
-		TEXT("{Grip} grip in a gust (hold)      {Cycle} switch ant (tap), wind map (hold)"),
+		TEXT("{Grip} grip in a gust (hold)      {Cycle} shift ants (tap), wind map (hold)"),
 		TEXT("{Pause} pause"),
 	};
 	const FString CreditsLine = TEXT("{Back}: credits");
@@ -2229,7 +2282,7 @@ void ALeaflineHUD::DrawControls(float Scale)
 		{ TEXT("{Send}"), TEXT("send home") },
 		{ TEXT("{Follow}"), TEXT("ride a trail (hold)") },
 		{ TEXT("{Grip}"), Bird && Bird->IsBirdOn() ? TEXT("grip in a gust or a bird dive (hold)") : TEXT("grip in a gust (hold)") },
-		{ TEXT("{Cycle}"), TEXT("switch ant (tap), wind map (hold)") },
+		{ TEXT("{Cycle}"), TEXT("shift ants (tap), wind map (hold)") },
 		{ TEXT("{Pause}"), TEXT("pause") },
 	};
 	if (Bird && Bird->IsBaitOn()) Rows.Add({ TEXT("{Drop}"), TEXT("drop your piece for the bird") });
@@ -2439,8 +2492,15 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				const int32 Band = M ? Bird->GetHuntBandFor(M->GetSurfacePosition()) : -1;
 				if (Band >= 0)
 				{
-					BirdText = BirdBandWords(Band, false);
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = BirdBandWords(Band, true);
+					BirdText = BirdBandWords(Band);
+				}
+				// O3: the nearest whole puffball beside the watching line (with the pointer, Leaf.Tune bird bPuffballPointer).
+				FVector PuffTop;
+				float PuffDist = 0.f;
+				if (M && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				{
+					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
+					BirdText += TEXT("  -  ") + Puff;
 				}
 				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
 			}
@@ -2549,6 +2609,7 @@ void ALeaflineHUD::DrawDayPanelIcons(const ADayDirector* D, float Scale)
 		}
 		DrawTextAt(Label, ICX + 0.5f * Icon + 4.f * Scale, PY, C, SecondaryText(Scale), Font);
 	}
+	DrawShiftTag(D, X + W, PY, Scale);
 	if (const AAntPawn* Ant = Cast<AAntPawn>(GetOwningPawn())) DrawCarry(Ant, Scale);
 }
 

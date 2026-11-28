@@ -68,17 +68,20 @@ private:
 	 * short word each. Leaf.HudIcons 0 draws today's text panel unchanged.
 	 */
 	void DrawWindIcons(const ADayDirector* D, const class AWindSystem* Wind, float Scale);
-	/** O2: an edge pointer (icon, distance label) toward World: on it when on screen, else at the screen edge; Slot stacks
-	 *  pointers that meet at one edge (the fly pointer uses 1, the puffball's 0). */
-	void DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale);
 	void DrawCarryIcons(const AAntPawn* Ant, float Scale);
 	/** Icon versions of the day panel (an ant per worker in its state's colour and pose) and the colony counter (a leaf
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */
 	void DrawDayPanelIcons(const ADayDirector* D, float Scale);
 	void DrawColonyIcons(const ADayDirector* D, float Scale);
+	/** O4: the cycle key's icon and "shift" right of the day panel (content right edge PanelRight) while it would switch ants. */
+	void DrawShiftTag(const ADayDirector* D, float PanelRight, float Y, float Scale);
 	/** A white icon from UIRaw (Tools/ui_icons.py) centred at CX, CY, tinted and turned; false if it is missing. */
 	bool DrawIcon(const TCHAR* Name, float CX, float CY, float Size, const FLinearColor& Color, float AngleDeg = 0.f, bool bMirrorHorizontal = false);
 	void DrawCutArc(const AAntPawn* Ant, float Scale);
+	/** O3 (UI/PuffballPointer.cpp): an icon pointing at a world target with its distance, at the screen edge or on the
+	 *  target when it is on screen; Slot stacks several pointers on one edge (0 first). */
+	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr);
+	void DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
 	void DrawLeafTarget(const AAntPawn* Ant, float Scale);
 	/** Outline of one leaf's blade. False (nothing drawn) if part of it is behind the camera. */
@@ -127,8 +130,11 @@ private:
 	float DrawWrappedText(const FString& Text, float CX, float Y, float Width, const FLinearColor& Color, float TextScale, float Scale);
 	/** The height DrawWrappedText would return, without drawing (panels sized to their content). */
 	float WrappedHeight(const FString& Text, float Width, float TextScale, float Scale) const;
+	/** Swatch (alpha > 0): a trail's colour swatch before the first row, for lines that name a trail by its colour. */
 	void DrawTextPanel(const FString& Text, float CX, float Y, const FLinearColor& Color, float TextScale, float Scale,
-		float Alpha = 1.f, float MaxWidth = 900.f);
+		float Alpha = 1.f, float MaxWidth = 900.f, const FLinearColor& Swatch = FLinearColor::Transparent);
+	/** A trail's colour swatch (as on the day panel's rows), edged in faint text colour; X its left edge, CY its centre. */
+	void DrawTrailSwatch(const FLinearColor& Color, float X, float CY, float Scale, float Alpha = 1.f);
 	bool UsingPad() const;
 	void DrawBuildLine(const class AAntPawn* Ant, const class ADayDirector* D, float Scale);
 	void DrawArc(float CX, float CY, float Radius, float From01, float To01, const FLinearColor& Color, float Thickness);
@@ -169,11 +175,12 @@ private:
 	/** R1's tint hint: shown until then; whether this cut has been counted already (cleared when no cut is up). */
 	float TintHintUntil = -1.f;
 	bool bTintHintCounted = false;
-	/** R1: "Trail N: too big for this trail after all", shown for a few seconds once a line is committed worse than its arc
-	 *  showed (the last line announced, its day, the text and until when). */
+	/** R1: "Too big for the pink trail after all" (after the trail's swatch), shown for a few seconds once a line is committed
+	 *  worse than its arc showed (the last line announced, its day, the text, its swatch and until when). */
 	int32 AfterAllLine = 0;
 	int32 AfterAllDay = -1;
 	FString AfterAllText;
+	FLinearColor AfterAllSwatch = FLinearColor::Transparent;
 	float AfterAllUntil = -1.f;
 	/** The bird's three hints (overseer, 28 Nov), each once a game session at its moment: a, the first bird day when it
 	 *  first circles; b, the first dive at the player's ant or the first shift prompt for a hunted scout; c, the first day

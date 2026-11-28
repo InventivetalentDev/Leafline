@@ -319,6 +319,18 @@ void ULeaflineGameInstance::MarkRidePromptSeen()
 	UE_LOG(LogLeafline, Log, TEXT("Large ride prompt shown (once per save; written at day end)"));
 }
 
+bool ULeaflineGameInstance::HasSeenShiftPrompt() const
+{
+	return !Colony || Colony->bShiftPromptSeen;
+}
+
+void ULeaflineGameInstance::MarkShiftPromptSeen()
+{
+	if (!Colony || Colony->bShiftPromptSeen) return;
+	Colony->bShiftPromptSeen = true;
+	UE_LOG(LogLeafline, Log, TEXT("Large shift prompt shown (once per save; written at day end)"));
+}
+
 bool ULeaflineGameInstance::HasSeenAmberHint() const
 {
 	return !Colony || Colony->bAmberHintSeen;

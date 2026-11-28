@@ -188,7 +188,7 @@ void AFlySystem::GetSwarmLines(TArray<int32>& Out) const
 {
 	Out.Reset();
 	// While a gust hides the swarms ants pass freely, so the row says nothing then; clinging (O2) they stay in sight and
-	// the row stays ("down in the gust", GetSwarmRowText).
+	// the row stays ("down in the gust", GetRowText).
 	if (!Tuning.bFlies || (IsHiddenByWind() && !Tuning.bClingInGust)) return;
 	for (const FSwarm& S : Swarms)
 	{
@@ -376,12 +376,6 @@ bool AFlySystem::GetPointerTarget(const AAntPawn* Ant, FVector& OutPos, float& O
 	if (Best > 1e17) return false;
 	OutMetres = (float)(Best / 100.0);
 	return true;
-}
-
-FString AFlySystem::GetSwarmRowText(int32 Number, bool bShort) const
-{
-	if (!AreSwarmsDown()) return FString::Printf(TEXT("Flies on Trail %d"), Number);
-	return bShort ? FString::Printf(TEXT("Flies on Trail %d: down"), Number) : FString::Printf(TEXT("Flies on Trail %d: down in the gust"), Number);
 }
 
 float AFlySystem::GetOwnAntSecondsToSwarm(const AAntPawn* Ant) const

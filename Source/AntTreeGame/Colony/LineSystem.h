@@ -107,7 +107,7 @@ struct FColonyLine
 	 *  Its recruits carry it and log a Warning if a gust finds more on their way (the monitor). */
 	float JudgedMax = -1.f;
 	/** R1: the committed line's label (RouteRisk::ELabel; 0 not judged), the label the arc showed for its cut, and whether the
-	 *  committed one is worse (the send-home line says so: "Trail N: too big for this trail after all"). */
+	 *  committed one is worse (the send-home line says so: "Too big for the pink trail after all"). */
 	uint8 LineLabel = 0;
 	uint8 ArcLabel = 0;
 	bool bWorseAtCommit = false;
@@ -230,6 +230,8 @@ public:
 	ERecruitState GetRecruitState(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].State : ERecruitState::Nest; }
 	/** The recruit's ant while it is out (null in the nest). */
 	AAntPawn* GetRecruitPawn(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].Pawn.Get() : nullptr; }
+	/** O6: a recruit out on line LineIdx (index into GetLines()), walking out or cutting before one walking home; null if none. */
+	AAntPawn* GetRecruitOnLine(int32 LineIdx) const;
 	/** The bird (World/BirdSystem.*) steps in the same fixed steps, after the ants. */
 	void SetBird(ABirdSystem* InBird) { Bird = InBird; }
 	/** The flies (World/FlySystem.*) step in the same fixed steps, after the bird. */

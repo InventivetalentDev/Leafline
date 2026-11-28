@@ -174,6 +174,39 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballMapColor = FLinearColor(0.62f, 0.55f, 0.38f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingInner = 0.62f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingOuter = 0.9f;
+	/** O3 (owner, 28 Nov: "no idea where puffballs are"), Leaf.Tune bird bPuffballNearWork: puffballs grow where players
+	 *  go. On the upper side of limbs and branches within PuffballBaseReach of where the branch leaves the trunk or its
+	 *  parent, in the height band the colony works (from yesterday's trails' far ends, else the colony's cuts on this tree,
+	 *  else the old band; PuffballWorkBelow under to PuffballWorkAbove over it), and one within PuffballNearTrail of
+	 *  yesterday's trail bark (never closer than PuffballTrailMin). No trail at dawn: one fewer grows then, and one more
+	 *  near today's first line once it is laid. Off: the old rule (uncut boughs, 20 to 75 % along them). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballNearWork = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballBaseReach = 400.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballWorkBelow = 500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballWorkAbove = 1500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballNearTrail = 1000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballTrailMin = 100.f;
+	/** Puffballs of one day at least this far (cm) apart. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballSpacing = 800.f;
+	/** O3, Leaf.Tune bird bPuffballMotes: a thin column of pale spore motes drifting up and downwind from each whole
+	 *  puffball (camera-facing quads like the wind specks): MoteCount per puffball, each rising MoteRise (cm) and drifting
+	 *  MoteDrift plus MoteDriftWind times the wind's strength downwind over MoteSeconds; never under MotePixels on screen;
+	 *  full out to MoteFull, gone at MoteFar (cm from the camera). Unlit (M_Exposure), so the colour stays low. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballMotes = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 MoteCount = 30;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSeconds = 12.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteRise = 600.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteDrift = 40.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteDriftWind = 140.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSize = 2.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MotePixels = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFull = 3000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFar = 4500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor MoteColor = FLinearColor(0.15f, 0.14f, 0.105f, 0.9f);
+	/** O3, Leaf.Tune bird bPuffballPointer: while the bird is out, a cream puffball icon at the screen edge pointing to the
+	 *  nearest whole puffball with its distance (on the puffball itself when it is on screen), and "Puffball 14 m" in the
+	 *  bird's row of the wind panel. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballPointer = true;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -380,6 +413,12 @@ public:
 	bool GetPuffball(int32 Index, FVector& OutPos, FVector& OutNormal, FVector& OutAlong, float& OutDiameter, bool& bOutBurst) const;
 	/** Leaf.Puffballs: today's puffballs, where, and how far from the controlled ant. */
 	void LogPuffballs() const;
+	/** O3: the pointer and the wind panel's "Puffball 14 m" show: the switch, the bird out today (not gone, swoops left)
+	 *  and a whole puffball. */
+	bool ShouldPointToPuffball() const;
+	/** O3: the nearest whole puffball to From (its top, where the motes leave); false if none. */
+	bool GetNearestWholePuffball(const FVector& From, FVector& OutTop, float& OutDistance) const;
+	bool ArePuffballsNearWork() const { return Tuning.bPuffballNearWork; }
 
 	static ABirdSystem* Get(const UObject* WorldContext);
 
@@ -471,6 +510,8 @@ private:
 		TArray<FVector> RingIn, RingOut;        // the wind map's ring, on the bark (GrowPuffballs)
 		bool bBurst = false;
 		float VisBurst = -1.f;                  // visible: seconds since its burst was shown; < 0 whole
+		float BaseDist = -1.f;                  // O3: cm along the branch from where it leaves its parent (< 0 unknown)
+		float TrailDist = -1.f;                 // O3: cm to the nearest trail bark when it grew (< 0 no trail)
 	};
 	struct FSpore
 	{
@@ -495,6 +536,15 @@ private:
 	void UpdatePuffballVisual(float Dt);
 	void BuildPuffballMesh();
 	void UpdateSpores(float Dt);
+	/** O3: the placement near the colony's work (bPuffballNearWork). Grows up to Count from Trail (points on trail bark)
+	 *  in the band the work heights give; bLate: today's first line, every one must be near Trail. */
+	void GrowNearWork(int32 Count, const TArray<FVector>& Trail, const TArray<double>& WorkZ, FRandomStream& R, bool bLate);
+	/** O3: the spore motes over the whole puffballs (SporeMesh section 1). */
+	void UpdateMotes();
+	/** O3 (test log, day end): along today's line routes, how often the nearest whole puffball lies behind wood (the trunk or a branch). */
+	void LogPuffballSides() const;
+	/** The top of puffball P (its pore). */
+	FVector PuffTop(const FPuffball& P) const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UStaticMeshComponent> BirdMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BirdMID;
@@ -611,6 +661,9 @@ private:
 	FRandomStream SporeRand;
 	/** Quads in the spore section as made (it is updated in place while the count stays). */
 	int32 SporeQuadCap = 0;
+	/** O3: no trail at dawn, so one more puffball grows near today's first line once it is laid. */
+	bool bLatePuffballDue = false;
+	int32 MoteQuadCap = 0;
 
 	// Visible bird (real time).
 	bool bVisShown = false;

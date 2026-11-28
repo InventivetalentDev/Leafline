@@ -13,12 +13,31 @@ This file lists every player-facing string, grouped by screen, with the old text
 | The ant you play (three a day) | **worker** | | Unchanged ("Worker 2 of 3 sets out"). |
 | The automatic helpers (Brood) | **recruits** | "workers" in the idle row | The idle row counted recruits but called them workers. |
 | Your scent trail | **trail** | | Unchanged. |
-| A trail that recruits work (internal: *line*) | **trail**, numbered in its colour: "Trail 2" | "Line 2" | The player sees a coloured trail on the bark. The game never explains "line". The number and colour still tie a row to its trail. |
+| A trail's colour, in order per day (trail 1 first, repeating; `FLineTuning::LineColors`) | **blue-green**, **pink**, **violet**, **blue**, **white** | "cyan", "magenta-pink", "ice white" (code comments) | 28 Nov, overseer: the plain names for any text that names a trail's colour (the flies row, hints). Each trail row starts with a filled swatch of its colour, so the row matches the ribbon on the bark. |
+| A trail that recruits work (internal: *line*) | **trail**, named by its colour: "the pink trail" (swatch first where the HUD draws the line) | "Line 2", then "Trail 2" | The player sees a coloured trail on the bark. The game never explains "line". 28 Nov, overseer (the owner: "how do I know which trail is 1?"): every sentence names a trail by its colour, never its number. Only the day panel's rows keep "Trail 2", after the swatch, so the number sits beside its colour. See [Trails by colour](#trails-by-colour-28-nov). |
 | The leaves around a cut (internal: *patch*) | **"these leaves"** (they are outlined on screen) | "patch", "Line 2 here" | The game never teaches "patch". |
 | A leaf's value multiplier (internal: *richness*) | **"each worth more"**, **"each worth much more"**, or nothing | "rich ×1.2" | See [Leaf value](#leaf-value). |
+| Any part of the tree an ant walks on but the trunk and the twigs (internal: *limb*, *bough*) | **branch** | "bough" (bird hints, wind panel, puffball hint) | 28 Nov, owner's playtest: "nothing wrong with just calling it a branch." *Limb* and *bough* stay in code, logs and docs; never on screen, on the itch page or in the video. |
 | Riding a trail (F / RB) | **ride** | "follow" in two places | The goal text and the riding prompt already said "ride". |
 | Everything hauled since the start | **hauled in all** | "Colony" | The ui agent's word. The owner read "Colony 1,234" as leaf in storage. |
 | How windy your spot is | **sheltered**, **partly exposed**, **exposed** (green, amber, red) | | Unchanged words and colours. |
+
+## Trails by colour (28 Nov)
+
+The owner asked "how do I know which trail is 1?". The overseer: every sentence that names a trail uses its colour name, never its number, with the trail's swatch before it where the HUD draws the line. The day panel's rows keep their number after the swatch. Lines that name no trail ("recruits waiting for a new trail") stay. Code names and log lines stay. Colour names: [One word per idea](#one-word-per-idea). The swatch is the day panel's (`ALeaflineHUD::DrawTrailSwatch`); `DrawTextPanel` takes it as an optional colour and keeps a column for it left of the text.
+
+| Where | Old | New |
+|---|---|---|
+| Send-home line, red (`DrawShiftBanner`) | "Trail 2: too big for this trail after all" | swatch, "Too big for the pink trail after all" |
+| Harvest bottom line, a recruit's view (`ADayDirector::GetHarvestViewLabel`) | "A recruit on Trail 1      {Grip}: skip ..." | swatch, "A recruit on the blue-green trail      {Grip}: skip ..." |
+| Harvest bottom line, a trail's view | "Trail 2      {Grip}: skip ..." | swatch, "The pink trail      {Grip}: skip ..." |
+| Recap, a row per trail (`DrawRecap`) | "Trail 1   Home 3   Lost 0   Left 4   Hauled 6.2" | swatch, "Blue-green trail   Home 3   Lost 0   Left 4   Hauled 6.2" (columns moved right) |
+| Wind panel, the bird circling over old lines (both versions) | "watching the branches below you" / "... around you" / "... above you" (short form only where the panel was too narrow) | "watching below you" / "watching around you" / "watching above you" at every resolution; "watching this branch" unchanged |
+| (not shown anywhere: unused, removed) `AFlySystem::GetSwarmRowText` | "Flies on Trail 2", "Flies on Trail 2: down in the gust" | removed; the flies rows (O2) already say "Flies on the pink trail, above you" |
+| Day panel rows | swatch, "Trail 1" | keep (the number beside its colour) |
+| Day panel idle row | "2 recruits waiting for a new trail" | keep (names no trail) |
+| Flies rows, prompts and hints (O2) | "Flies on the pink trail, ...", "Flies ahead on this trail", "... on the blue-green trail to ride it up" | keep (already by colour or "this trail") |
+| Cut arc, leaf read-out, nest, move card | no trail named by number | keep |
 
 ## Leaf value
 
@@ -55,6 +74,7 @@ With the climb curve (`RichnessHeightScale` 40) value rises fast above the lowes
 |---|---|---|---|
 | `DrawDayInfo`, `DrawDayPanelIcons` | "Day 3: the old giant" | keep | |
 | same | worker states "1 Ready", "Out", "Returning", "Home", "Blown off" | keep | |
+| `DrawShiftTag` (new, O4, 28 Nov) | | the cycle key's icon (Tab / LB) and "shift", in a small tag right of the day panel, while a tap would switch ants (another scout out or walking home, or a prompt names one) | Owner's playtest: nothing showed that Tab shifts ants. Shown only when it does something. `Leaf.Tune day bShiftHints 0` hides it and the large prompt. |
 | same | "Hauled 3.0" | **removed** | It is `Stats.MassHauled`: everything hauled today, by workers and recruits. That is the same number as "+3.0 today" in the colony counter beside it. Two labels for one number read as two different things. |
 | `DrawCarry` (`Leaf.HudIcons 0`) | "Carrying 3.0" | "Carrying 3.0 ×1.6" (the multiplier smaller, pale yellow, only above ×1.0) | The owner's decision (14 Nov): weight as the large number, the leaf's value multiplier beside it, so "+4.8" on arrival is visibly 3.0 × 1.6. Beside rather than under the number, because the size bar sits right under it. |
 | `DrawCarry` | "Carrying: empty" | "Carrying nothing" | Plain sentence instead of `label: value`. |
@@ -83,6 +103,8 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (O2) the swarm on another trail, after a swatch in the trail's colour | "Flies on the pink trail, above you" / "..., below you" / "..., at your height" | Colour names, in trail order: "blue-green" (not "cyan"), "pink", "violet", "blue", "white". Height as the bird's row (6 m band). Wraps at the comma. |
 | (O2) any fly row while a gust pins the swarm | the row + ", down in the gust" | They stay in sight in a gust and do nothing; this says when to pass. |
 | (O2) the fly pointer: an icon at the screen edge toward the nearest swarm, or on it | "24 m" | Distance only; the icon says what it is. |
+| (new, 28 Nov, O3) the bird's row while it circles, with the Puffballs level bought and a whole puffball left (`bPuffballPointer`) | icons: "circling  -  Puffball 14 m" (or "watching around you  -  Puffball 14 m"; the short watching words when the long ones would not fit); text version (`Leaf.HudIcons 0`): "Bird circling  -  Puffball 14 m" (or "Bird watching around you  -  Puffball 14 m") | The overseer's wording, beside the watching line: the straight distance to the nearest whole puffball. Both versions; not while it dives or after a burst. |
+| (new, 28 Nov, O3) the puffball pointer while the bird is out (`bPuffballPointer`) | a cream puffball icon at the screen edge with an arrowhead and "14 m"; just under the puffball with "14 m" beside it when it is on screen | No words, only the distance, in the HUD icons' style. Kept below the top-centre hints. |
 | (new, Game Off N2) the bird's row after a puffball burst, for the rest of the shift | icons: "gone for the day" (the gliding bird, still and faint); text version: "Bird gone for the day" | The brief's wording. The row stays so the player sees the puffball worked. |
 
 ### Cut arc, centre
@@ -104,7 +126,7 @@ On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three l
 | "Too big: gusts blow it off exposed bark" (part of it) | "Safe on this trail" | amber | Too big for open bark, but every stretch of this trail and the leaves' walks faces far enough from the wind, whichever way the day's wind turns (since the fix round, 28 Nov, the tree's shelter is not counted). The trail's side of the tree is doing the work: leave the trail and it may be lost. |
 | "Too big: gusts blow it off exposed bark" (the rest) | "Too big for this trail: the gust takes it on the trunk" | red | A full gust takes it somewhere on this trail. The end names where the worst exposure is: "on the trunk", "on a branch" (limbs and boughs; the game never names those to the player), "on a twig", "on the ground", "at the leaves" (a recruit's walk to a leaf of the line, or the cut spot's leaves). Without a place (no trail known) it reads "Too big for this trail". While the arc is up, the stretches of the scout's own trail where a gust takes it show in the wind map's exposed red. |
 | (new, fix round 28 Nov) | "Too big for a gust" | red | Too big for open bark, and the game cannot yet name a place: for the first fraction of a second of a cut, while the trail home is still being judged (within 4 ms a frame; a 200 m wandering walk takes about a quarter of a second), and for every piece that would read amber when amber is switched off (`Leaf.Tune cut bRouteRiskAmber 0`, the overseer's fallback). No place, no tint. |
-| (new, fix round 28 Nov) send-home line, instead of "heads home" | "Trail 2: too big for this trail after all" | red | The trail the recruits will walk turned out worse than the arc showed while cutting. Since fix round 2 the arc and the line are built from the same spot on the same walk, so this is a guard that should never show (none in the round's runs); if it does, it shows for six seconds after the send-home whichever ant the player has (the camera hands over to the next worker within seconds), and whenever the player watches that worker walk home. |
+| (new, fix round 28 Nov) send-home line, instead of "heads home" | "Trail 2: too big for this trail after all", then (28 Nov) the trail's swatch and "Too big for the pink trail after all" | red | The trail the recruits will walk turned out worse than the arc showed while cutting. Since fix round 2 the arc and the line are built from the same spot on the same walk, so this is a guard that should never show (none in the round's runs); if it does, it shows for six seconds after the send-home whichever ant the player has (the camera hands over to the next worker within seconds), and whenever the player watches that worker walk home. |
 | (new proposal, fix round 2, the overseer's) a hint, top centre, the first time a cut reads amber (once per save; `Leaf.Tune cut bRouteAmberHint 0` turns it off) | "Your trail keeps out of the wind, so this bigger piece gets home." | the usual hint style | Says why amber is safe: the trail, not luck. The owner judges it by playing. With the junction rule (round 2) amber is rare, so many players may never see it. |
 
 **Fallback (a), the default since 28 Nov (overseer; R1 closed).** Amber is parked until after the jam (`Leaf.Tune cut bRouteRiskAmber 0`, `bRouteAmberHint 0`): "Safe on this trail", the amber hint and "too big for this trail after all" never show. The label is strict and names no place; the tint shows where:
@@ -117,7 +139,7 @@ On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three l
 
 The labels speak for the recruits and for the scout sent home straight from the cut and left to walk. A scout the player takes over again, rides or walks off the trail is the player's to steer; no label can promise that, and the wording does not try.
 
-The owner approved the three labels as starting wording (27 Nov) and judges them by playing. Still open: "branch" for limbs and boughs, and whether the place belongs in the line (it makes the red line 54 characters, against 39 today). The place is the part that teaches: AutoPlay's test walks touch nearly fully exposed bark somewhere on almost every trail, so most big pieces read red and the line says where.
+The owner approved the three labels as starting wording (27 Nov) and judges them by playing. Settled 28 Nov: "branch" for limbs and boughs (the glossary). Still open: whether the place belongs in the line (it makes the red line 54 characters, against 39 today). The place is the part that teaches: AutoPlay's test walks touch nearly fully exposed bark somewhere on almost every trail, so most big pieces read red and the line says where.
 
 **For the docs and text pass (not in the game yet):** gusts grow with every day on a tree (about +6% of day 1 per day), so the same size gets a new label the next day: "A piece that was safe yesterday may be too big today." A natural home is the first time the arc shows amber or red on a later day, or the day card's wind line.
 
@@ -135,6 +157,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Line 1" | "Trail 1" | See the glossary. |
+| a thin bar in the trail's colour left of the row, and the name tinted | a filled square in the trail's colour (edged in faint text colour) before "Trail 1" | 28 Nov, owner: "how do I know which trail is 1?" The tint alone was hard to match to the ribbon on the bark. Numbers unchanged. |
 | "Home 3   Lost 0" | keep | |
 | "5 left   rich ×1.2" | "5 pieces left" ("1 piece left", "Used up") | Counted as the bar is: pieces still on the leaves, including those recruits are on their way to cut. The old number left those out, so a trail could read "0 left" beside a half-full bar. Value is dropped here (see [Leaf value](#leaf-value)). |
 | "2 workers idle: lay a new line" | "2 recruits waiting for a new trail" ("1 recruit waiting…") | These are recruits, not workers. "Lay a new line" is jargon. |
@@ -146,14 +169,15 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Blown off! The fragment is lost" | "Blown off! The piece is lost" | One word per idea. The next prompt says the worker walks home. |
 | "Gripping. Hold on until the bird has passed" | keep | |
 | "Bird diving! Hold {Grip} to grip      {Drop}: drop your piece" | keep | |
-| "Walking home empty-handed.   {Cycle}: switch ant" | keep | |
+| "Walking home empty-handed.   {Cycle}: switch ant" | "Walking home empty-handed.   {Cycle}: shift to another ant" | O4, 28 Nov: the owner's word for it is "shift"; one verb for Tab everywhere. |
 | "Gripping. Release {Grip} when the gust passes" | keep | |
 | "Gust! You are sheltered here" (also shown while the gust is still coming) | "Gust coming: you're sheltered here" before the gust, "Gust! You're sheltered here" during it | It said "Gust!" before the gust arrived (seen in the 720p shots). The contraction matches the wind panel. |
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
 | The four gust prompts above, shown to any ant in a gust | shown only while the controlled ant carries a piece or is cutting one | Playtest (15 Nov): "Gust popup comes even though I don't carry a leaf = no reason to grip". Without a piece the wind panel's warning stays; "Gripping. Release {Grip} when the gust passes" still shows if you grip anyway. |
 | (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
-| "Heading home on the trail.   {Cycle}: switch ant" | keep | |
+| "Heading home on the trail.   {Cycle}: switch ant" | "Heading home on the trail.   {Cycle}: shift to another ant" | O4: one verb. |
+| (new, O4, 28 Nov) once per save, the first time the cycle key would switch ants while the ant walks or rides away from the nest | "{Cycle}: shift to another ant", the large prompt (hero size, accent colour, like the ride prompt), 7 s or until the player shifts | Owner's playtest: "There's no UI to indicate Tab = shift ants." Not at the nest, where the large ride prompt has its moment. Below the urgent prompts (falls, the bird, flies, gusts, gripping, cutting). |
 | "Release to finish the cut" | keep | |
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
@@ -169,16 +193,17 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Climb the trunk: the leaves start about 26 m up" | keep | |
-| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | keep | Trail 1 is cyan, so this stays true. |
+| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | "... on the blue-green trail to ride it up" (both versions of the hint) | 28 Nov: the trail colours' plain names (glossary); trail 1 is blue-green. |
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up" | A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
-| (28 Nov, P4 round 2) the bird hint above, at four lines | three hints, each once a session at its moment (overseer): a, the first bird day when the bird first circles: "A bird is out today. It dives from above at ants carrying pieces in the open."; b, the first dive at the player's ant or the first "The bird is after Worker N" prompt: "{Grip} Grip, get under a bough, or {Drop} drop your piece to draw it away." (no bait: "{Grip} Grip, or get under a bough."; `bDiveFromAbove` off: "{Grip} Grip, or {Drop} drop your piece to draw it away."); c, the first later day it watches yesterday's lines, when it circles: "It watches where the colony cut yesterday." | Four lines was too long. Each says one thing when it is true: that it is out, what to do as it dives, where it looks. At most two lines each at 1280x720. |
-| (28 Nov, P4 round 2) wind panel, bird line while it circles over old lines | "watching this bough" (the ant is on the watched boughs) / "watching the boughs below you" / "watching the boughs around you" / "watching the boughs above you" (text version "Bird watching ..."; "watching below you" etc. where the panel is too narrow: at 1280x720 "around you" takes the short form, the other three fit) | Says where it watches from where the player is, so hint c can be used (overseer: relative to the controlled ant, not thirds of the tree, which read "low" all early game). "Around" is within 6 m in height. |
+| (28 Nov, P4 round 2) the bird hint above, at four lines | three hints, each once a session at its moment (overseer): a, the first bird day when the bird first circles: "A bird is out today. It dives from above at ants carrying pieces in the open."; b, the first dive at the player's ant or the first "The bird is after Worker N" prompt: "{Grip} Grip, get under a branch, or {Drop} drop your piece to draw it away." (no bait: "{Grip} Grip, or get under a branch."; `bDiveFromAbove` off: "{Grip} Grip, or {Drop} drop your piece to draw it away."); c, the first later day it watches yesterday's lines, when it circles: "It watches where the colony cut yesterday." | Four lines was too long. Each says one thing when it is true: that it is out, what to do as it dives, where it looks. At most two lines each at 1280x720. |
+| (28 Nov, P4 round 2) wind panel, bird line while it circles over old lines | "watching this branch" (the ant is on the watched branches) / "watching below you" / "watching around you" / "watching above you" (text version "Bird watching ..."), at every resolution. Was "watching the branches below you" etc., with the short form only where the panel was too narrow (28 Nov, overseer: one form) | Says where it watches from where the player is, so hint c can be used (overseer: relative to the controlled ant, not thirds of the tree, which read "low" all early game). "Around" is within 6 m in height. |
 | (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there." | From the brief. "Nothing" covers both the gust and the bird. |
 | (O2) prompt line, the player's own laden ant with a swarm ahead on its way home (bird, flies and gust prompts win) | "Flies ahead on this trail.   Walk at them and they scatter"; in a gust "Flies ahead on this trail, down in the gust.   Walk past them now" | The overseer's "Flies ahead on this trail" plus the answer, in the prompt style. |
 | (new, N3 follow-up) prompt line, while a laden scout walking home on its own nears a swarm (the bird's prompt wins) | "Flies wait on Worker 1's way home.   {Cycle}: shift to it and walk through them" | The overseer's wording, in the form of the bird's shift prompt ("The bird is after Worker 1.   {Cycle}: shift to it"). After a fall: "Blown off! The piece is lost.   Flies wait on Worker 1's way home.   {Cycle}: shift to it". |
-| (new, Game Off N2, the overseer's wording) a puffball day, once at the day's start, below the bird's and the flies' hints when they show | "Puffballs are out on the uncut boughs. Burst one to send the bird away." | Says where to look (boughs nobody has cut on) and why. The wind map rings them in cream; no text there. |
+| (new, Game Off N2, the overseer's wording) a puffball day, once at the day's start, below the bird's and the flies' hints when they show | "Puffballs are out on the uncut branches. Burst one to send the bird away." | Says where to look (branches nobody has cut on) and why. The wind map rings them in cream; no text there. |
+| (new, 28 Nov, O3) the same hint with `Leaf.Tune bird bPuffballNearWork` on (default) | "Puffballs grew on the branches near your trails. Burst one to send the bird away." | The old line ("uncut branches") no longer says where they are: they now grow by the trails and where branches leave the trunk or a bigger branch. With the switch off the old line shows. |
 | (O2, the overseer's wording) the first fly day (day 4), while a swarm is on a trail, `bClingInGust` on | "Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them." | Adds the gust as the moment to pass; drops the pestering sentence. |
 | (new, Game Off N3) the first fly day, while a swarm is on a trail (`bClingInGust` off) | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
@@ -198,6 +223,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Fast-forward: the last workers head home" | keep | |
 | "Skipping...", "Speed ×5   Recruits out: 3   Trips left: 7" | keep | Plain enough, and the numbers show what is left. |
 | "{Grip}: skip      {Cycle}: next line" | "{Grip}: skip      {Cycle}: next trail" | Glossary. |
+| (O6, 28 Nov) the same line with the cycle key on the ants (`bHarvestCycleAnts`) | what the camera shows, then the buttons: "Worker 2 walking home. Move to take over      {Grip}: skip      {Cycle}: next ant"; "Worker 2 walking home empty-handed ..." (blown off); "A recruit on the blue-green trail ..."; "The pink trail ..." (both after the trail's swatch; "A recruit on Trail 1" and "Trail 2" until 28 Nov); at the nest only the buttons. "{Cycle}: next ant" while the next view is an ant, else "next trail"; no cycle part when there is nothing else to show | Owner's playtest: Tab there should switch ants. The name says whose walk it is; "Move to take over" only where moving does (`bShiftToReturning`). |
 
 ## End-of-day recap (`DrawRecap`)
 
@@ -205,7 +231,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 |---|---|---|
 | "Day 3: today's cut from the old giant" | keep | The "Director's Cut" theme title. |
 | "Tree 1: day 3 on this tree" | keep | |
-| row: "Line 1" | "Trail 1" | Glossary. |
+| row: "Line 1" | "Trail 1", then (28 Nov) a swatch in the trail's colour and "Blue-green trail" (the other columns moved right to make room) | Glossary. |
 | row: "Home 3", "Lost 0", "Hauled 6.2" | keep | |
 | row: "Patch left 5" | "Left 5" | "Patch" is never taught. It sits beside "Home" and "Lost". Counted as in the trail rows. |
 | "and 2 more" | "and 2 more trails" | Says more of what. |
@@ -232,6 +258,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 |---|---|---|
 | "Leafline", "You are a leafcutter ant on an enormous tree.", "Cut a piece of leaf, send the worker home along your scent trail, and take over the next one." | keep | |
 | "{Cut} cut (hold)      {Send} send home      {Follow} follow a trail (hold)" | "{Cut} cut (hold)      {Send} send home      {Follow} ride a trail (hold)" | One verb. |
+| "{Grip} grip in a gust (hold)      {Cycle} switch ant (tap), wind map (hold)" | "... {Cycle} shift ants (tap), wind map (hold)" | O4: one verb for Tab. |
 | other control lines | keep | |
 | "Press E or click to continue: day 3" | "Press E or click to start day 3" | The colon read like a log line. A day quit midway restarts at dawn, so "start" is true. |
 | "Press E or click to begin", "{Back}: credits" | keep | |
@@ -277,6 +304,7 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 | Controls | "grip in a gust or a dive (hold)" | "grip in a gust or a bird dive (hold)" | "A dive" alone is unclear. |
 | Controls | "Showing the pad. A key or the mouse shows the keyboard." | "Showing the controller. Press a key to show the keyboard." | "Controller" is the usual word. Instruction first. |
 | Controls | "Showing keyboard and mouse. A pad button shows the pad." | "Showing keyboard and mouse. Press a controller button to show the controller." | |
+| Controls | "switch ant (tap), wind map (hold)" | "shift ants (tap), wind map (hold)" | O4: one verb for Tab (the title screen's list too). |
 | Controls | other rows | keep | |
 | Credits page | "Credits", "Back", "{Choose}: scroll      {Back}: back" | keep | |
 

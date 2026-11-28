@@ -1,0 +1,46 @@
+# Trail colour names (28 Nov): every line that names a trail, at 1280x720. Three test lines on day 3 (a bird day with
+# recruits), the send-home line forced "after all", the bird's wind-panel line from three spots, then the harvest's views
+# one by one (scouts walking home, a recruit per trail, the trails) and the recap's per-trail rows.
+# ROOT=<tree> Tools/floorfar_shots.sh <label> Tools/floorfar_plans/trail_names.txt "-ResX=1280 -ResY=720"
+0|r.SetRes 1280x720w
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Recruits 1
+0|Leaf.Pool 4
+0|Leaf.StartDay 3 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.TestLines 3
+11|Leaf.RouteAfterAll
+12|SHOT afterall
+13.5|SHOT afterall-b
+16|Leaf.BirdArea goto
+18|SHOT bird-a
+19|Leaf.Teleport L0 0.05
+21|SHOT bird-b
+22|Leaf.Teleport L0 0.9
+24|SHOT bird-c
+26|Leaf.Harvest
+29|SHOT harvest-0
+30|Leaf.Cycle
+32|SHOT harvest-1
+33|Leaf.Cycle
+35|SHOT harvest-2
+36|Leaf.Cycle
+38|SHOT harvest-3
+39|Leaf.Cycle
+41|SHOT harvest-4
+42|Leaf.Cycle
+44|SHOT harvest-5
+45|Leaf.Cycle
+47|SHOT harvest-6
+48|Leaf.Cycle
+50|SHOT harvest-7
+51|Leaf.Cycle
+53|SHOT harvest-8
+54|Leaf.SkipHarvest
+62|SHOT recap
+63|Leaf.QuitAfter 1

@@ -201,6 +201,14 @@ public:
 	/** Harvest camera: 0 = at the nest looking up the trunk, k = the patch end of the k-th live line. Tab steps. */
 	void CycleHarvestView();
 	int32 GetHarvestView() const { return HarvestView; }
+	/** O6 (FDayTuning::bHarvestCycleAnts): what the harvest camera shows, for the HUD's line ("Worker 2 walking home. Move
+	 *  to take over", "A recruit on the blue-green trail", "The pink trail"; empty at the nest; OutLineNumber: the line the
+	 *  label names, for its swatch, else 0), and whether the cycle key has anything else to show and whether that next view
+	 *  is an ant. */
+	FString GetHarvestViewLabel(int32* OutLineNumber = nullptr) const;
+	bool HasOtherHarvestViews(bool* bOutNextIsAnt = nullptr) const;
+	/** O4: the cycle key would switch ants now (CycleWorker would shift to another scout, or to the one a prompt names). */
+	bool CanCycleWorker() const;
 	/** Debug (Leaf.Harvest): end every shift now and go straight to the harvest. */
 	void ForceHarvest();
 	/** Debug: the scout under control if it is out, else the next one called out at once (no pause). */
@@ -309,6 +317,22 @@ private:
 	bool bSkippingHarvest = false;
 	bool bHarvestHomeOnly = false;
 	int32 HarvestView = 0;
+	/** O6: the harvest camera on an ant (CycleHarvestView): 0 none (HarvestView decides), 1 a scout walking home (roster
+	 *  index; it is possessed, so it can be taken over), 2 a recruit (line index; the camera follows it unpossessed). */
+	uint8 HarvestAntKind = 0;
+	int32 HarvestAntIndex = INDEX_NONE;
+	TWeakObjectPtr<AAntPawn> HarvestRecruit;
+	struct FHarvestViewRef
+	{
+		uint8 Kind = 0;  // 0 the nest, 1 scout (roster index), 2 recruit (line index), 3 trail (k-th live line, 1-based)
+		int32 Index = 0;
+	};
+	/** O6: every harvest view in the cycle's order, and the current one's place in it. */
+	void BuildHarvestViews(TArray<FHarvestViewRef>& Out, int32& OutCurrent) const;
+	/** O6: leave an ant view; the camera follows the controlled ant again (it is ignored while an overview is up). */
+	void ClearHarvestAntView();
+	/** O6: a scout taken over from a harvest view: the day goes back to the shift at 1x until it is sent on home. */
+	void ResumeShiftFromHarvest(int32 Index);
 	int32 Stage = 0;
 	int32 StageStartDay = 1;
 	bool bMovedToday = false;

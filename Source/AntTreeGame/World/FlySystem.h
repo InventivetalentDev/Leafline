@@ -222,9 +222,6 @@ public:
 	bool HasColonyMetFlies() const;
 	/** bClingInGust: the swarms are down on the bark in a gust (seen, harmless). */
 	bool AreSwarmsDown() const { return Tuning.bFlies && Tuning.bClingInGust && IsHiddenByWind(); }
-	/** The wind panel's row for a swarm on Trail Number: "Flies on Trail 2", or with ": down in the gust" while it clings
-	 *  (bShort: ": down"). */
-	FString GetSwarmRowText(int32 Number, bool bShort = false) const;
 	/** O2: the rows for the wind panel, nearest swarm first, at most two: swarms present on a trail (also while they
 	 *  cling), none while a gust hides them (bClingInGust off). From the controlled ant (display; Tick keeps the way it
 	 *  last moved along each trail). */
