@@ -15,16 +15,17 @@
 // (the leaf mesh carries tangent X = along the leaf, Z = the leaf normal; tangent Y points to decreasing V).
 //
 // Tuning (all here; MODE='code' in build_leaf2_mcp.py replaces the Code after an edit):
-const float UPPER_DARK  = 0.80;  // upper face value scale (underside 1: it stays the pale backlit green)
-const float UPPER_SAT   = 1.25;  // upper face saturation (1 = as M_Leaf)
+const float UPPER_DARK  = 0.74;  // upper face value scale (underside 1: it stays the pale backlit green). 0.80 first; 0.74 after the shots (Codex: aim 0.45-0.47 lightness from above)
+const float UPPER_SAT   = 1.10;  // upper face saturation (1 = as M_Leaf). 1.25 first: it pushed the yellow-green toward lime
+const float UPPER_HUE   = -10.0; // upper face hue rotation in degrees (negative: toward yellow-olive; the target's darks are olive, not lime)
 const float TONE_HUE    = 0.55;  // per-leaf hue spread between a cooler and a warmer green (0 = none)
-const float TONE_VAL    = 0.14;  // per-leaf value spread (+-7%)
+const float TONE_VAL    = 0.24;  // per-leaf value spread (+-12%); the warmer leaves are the darker ones (olive), the cooler the lighter
 const float RICH_KEEP   = 0.6;   // rich leaves vary this much less (1 - RICH_KEEP * richness), so their paleness reads
 const float STALK_DARK  = 0.72;  // colour scale at the stalk end, easing to 1 by STALK_LEN
 const float STALK_LEN   = 0.22;
-const float MIDRIB_LIGHT= 0.35;  // pale midrib line on the upper face; 0 if M_Leaf already draws a midrib
-const float CREASE      = 0.35;  // tilt of each half about the midrib (0.35 ~ 19 degrees): two planes, not one card
-const float CREASE_SOFT = 0.07;  // V distance from the midrib over which the tilt eases in (a soft crease)
+const float MIDRIB_LIGHT= 0.0;   // pale midrib line on the upper face; 0: M_Leaf already draws one (seen in the 28 Nov shots; 0.35 only brightened it)
+const float CREASE      = 0.44;  // tilt of each half about the midrib (0.44 ~ 24 degrees): two planes, not one card. 0.35 first
+const float CREASE_SOFT = 0.17;  // V distance from the midrib over which the tilt eases in (a soft crease; 0.5 is the edge). 0.07 first: read as a narrow centre feature
 const float CREASE_SIGN = 1.0;   // +1: halves rise toward the edges (a valley); -1: a ridge. Both read as two planes.
 const float ARCH        = 0.12;  // lengthwise tilt: the tip half bends down a little
 
@@ -43,11 +44,15 @@ float amt = (1.0 - RICH_KEEP * rich) * live;
 float3 cool = float3(0.92, 1.00, 1.10);
 float3 warm = float3(1.06, 1.03, 0.80);
 float3 tint = lerp(cool, warm, saturate(0.65 * h + 0.35 * drift));
-float3 c = Base * lerp(float3(1.0, 1.0, 1.0), tint, TONE_HUE * amt) * (1.0 + TONE_VAL * amt * (h2 - 0.5) * 2.0);
+float3 c = Base * lerp(float3(1.0, 1.0, 1.0), tint, TONE_HUE * amt) * (1.0 + TONE_VAL * amt * (0.5 - lerp(h, h2, 0.3)) * 2.0);
 
 // Upper face: darker and more saturated. The underside, seen against the sky from below, is left as it was.
 float lum = dot(c, float3(0.299, 0.587, 0.114));
 float3 upper = max(lerp(float3(lum, lum, lum), c, UPPER_SAT), 0.0) * UPPER_DARK;
+// Hue rotation about the grey axis (Rodrigues), negative toward yellow.
+float ha = radians(UPPER_HUE);
+float3 kg = float3(0.57735, 0.57735, 0.57735);
+upper = max(upper * cos(ha) + cross(kg, upper) * sin(ha) + kg * dot(kg, upper) * (1.0 - cos(ha)), 0.0);
 c = lerp(c, upper, front);
 
 // Midrib: a thin pale line on the upper face, narrowing to the tip.
