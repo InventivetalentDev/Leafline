@@ -68,9 +68,6 @@ private:
 	 * short word each. Leaf.HudIcons 0 draws today's text panel unchanged.
 	 */
 	void DrawWindIcons(const ADayDirector* D, const class AWindSystem* Wind, float Scale);
-	/** O2: an edge pointer (icon, distance label) toward World: on it when on screen, else at the screen edge; Slot stacks
-	 *  pointers that meet at one edge (the fly pointer uses 1, the puffball's 0). */
-	void DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale);
 	void DrawCarryIcons(const AAntPawn* Ant, float Scale);
 	/** Icon versions of the day panel (an ant per worker in its state's colour and pose) and the colony counter (a leaf
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */
@@ -81,6 +78,10 @@ private:
 	/** A white icon from UIRaw (Tools/ui_icons.py) centred at CX, CY, tinted and turned; false if it is missing. */
 	bool DrawIcon(const TCHAR* Name, float CX, float CY, float Size, const FLinearColor& Color, float AngleDeg = 0.f, bool bMirrorHorizontal = false);
 	void DrawCutArc(const AAntPawn* Ant, float Scale);
+	/** O3 (UI/PuffballPointer.cpp): an icon pointing at a world target with its distance, at the screen edge or on the
+	 *  target when it is on screen; Slot stacks several pointers on one edge (0 first). */
+	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr);
+	void DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
 	void DrawLeafTarget(const AAntPawn* Ant, float Scale);
 	/** Outline of one leaf's blade. False (nothing drawn) if part of it is behind the camera. */

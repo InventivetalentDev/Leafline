@@ -381,7 +381,7 @@ void ALeaflineHUD::DrawHUD()
 		float FlyMetres = 0.f;
 		if (Flies && Flies->GetPointerTarget(Ant, FlyAt, FlyMetres))
 		{
-			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FString::Printf(TEXT("%d m"), FMath::RoundToInt(FlyMetres)), 1, Scale);
+			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FlyMetres * 100.f, FLinearColor(0.95f, 0.95f, 0.9f, 0.95f), 1, Scale);
 		}
 		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
@@ -407,7 +407,8 @@ void ALeaflineHUD::DrawHUD()
 			if (NowP < PuffHintUntil)
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
-				DrawTextPanel(TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
+				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}
 		}
@@ -432,6 +433,7 @@ void ALeaflineHUD::DrawHUD()
 		DrawStamina(Ant, Scale, Dt);
 		DrawCutArc(Ant, Scale);
 		DrawLeafTarget(Ant, Scale);
+		DrawPuffballPointer(Ant, D, Scale);
 		DrawCutLine(Ant, Scale);
 		DrawPatchPreview(Ant, Lines, Scale);
 	}
@@ -1598,58 +1600,6 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale);
 }
 
-void ALeaflineHUD::DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale)
-{
-	// O2 (the flies; O3 builds the puffball's the same way): an icon with its distance, on the target when it is on screen
-	// (just above it, the distance beside it), else at the screen edge toward it (the distance below it, or above it at
-	// the bottom edge). Slot stacks pointers that meet at one edge, along the edge. Self-contained: icon, world target,
-	// label, slot.
-	const APlayerController* PC = GetOwningPlayerController();
-	if (!Canvas || !PC || !PC->PlayerCameraManager) return;
-	const FVector CamPos = PC->PlayerCameraManager->GetCameraLocation();
-	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
-	const FVector Local = CamRot.UnrotateVector(World - CamPos); // X forward, Y right, Z up
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	const float Size = 34.f * Scale, Margin = 56.f * Scale, Step = 64.f * Scale;
-	const FLinearColor IconC(0.95f, 0.95f, 0.9f, 0.95f);
-	FVector2D At;
-	bool bOnScreen = false;
-	if (Local.X > 10.0)
-	{
-		const FVector P = Canvas->Project(World);
-		if (P.X >= Margin && P.X <= W - Margin && P.Y >= Margin && P.Y <= H - Margin)
-		{
-			bOnScreen = true;
-			At = FVector2D(P.X, P.Y - 0.9f * Size);
-		}
-	}
-	if (!bOnScreen)
-	{
-		// The direction on screen from the middle (behind the camera: the same side, pushed to the edge).
-		FVector2D Dir((float)Local.Y, (float)-Local.Z);
-		if (Local.X > 10.0)
-		{
-			const FVector P = Canvas->Project(World);
-			Dir = FVector2D(P.X - 0.5f * W, P.Y - 0.5f * H);
-		}
-		if (Dir.IsNearlyZero()) Dir = FVector2D(0.f, 1.f);
-		Dir.Normalize();
-		const float HX = 0.5f * W - Margin, HY = 0.5f * H - Margin;
-		const float T = FMath::Min(Dir.X != 0.f ? HX / FMath::Abs(Dir.X) : 1e9f, Dir.Y != 0.f ? HY / FMath::Abs(Dir.Y) : 1e9f);
-		At = FVector2D(0.5f * W, 0.5f * H) + Dir * T;
-		// Stack along the edge it sits on: down a side edge, inward along the top or bottom.
-		const bool bSide = FMath::Abs(FMath::Abs(At.X - 0.5f * W) - HX) < 1.f;
-		if (bSide) At.Y = FMath::Clamp(At.Y + Slot * Step * (At.Y > 0.5f * H ? -1.f : 1.f), Margin, H - Margin);
-		else At.X = FMath::Clamp(At.X + Slot * Step * (At.X > 0.5f * W ? -1.f : 1.f), Margin, W - Margin);
-	}
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.35f), At.X - 0.6f * Size, At.Y - 0.6f * Size, 1.2f * Size, 1.2f * Size);
-	DrawIcon(Icon, At.X, At.Y, Size, IconC);
-	UFont* Font = GEngine->GetMediumFont();
-	const FVector2D TS = MeasureText(Label, Font, SecondaryText(Scale));
-	if (bOnScreen) DrawTextAt(Label, At.X + 0.75f * Size, At.Y - 0.5f * TS.Y, IconC, SecondaryText(Scale), Font);
-	else DrawTextAt(Label, At.X - 0.5f * TS.X, At.Y > 0.5f * H ? At.Y - 0.65f * Size - TS.Y : At.Y + 0.65f * Size, IconC, SecondaryText(Scale), Font);
-}
-
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
 {
 	FString Prompt;
@@ -2512,6 +2462,15 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				{
 					BirdText = BirdBandWords(Band, false);
 					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = BirdBandWords(Band, true);
+				}
+				// O3: the nearest whole puffball beside the watching line (with the pointer, Leaf.Tune bird bPuffballPointer).
+				FVector PuffTop;
+				float PuffDist = 0.f;
+				if (M && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				{
+					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
+					if (MeasureText(BirdText + TEXT("  -  ") + Puff, Font, SecondaryText(Scale)).X > GW && Band >= 0) BirdText = BirdBandWords(Band, true);
+					BirdText += TEXT("  -  ") + Puff;
 				}
 				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
 			}
