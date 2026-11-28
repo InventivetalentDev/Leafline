@@ -185,6 +185,10 @@ struct FCleanCutTuning
 	 *  trail). Off: a cut starts only on a press in reach, as before. Leaf.Tune cut bCutHeldIntoReach 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutHeldIntoReach = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HeldIntoReachSeconds = 1.f;
+	/** O7 follow-up: a refused cut press while a leaf is the target (in reach, or nearly: within NearReachFactor x the reach)
+	 *  shakes that leaf's outline and plays a soft tick (cut_refused); nothing when no leaf is near. Leaf.Tune cut
+	 *  bCutRefusedFeedback 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutRefusedFeedback = true;
 	/** "Nearly in reach": a leaf within this many times the cut reach (FCutTuning::Reach) of the mouth. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float NearReachFactor = 2.f;
 };

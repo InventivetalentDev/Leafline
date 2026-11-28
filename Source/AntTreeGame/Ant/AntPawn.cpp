@@ -1013,6 +1013,16 @@ void AAntPawn::UpdateCutting(float Dt)
 			if (Why)
 			{
 				UE_LOG(LogLeafline, Log, TEXT("%s: cut press refused: %s%s%s"), *GetName(), Why, Detail.IsEmpty() ? TEXT("") : TEXT(" "), *Detail);
+				// O7 follow-up: with a leaf targeted or nearly in reach, the outline shakes and a soft tick plays; with none
+				// near (a click in mid-climb) nothing.
+				const int32 Target = LeafInReach != INDEX_NONE ? LeafInReach : LeafNearReach;
+				if (Target != INDEX_NONE && (!CutDir || CutDir->CleanCut.bCutRefusedFeedback))
+				{
+					RefusedLeaf = Target;
+					RefusedAt = Now;
+					LeafSound::Play(this, TEXT("cut_refused"), 0.6f);
+					UE_LOG(LogLeafline, Log, TEXT("%s: refused press feedback: the outline of leaf %d shakes, tick"), *GetName(), Target);
+				}
 			}
 		}
 		else if (!bCutHeld)
@@ -1084,6 +1094,14 @@ void AAntPawn::UpdateCutting(float Dt)
 		FinishCut();
 	}
 	bPrevCutHeld = bCutHeld;
+}
+
+float AAntPawn::GetRefusedShake(int32& OutLeaf) const
+{
+	OutLeaf = RefusedLeaf;
+	if (RefusedLeaf == INDEX_NONE || RefusedAt < 0.0) return -1.f;
+	const double T = (FPlatformTime::Seconds() - RefusedAt) / 0.35;
+	return T < 1.0 ? (float)T : -1.f;
 }
 
 void AAntPawn::EndCutNow(const TCHAR* Why)

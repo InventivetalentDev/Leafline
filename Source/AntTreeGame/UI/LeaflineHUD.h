@@ -85,7 +85,7 @@ private:
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
 	void DrawLeafTarget(const AAntPawn* Ant, float Scale);
 	/** Outline of one leaf's blade. False (nothing drawn) if part of it is behind the camera. */
-	bool DrawLeafOutline(int32 LeafIndex, const FLinearColor& Color, float Thickness);
+	bool DrawLeafOutline(int32 LeafIndex, const FLinearColor& Color, float Thickness, const FVector2D& Offset = FVector2D::ZeroVector);
 	/** The line: "+N" at the nest, colony counter, line rows, patch read-out and the harvest overlay. */
 	void DrawDeliveryPops(const ALineSystem* Lines, float Scale);
 	void DrawColonyCounter(const ADayDirector* D, float Scale, float Dt);
