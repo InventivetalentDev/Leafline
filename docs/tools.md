@@ -58,6 +58,10 @@ Since one tree per stage (13 Nov) is on by default, the recorded line numbers (s
 
 `SEED=<n>` runs a fresh colony on that base seed (`Leaf.Tune day BaseSeed <n>` before `Leaf.ResetSave`; 1112, the shipped default, reproduces the plain run): every stage's tree, and with it the wind, the bird and AutoPlay's lines, come from it. The slot becomes `TreeTestS<n>` and the log `TreeTest-<scenario>-s<n>.log`, so seeds can run side by side in one checkout. Meant for `auto20` and `auto20hold`; scenarios that pass a tree seed (`flagoff`) are unaffected.
 
+## afford_days.py (when could AutoPlay's colony afford a price)
+
+`py -3 Tools/afford_days.py <AutoPlay logs>` rebuilds the nest balance before buying from each day's `Recap, day N: hauled X` and AutoPlay's `bought <row> level L` lines (the costs of `Game/Upgrades.cpp`) and prints, per log, the first nest where Puffballs (80) and, from day 4, Guards 1 (32) are affordable, the day Guards 1 was bought and the end-card day (Sunday combined run, 28 Nov).
+
 ## auto20_seeds.sh (multi-seed auto20)
 
 One `auto20` run is noise: a gust that meets the recruits on a different day moves the twenty-day haul by hundreds (two builds of the same feature differed by 470). `Tools/auto20_seeds.sh` runs `tree_test.sh` on a set of base seeds and summarises them, so a build is judged by the mean and range across seeds, and two builds by the paired difference on the same seeds.
