@@ -1,0 +1,26 @@
+# L3 contact shadow with recruits: three lines laid at once, recruits leaving the nest and on the harvest camera.
+# Shadow on from the start; the last pose is shot off then on. Then a gust blows the scout off the trunk (the fall).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.NewDay 517192
+0|Leaf.AntShadow 1
+3|Leaf.Cinematic 1
+4|Leaf.TestLines 3 0.6 any
+5|Leaf.Aim trunk -12
+12|SHOT rnest1
+16|SHOT rnest2
+20|SHOT rnest3
+21|Leaf.LineInfo
+21|Leaf.AntShadow info
+22|Leaf.Harvest
+26|SHOT harv1
+30|SHOT harv2
+34|SHOT harv3
+34.5|Leaf.AntShadow 0
+36|SHOT harv3-off
+36.5|Leaf.AntShadow 1
+37|Leaf.AntShadow info
+38|Leaf.QuitAfter 1
