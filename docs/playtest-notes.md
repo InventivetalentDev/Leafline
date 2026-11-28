@@ -172,7 +172,7 @@ Controls are camera-relative, but on thin branches two rules override them: inpu
 
 
 ## v2 feedback
-- [ ] there's no UI to indicate Tab = shift ants
+- [x] there's no UI to indicate Tab = shift ants
 - [ ] the cut size risk indicator is a bit useless if it only tells you a piece is too big after you've already cut that much
 - [ ] Tab on the end screen should probably switch ants instead of looking at trails only
 - [ ] had one instance where the cutting click got stuck and forced me into a full-size piece
