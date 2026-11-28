@@ -134,3 +134,11 @@ Codex (`l1leaf2d-codex-review.md`): the rich paleness now reads ("the richest up
 3. **Rewire.** Multiply → **Subsurface Color**. Nothing else changes.
 
 1.06 aims slightly over: about 2.5% more transmitted light in linear terms, for the 1.1% display lightness lost. `MODE = 'gain'` changes the constant in place if it ever needs changing. The L1 agent retakes the nest views once to confirm 0.447 or above.
+
+## Final check (28 Nov night, after the backlight gain)
+
+Nest views, off and on alternated twice (`Tools/l1_plans/leaf2_nest.txt`, `Saved/RefShots/l1leaf2f-*`), leaf-pixel lightness:
+- **Noon:** off 0.745 / 0.748, on 0.746 / 0.749.
+- **Evening, 28 s after the sun change:** off 0.446 / 0.440 (mean 0.443), on 0.443 / 0.441 (mean 0.442). The round 4 gap of 0.005 is closed to 0.001 (0.2%), within the repeat noise.
+- **Against the absolute bar:** the evening "off" itself measures 0.443 in this run (0.449 in earlier runs), so the on value is under the absolute 0.447 bar but level with off.
+- **A first try with an 8 s settle** (`l1leaf2e-*`) caught auto exposure still moving (off 0.425 / 0.432, on 0.435 / 0.436); not used.
