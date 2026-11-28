@@ -2327,9 +2327,9 @@ void AAntPawn::BuildFragmentMesh(float Diameter, bool bKeepShape)
 	}
 	FragmentMesh->CreateMeshSection_LinearColor(0, V, Tri, N, UV, {}, {}, {}, Col, Tan, false, false);
 	FragmentMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FragmentRestRotation); // yawed so the camera behind sees its face, not its edge; leans back slightly over the body
-	if (Tree && Tree->LeafMaterial)
+	if (Tree && Tree->GetLeafMaterialInUse())
 	{
-		FragmentMesh->SetMaterial(0, Tree->LeafMaterial);
+		FragmentMesh->SetMaterial(0, Tree->GetLeafMaterialInUse());
 	}
 	else if (BasicMaterial)
 	{

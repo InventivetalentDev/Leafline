@@ -716,6 +716,29 @@ void ATreeActor::GrowShape(int32 Seed)
 
 	// Leaves: one mesh section per limb, so a cut rebuilds only a small chunk.
 	Leaves.Build(Skeleton, PlainField.IsValid() ? PlainField : Field);
+	if (Params.bCrownTop)
+	{
+		// L1: the crown top's leaves (on its leader and ring boughs, the only boughs whose parent is the trunk, and their twigs)
+		// against the rest of the tree: is it a patch richer than anything else?
+		TArray<float> Top, Rest;
+		for (int32 i = 0; i < Leaves.Num(); ++i)
+		{
+			const FTreeLeaf& L = Leaves.Get(i);
+			int32 B = L.Branch;
+			while (B != INDEX_NONE && Skeleton.Branches[B].Level > 2) B = Skeleton.Branches[B].Parent;
+			const bool bTop = B != INDEX_NONE && Skeleton.Branches[B].Level == 2 && Skeleton.Branches[B].Parent == 0;
+			(bTop ? Top : Rest).Add(L.Richness);
+		}
+		Top.Sort();
+		Rest.Sort();
+		auto Above = [](const TArray<float>& A, float X) { int32 N = 0; for (float V : A) N += V >= X ? 1 : 0; return N; };
+		if (Top.Num() > 0 && Rest.Num() > 0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Crown top leaves: %d of %d; richness min %.2f, median %.2f, max %.2f (rest of the tree: median %.2f, 95th %.2f, max %.2f); at 2.5 or more: %d of the crown top, %d elsewhere; above the rest's max: %d"),
+				Top.Num(), Leaves.Num(), Top[0], Top[Top.Num() / 2], Top.Last(), Rest[Rest.Num() / 2], Rest[(int32)(Rest.Num() * 0.95f)], Rest.Last(),
+				Above(Top, 2.5f), Above(Rest, 2.5f), Above(Top, Rest.Last() + 1e-4f));
+		}
+	}
 	// Knot dents last: the leaves (and the knots) are placed on the field without them.
 	ApplyKnotDents();
 	if (Field.HasDents())
@@ -747,7 +770,7 @@ void ATreeActor::BuildLeafMeshes()
 {
 	if (!LeafMesh) LeafMesh = MakeMeshComponent(this, RootComponent, TEXT("LeafMesh"));
 	LeafMesh->ClearAllMeshSections();
-	LeafMaterialInUse = LeafMaterial;
+	LeafMaterialInUse = PickLeafMaterial();
 	if (!LeafMaterialInUse && FallbackMaterial)
 	{
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(FallbackMaterial, this);
@@ -756,6 +779,32 @@ void ATreeActor::BuildLeafMeshes()
 	}
 	for (int32 c = 0; c < Leaves.NumChunks(); ++c) BuildLeafChunk(c, false);
 	BuildGroveCrowns();
+}
+
+UMaterialInterface* ATreeActor::PickLeafMaterial()
+{
+	if (bLeaf2 && !bLeaf2Tried)
+	{
+		bLeaf2Tried = true;
+		Leaf2Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Leaf2.M_Leaf2"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Leaf2Material) UE_LOG(LogLeafline, Warning, TEXT("Leaf material 2: /Game/Leafline/Materials/M_Leaf2 not found; the leaves keep M_Leaf"));
+	}
+	return bLeaf2 && Leaf2Material ? Leaf2Material.Get() : LeafMaterial.Get();
+}
+
+void ATreeActor::SetLeafMaterial2(bool bOn)
+{
+	if (bLeaf2 == bOn) return;
+	bLeaf2 = bOn;
+	UMaterialInterface* M = PickLeafMaterial();
+	if (!M || !LeafMaterialInUse) return; // no leaves built yet (BuildLeafMeshes picks), or only the fallback material
+	LeafMaterialInUse = M;
+	if (LeafMesh)
+	{
+		for (int32 c = 0; c < LeafMesh->GetNumSections(); ++c) LeafMesh->SetMaterial(c, M);
+	}
+	if (GroveLeafMesh && GroveLeafMesh->GetNumSections() > 0) GroveLeafMesh->SetMaterial(0, M);
+	UE_LOG(LogLeafline, Log, TEXT("Leaf material 2 %s: leaves drawn with %s"), bOn ? TEXT("on") : TEXT("off"), *M->GetName());
 }
 
 void ATreeActor::SetGroveShadows(bool bOn)

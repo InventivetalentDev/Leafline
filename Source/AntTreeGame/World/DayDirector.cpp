@@ -96,6 +96,7 @@ void ADayDirector::ApplyLook()
 		}
 	}
 	if (Tree) Tree->SetGroveShadows(L.bGroveShadows);
+	if (Tree) Tree->SetLeafMaterial2(L.bLeafMaterial2);
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		for (UActorComponent* C : It->GetComponents())
