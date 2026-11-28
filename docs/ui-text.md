@@ -4,7 +4,7 @@ The owner asked on 14 Nov at 17:10 for a pass over every string a player can see
 
 This file lists every player-facing string, grouped by screen, with the old text, the new text and the reason. "Keep" means the string was checked and already reads well. Most strings are in `Source/AntTreeGame/UI/LeaflineHUD.cpp`; other files are named in their sections.
 
-The Game Off rows (27 Nov on) carry a status: **Approved** when the owner or the overseer accepted the text, or a brief (written by the overseer with the owner's yes) set it; **Open** when it is an agent's wording that nobody has accepted yet. Rows from the 14 to 15 Nov pass are in the game as listed.
+The Game Off rows (27 Nov on) carry a status: **Approved** when the owner or the overseer accepted the text, or a brief (written by the overseer with the owner's yes) set it; **Open** when it is an agent's wording that nobody has accepted yet (none left: the overseer approved the open rows as a batch on 28 Nov). Rows from the 14 to 15 Nov pass are in the game as listed.
 
 ## One word per idea
 
@@ -76,7 +76,7 @@ With the climb curve (`RichnessHeightScale` 40) value rises fast above the lowes
 |---|---|---|---|
 | `DrawDayInfo`, `DrawDayPanelIcons` | "Day 3: the old giant" | keep | |
 | same | worker states "1 Ready", "Out", "Returning", "Home", "Blown off" | keep | |
-| `DrawShiftTag` (new, O4, 28 Nov) | | the cycle key's icon (Tab / LB) and "shift", in a small tag right of the day panel, while a tap would switch ants (another scout out or walking home, or a prompt names one) | **Open**: O4's tag; the owner asked for a cue, the form is not yet accepted. Owner's playtest: nothing showed that Tab shifts ants. Shown only when it does something. `Leaf.Tune day bShiftHints 0` hides it and the large prompt. |
+| `DrawShiftTag` (new, O4, 28 Nov) | | the cycle key's icon (Tab / LB) and "shift", in a small tag right of the day panel, while a tap would switch ants (another scout out or walking home, or a prompt names one) | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Owner's playtest: nothing showed that Tab shifts ants. Shown only when it does something. `Leaf.Tune day bShiftHints 0` hides it and the large prompt. |
 | same | "Hauled 3.0" | **removed** | It is `Stats.MassHauled`: everything hauled today, by workers and recruits. That is the same number as "+3.0 today" in the colony counter beside it. Two labels for one number read as two different things. |
 | `DrawCarry` (`Leaf.HudIcons 0`) | "Carrying 3.0" | "Carrying 3.0 ×1.6" (the multiplier smaller, pale yellow, only above ×1.0) | The owner's decision (14 Nov): weight as the large number, the leaf's value multiplier beside it, so "+4.8" on arrival is visibly 3.0 × 1.6. Beside rather than under the number, because the size bar sits right under it. |
 | `DrawCarry` | "Carrying: empty" | "Carrying nothing" | Plain sentence instead of `label: value`. |
@@ -104,9 +104,9 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (O2) the controlled ant on that swarm's trail | "Flies ahead on this trail, 12 m" / "Flies behind you on this trail" / "Flies right here on this trail" | **Approved** (the overseer's "Flies ahead on this trail", kept under the trails-by-colour rule, 28 Nov). Ahead is the way the ant last moved along the trail. "Right here": the ant is on the swarm's stretch. Whole metres, at least 1. |
 | (O2) the swarm on another trail, after a swatch in the trail's colour | "Flies on the pink trail, above you" / "..., below you" / "..., at your height" | **Approved** (kept under the overseer's trails-by-colour rule, 28 Nov). Colour names, in trail order: "blue-green" (not "cyan"), "pink", "violet", "blue", "white". Height as the bird's row (6 m band). Wraps at the comma. |
 | (O2) any fly row while a gust pins the swarm | the row + ", down in the gust" | **Approved** (kept under the overseer's trails-by-colour rule, 28 Nov). They stay in sight in a gust and do nothing; this says when to pass. |
-| (O2) the fly pointer: an icon at the screen edge toward the nearest swarm, or on it | "24 m" | **Open**: O2's; not recorded as accepted. Distance only; the icon says what it is. |
+| (O2) the fly pointer: an icon at the screen edge toward the nearest swarm, or on it | "24 m" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Distance only; the icon says what it is. |
 | (new, 28 Nov, O3) the bird's row while it circles, with the Puffballs level bought and a whole puffball left (`bPuffballPointer`) | icons: "circling  -  Puffball 14 m" (or "watching around you  -  Puffball 14 m"; the short watching words when the long ones would not fit); text version (`Leaf.HudIcons 0`): "Bird circling  -  Puffball 14 m" (or "Bird watching around you  -  Puffball 14 m") | **Approved** (the overseer's wording). The overseer's wording, beside the watching line: the straight distance to the nearest whole puffball. Both versions; not while it dives or after a burst. |
-| (new, 28 Nov, O3) the puffball pointer while the bird is out (`bPuffballPointer`) | a cream puffball icon at the screen edge with an arrowhead and "14 m"; just under the puffball with "14 m" beside it when it is on screen | **Open**: O3's; not recorded as accepted. No words, only the distance, in the HUD icons' style. Kept below the top-centre hints. |
+| (new, 28 Nov, O3) the puffball pointer while the bird is out (`bPuffballPointer`) | a cream puffball icon at the screen edge with an arrowhead and "14 m"; just under the puffball with "14 m" beside it when it is on screen | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. No words, only the distance, in the HUD icons' style. Kept below the top-centre hints. |
 | (new, Game Off N2) the bird's row after a puffball burst, for the rest of the shift | icons: "gone for the day" (the gliding bird, still and faint); text version: "Bird gone for the day" | **Approved** (N2 brief). The brief's wording. The row stays so the player sees the puffball worked. |
 
 ### Cut arc, centre
@@ -143,13 +143,13 @@ On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three l
 
 | Text | Colour | When |
 |---|---|---|
-| "Safe in any gust up to the mark" | green | **Open**: O5's; not recorded as accepted. The piece is still under the limit and the arc shows a mark (the leaf allows a piece bigger than the limit). Past the mark the label is "Too big for a gust" as before; where the whole leaf is under the limit there is no mark and the label stays "Safe in any gust". |
+| "Safe in any gust up to the mark" | green | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. The piece is still under the limit and the arc shows a mark (the leaf allows a piece bigger than the limit). Past the mark the label is "Too big for a gust" as before; where the whole leaf is under the limit there is no mark and the label stays "Safe in any gust". |
 
 The labels speak for the recruits and for the scout sent home straight from the cut and left to walk. A scout the player takes over again, rides or walks off the trail is the player's to steer; no label can promise that, and the wording does not try.
 
 The owner approved the three labels as starting wording (27 Nov) and judges them by playing. Settled 28 Nov: "branch" for limbs and boughs (the glossary), and no place in the line: the overseer closed R1 with red always "Too big for a gust" and the tint showing where (it would have made the red line 54 characters, against 39). The place is the part that teaches: AutoPlay's test walks touch nearly fully exposed bark somewhere on almost every trail, so most big pieces read red and the line says where.
 
-**Open: for the docs and text pass (not in the game yet):** gusts grow with every day on a tree (about +6% of day 1 per day), so the same size gets a new label the next day: "A piece that was safe yesterday may be too big today." A natural home is the first time the arc shows amber or red on a later day, or the day card's wind line.
+Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was safe yesterday may be too big today". The safe mark on the arc already shows each day's limit from the cut's first frame.
 
 ### Leaf read-out, above the prompt (`DrawPatchPreview`)
 
@@ -183,9 +183,9 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
 | The four gust prompts above, shown to any ant in a gust | shown only while the controlled ant carries a piece or is cutting one | Playtest (15 Nov): "Gust popup comes even though I don't carry a leaf = no reason to grip". Without a piece the wind panel's warning stays; "Gripping. Release {Grip} when the gust passes" still shows if you grip anyway. |
-| (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | **Open**: P3's; not recorded as accepted. An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
+| (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
 | "Heading home on the trail.   {Cycle}: switch ant" | "Heading home on the trail.   {Cycle}: shift to another ant" | **Approved** (the owner's word "shift", 28 Nov). O4: one verb. |
-| (new, O4, 28 Nov) once per save, the first time the cycle key would switch ants while the ant walks or rides away from the nest | "{Cycle}: shift to another ant", the large prompt (hero size, accent colour, like the ride prompt), 7 s or until the player shifts | **Open**: O4's large prompt; the verb is the owner's, the prompt not yet accepted. Owner's playtest: "There's no UI to indicate Tab = shift ants." Not at the nest, where the large ride prompt has its moment. Below the urgent prompts (falls, the bird, flies, gusts, gripping, cutting). |
+| (new, O4, 28 Nov) once per save, the first time the cycle key would switch ants while the ant walks or rides away from the nest | "{Cycle}: shift to another ant", the large prompt (hero size, accent colour, like the ride prompt), 7 s or until the player shifts | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Owner's playtest: "There's no UI to indicate Tab = shift ants." Not at the nest, where the large ride prompt has its moment. Below the urgent prompts (falls, the bird, flies, gusts, gripping, cutting). |
 | "Release to finish the cut" | keep | |
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
@@ -211,7 +211,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | (O2) prompt line, the player's own laden ant with a swarm ahead on its way home (bird, flies and gust prompts win) | "Flies ahead on this trail.   Walk at them and they scatter"; in a gust "Flies ahead on this trail, down in the gust.   Walk past them now" | **Approved** (the overseer's wording). The overseer's "Flies ahead on this trail" plus the answer, in the prompt style. |
 | (new, N3 follow-up) prompt line, while a laden scout walking home on its own nears a swarm (the bird's prompt wins) | "Flies wait on Worker 1's way home.   {Cycle}: shift to it and walk through them" | **Approved** (the overseer's wording). The overseer's wording, in the form of the bird's shift prompt ("The bird is after Worker 1.   {Cycle}: shift to it"). After a fall: "Blown off! The piece is lost.   Flies wait on Worker 1's way home.   {Cycle}: shift to it". |
 | (new, Game Off N2, the overseer's wording) a puffball day, once at the day's start, below the bird's and the flies' hints when they show | "Puffballs are out on the uncut branches. Burst one to send the bird away." | **Approved** (the overseer's wording). Says where to look (branches nobody has cut on) and why. The wind map rings them in cream; no text there. |
-| (new, 28 Nov, O3) the same hint with `Leaf.Tune bird bPuffballNearWork` on (default) | "Puffballs grew on the branches near your trails. Burst one to send the bird away." | **Open**: O3's; not recorded as accepted. The old line ("uncut branches") no longer says where they are: they now grow by the trails and where branches leave the trunk or a bigger branch. With the switch off the old line shows. |
+| (new, 28 Nov, O3) the same hint with `Leaf.Tune bird bPuffballNearWork` on (default) | "Puffballs grew on the branches near your trails. Burst one to send the bird away." | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. The old line ("uncut branches") no longer says where they are: they now grow by the trails and where branches leave the trunk or a bigger branch. With the switch off the old line shows. |
 | (O2, the overseer's wording) the first fly day (day 4), while a swarm is on a trail, `bClingInGust` on | "Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them." | **Approved** (the overseer's wording). Adds the gust as the moment to pass; drops the pestering sentence. |
 | (new, Game Off N3) the first fly day, while a swarm is on a trail (`bClingInGust` off) | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | **Approved** (N3 brief). The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
@@ -231,7 +231,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Fast-forward: the last workers head home" | keep | |
 | "Skipping...", "Speed ×5   Recruits out: 3   Trips left: 7" | keep | Plain enough, and the numbers show what is left. |
 | "{Grip}: skip      {Cycle}: next line" | "{Grip}: skip      {Cycle}: next trail" | Glossary. |
-| (O6, 28 Nov) the same line with the cycle key on the ants (`bHarvestCycleAnts`) | what the camera shows, then the buttons: "Worker 2 walking home. Move to take over      {Grip}: skip      {Cycle}: next ant"; "Worker 2 walking home empty-handed ..." (blown off); "A recruit on the blue-green trail ..."; "The pink trail ..." (both after the trail's swatch; "A recruit on Trail 1" and "Trail 2" until 28 Nov); at the nest only the buttons. "{Cycle}: next ant" while the next view is an ant, else "next trail"; no cycle part when there is nothing else to show | **Open**: O6's; not recorded as accepted. Owner's playtest: Tab there should switch ants. The name says whose walk it is; "Move to take over" only where moving does (`bShiftToReturning`). |
+| (O6, 28 Nov) the same line with the cycle key on the ants (`bHarvestCycleAnts`) | what the camera shows, then the buttons: "Worker 2 walking home. Move to take over      {Grip}: skip      {Cycle}: next ant"; "Worker 2 walking home empty-handed ..." (blown off); "A recruit on the blue-green trail ..."; "The pink trail ..." (both after the trail's swatch; "A recruit on Trail 1" and "Trail 2" until 28 Nov); at the nest only the buttons. "{Cycle}: next ant" while the next view is an ant, else "next trail"; no cycle part when there is nothing else to show | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Owner's playtest: Tab there should switch ants. The name says whose walk it is; "Move to take over" only where moving does (`bShiftToReturning`). |
 
 ## End-of-day recap (`DrawRecap`)
 
@@ -248,7 +248,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Recruits: 9 pieces home, 2 lost to the wind" | keep | |
 | "Largest fragment: 3.1" | "Largest piece: 3.1" | Glossary. |
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
-| (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | **Open**: N3's, in the bird row's form; not recorded as accepted. Same form as the bird's row. |
+| (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Same form as the bird's row. |
 | (new, Game Off N2) on a day a puffball sent the bird away | "The bird stayed away after the puffball" | **Approved** (N2 brief). The brief's wording; below "Pieces lost to the bird". |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
@@ -306,7 +306,7 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 |---|---|---|---|
 | Pause | "Paused", "Resume", "Controls", "Options", "Credits", "Quit", the two prompt lines | keep | |
 | Options | "Mouse sensitivity", "Invert look", "Volume", "Graphics", "Back", the prompt lines | keep | |
-| Options (new, 27 Nov, P3) | "Edge warnings", values "Off", "25%" to "100%" | new | **Open**: P3's label; not recorded as accepted. The strength of the screen-edge darkening for gusts and the bird's dive. "Edge warnings" fits the value column; "Screen-edge warnings" is clearer if the row has room. |
+| Options (new, 27 Nov, P3) | "Edge warnings", values "Off", "25%" to "100%" | new | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. The strength of the screen-edge darkening for gusts and the bird's dive. "Edge warnings" fits the value column; "Screen-edge warnings" is clearer if the row has room. |
 | Options values (`LeaflinePlayerController.cpp`) | "0.50", "On"/"Off", "80%", "Low"/"Medium"/"High"/"Epic" | keep | "Epic" is the engine's name for the top level. "Ultra" is an option if the owner prefers. |
 | Controls | "follow a trail (hold)" | "ride a trail (hold)" | One verb (the title screen has the same list). |
 | Controls | "grip in a gust or a dive (hold)" | "grip in a gust or a bird dive (hold)" | "A dive" alone is unclear. |
