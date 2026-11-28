@@ -60,6 +60,7 @@ bird)
 	add 40 "Leaf.Hold grip 4"
 	add 40.3 "Leaf.BirdNow"
 	add 46 "Leaf.BirdInfo"
+	# Leaf.PuffballGo turns the follow camera along the bough, so forward input walks into the puffball.
 	add 47 "Leaf.PuffballGo 0 40"
 	add 48 "Leaf.AutoMove 1"
 	add 49.5 "Leaf.AutoMove 0"

@@ -66,7 +66,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPuffballGo(
 		TEXT("Leaf.PuffballGo"),
-		TEXT("Leaf.PuffballGo <n|last> [cm]: put the controlled ant on puffball n's bough (last: the newest, e.g. Leaf.PuffballOnLine's), cm before it (default 40, outside its burst radius), facing it, and turn the camera toward it (shots)."),
+		TEXT("Leaf.PuffballGo <n|last> [cm]: put the controlled ant on puffball n's bough (last: the newest, e.g. Leaf.PuffballOnLine's), cm before it (default 40, outside its burst radius), facing it, with the follow camera behind it looking along the bough (forward input, Leaf.AutoMove 1, walks into it)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ABirdSystem* B = PuffBird(World);
@@ -87,7 +87,17 @@ namespace
 			Ant->GetAntMovement()->TeleportTo(At, Along);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballGo: worker %d put %.0f cm before puffball %d (%.0f cm, %s) at %s"), Ant->GetWorkerIndex(), Before, Index, Dia,
 				bBurst ? TEXT("burst") : TEXT("whole"), *At.ToCompactString());
-			AimCameraAt(World, Pos + N * Dia * 0.5f, 0.4f);
+			// The follow camera behind the ant, looking along the bough a little down: the puffball ahead, and forward input
+			// (Leaf.AutoMove 1) walks into it.
+			TWeakObjectPtr<ALeaflinePlayerController> WeakPC(PC);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakPC, Along](float)
+			{
+				if (ALeaflinePlayerController* C = WeakPC.Get())
+				{
+					if (AAntCamera* Cam = C->GetAntCamera()) Cam->DebugAimDirection(Along, -20.f);
+				}
+				return false;
+			}), 0.4f);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPuffballLook(
