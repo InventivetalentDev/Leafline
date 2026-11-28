@@ -316,6 +316,8 @@ Pick from `design.md`, "Out of the MegaJam build", after seeing what players say
 
 - [ ] AutoPlay test walks record steps of up to 4 m through wood (P2 soak): make them record like a real walk.
 - [ ] AutoPlay: schedule line-laying at a sim time (as hold<S> does), so every seed repeats exactly; re-baseline after.
+- [ ] Crown: the thin crown seen from outside (a pole with sparse, evenly spaced limbs; L1, 28 Nov) needs a skeleton redesign: fewer, heavier limbs. Codex's two unequal leaders at the top (a fork) instead of leader plus ring.
+- [ ] The dark band across the trunk cap at the summit (L1, 28 Nov; not investigated).
 
 ## If time runs short
 
