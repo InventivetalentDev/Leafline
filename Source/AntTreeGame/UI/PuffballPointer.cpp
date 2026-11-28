@@ -30,7 +30,7 @@ namespace
 	int32 GPointerOnScreen = -1;
 }
 
-bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen)
+bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen, bool bForceEdge)
 {
 	const APlayerController* PC = GetOwningPlayerController();
 	if (!Canvas || !PC || !PC->PlayerCameraManager) return false;
@@ -50,7 +50,8 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 	{
 		const FVector S = Canvas->Project(Target);
 		P = FVector2D(S.X, S.Y);
-		bOn = P.X >= ML && P.X <= MR && P.Y >= MT && P.Y <= MB;
+		// bForceEdge: the target is in view but hidden (the nest behind the trunk): at the edge, in its direction.
+		bOn = !bForceEdge && P.X >= ML && P.X <= MR && P.Y >= MT && P.Y <= MB;
 	}
 	// DistanceCm < 0 (the nest pointer): no distance, and on screen the icon sits on the target itself.
 	const bool bNoLabel = DistanceCm < 0.f;
@@ -128,6 +129,9 @@ namespace
 	/** Shown last frame (-1 not drawn, 0 at the edge, 1 on the nest), when the nest came on screen (real seconds). */
 	int32 GNestPointerState = -1;
 	float GNestOnScreenSince = -1.f;
+	/** Whether the wood hides the entrance from the camera, re-read every 0.1 s (real seconds of the last read). */
+	bool GNestHidden = false;
+	float GNestHiddenAt = -1.f;
 }
 
 void ALeaflineHUD::DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale)
@@ -168,10 +172,29 @@ void ALeaflineHUD::DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, f
 			const float T = Now - GNestOnScreenSince - FMath::Max(D->Tuning.NestPointerOnScreenSeconds, 0.f);
 			Alpha = T <= 0.f ? 1.f : 1.f - FMath::Clamp(T / FMath::Max(D->Tuning.NestPointerFadeSeconds, 0.01f), 0.f, 1.f);
 		}
+		// Hidden behind the trunk or a root: the entrance is in view but not seen, so the icon stays at the edge (the tree's
+		// own field, sampled every 50 cm from the camera to the entrance; the camera's own end is skipped).
+		const APlayerController* PC = GetOwningPlayerController();
+		const ATreeActor* FieldTree = ATreeActor::Get(this);
+		if (PC && PC->PlayerCameraManager && FieldTree && (Now - GNestHiddenAt > 0.1f || Now < GNestHiddenAt))
+		{
+			GNestHiddenAt = Now;
+			GNestHidden = false;
+			const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+			const FVector To = Target + FVector(0.f, 0.f, 10.f);
+			const double Len = FVector::Dist(Cam, To);
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt(Len / 50.0), 1, 200);
+			for (int32 k = 1; k < Steps && !GNestHidden; ++k)
+			{
+				const double U = double(k) / Steps;
+				if (U * Len < 60.0 || (1.0 - U) * Len < 60.0) continue;
+				GNestHidden = FieldTree->GetField().TreeDistanceMT(FMath::Lerp(Cam, To, U)) < -2.0;
+			}
+		}
 		bool bOn = false;
 		FLinearColor C = NestPointerColor;
-		C.A *= Alpha;
-		if (DrawEdgePointer(TEXT("Icon_Nest"), Target, -1.f, C, 2, Scale, &bOn)) State = bOn ? 1 : 0;
+		C.A *= GNestHidden ? 1.f : Alpha;
+		if (DrawEdgePointer(TEXT("Icon_Nest"), Target, -1.f, C, 2, Scale, &bOn, GNestHidden)) State = bOn ? 1 : 0;
 		if (State == 1 && GNestPointerState != 1) GNestOnScreenSince = Now;
 	}
 	if (State != GNestPointerState)
