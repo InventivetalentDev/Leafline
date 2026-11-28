@@ -46,3 +46,5 @@ ROOT="$PWD" HOLDER=<your-name> Tools/tree_test.sh auto20
 **Commit signing (28 Nov).** If `git commit` fails with "1Password: agent returned an error", do not bypass signing. Leave your work staged, save a patch copy in `D:\UnrealProjects\wt\patches\`, tell main, and carry on with what needs no commit (runs, shots, reviews) until the owner has fixed the agent.
 
 **Noticed and found (overseer, 28 Nov).** When the owner says something is not noticed or not found, the fix is in the world first: where it is, how it looks, how it sounds, when it appears. A HUD marker is the last resort, not the first. (The fly pointer was removed for this reason; the puffball keeps only a short-range pointer while the bird is out.)
+
+**Icons come from Codex (owner, 28 Nov).** Every new or changed HUD icon is made by Codex, in the style of its 15 Nov set (`Art/UI/codex-icons/`), not drawn by a Claude agent in code or by script. A Claude agent wires them in and may use a placeholder until Codex's icon lands. Set 2 (fly, fly clinging, knot, puffball, up/down arrows, ring, bird away, shift mark) replaces the script-drawn `Icon_Fly` and `Icon_Puffball`.

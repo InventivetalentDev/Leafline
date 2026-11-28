@@ -50,3 +50,7 @@ Candidate once milestone M2 has landed and the interfaces exist: **the save game
 - Console commands `Leaf.Give <mass>`, `Leaf.Buy <index>`, `Leaf.ResetSave`.
 
 Work on a branch named `codex/save-upgrades` in a **separate git worktree or clone**, never by switching branches in the main working tree. Touch only files under `Source/AntTreeGame/Game/` unless the task says otherwise. The main session builds, tests and merges.
+
+## HUD icons (owner, 28 Nov)
+
+Codex makes every HUD icon: 128 x 128 white masks on transparent, delivered as `Content/Leafline/UIRaw/<Name>.pngraw` (PNG bytes) with the source and prompts in `Art/UI/codex-icons/`, in the style of the 15 Nov set (`prompt-set-hud-icons.txt`, the ant and leaf as style references). Claude agents only wire them in. Codex also reviews HUD shots for legibility at 1280x720 when asked.
