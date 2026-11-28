@@ -68,6 +68,9 @@ private:
 	 * short word each. Leaf.HudIcons 0 draws today's text panel unchanged.
 	 */
 	void DrawWindIcons(const ADayDirector* D, const class AWindSystem* Wind, float Scale);
+	/** O2: an edge pointer (icon, distance label) toward World: on it when on screen, else at the screen edge; Slot stacks
+	 *  pointers that meet at one edge (the fly pointer uses 1, the puffball's 0). */
+	void DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale);
 	void DrawCarryIcons(const AAntPawn* Ant, float Scale);
 	/** Icon versions of the day panel (an ant per worker in its state's colour and pose) and the colony counter (a leaf
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */

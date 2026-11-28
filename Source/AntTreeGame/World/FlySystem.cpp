@@ -191,6 +191,156 @@ void AFlySystem::GetSwarmLines(TArray<int32>& Out) const
 	}
 }
 
+int32 AFlySystem::NearestRoutePoint(const TArray<FTrailPoint>& R, const FVector& P, double& OutDist) const
+{
+	int32 Best = INDEX_NONE;
+	double BestD = 1e18;
+	for (int32 k = 0; k < R.Num(); ++k)
+	{
+		const double D = FVector::DistSquared(P, R[k].Pos);
+		if (D < BestD)
+		{
+			BestD = D;
+			Best = k;
+		}
+	}
+	OutDist = Best == INDEX_NONE ? 1e9 : FMath::Sqrt(BestD);
+	return Best;
+}
+
+void AFlySystem::UpdateRowTracking()
+{
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	if (Ant != RowAnt.Get())
+	{
+		RowAnt = Ant;
+		RowTrack.Reset();
+	}
+	if (!Ant || !Ant->GetAntMovement() || !Lines || !IsActiveToday()) return;
+	const FVector P = Ant->GetAntMovement()->GetSurfacePosition();
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Present || !Lines->GetLines().IsValidIndex(S.Line)) continue;
+		double D = 0.0;
+		const int32 k = NearestRoutePoint(Lines->GetLines()[S.Line].Route, P, D);
+		FRowTrack& T = RowTrack.FindOrAdd(S.Line);
+		// Moved two route points or more along it: that is the way it is going; jitter in place is not.
+		if (k != INDEX_NONE && D < 300.0)
+		{
+			if (T.LastIdx == INDEX_NONE) T.LastIdx = k;
+			else if (FMath::Abs(k - T.LastIdx) >= 2)
+			{
+				T.Sign = k > T.LastIdx ? 1 : -1;
+				T.LastIdx = k;
+			}
+		}
+		else T.LastIdx = INDEX_NONE;
+	}
+}
+
+void AFlySystem::GetRows(const AAntPawn* Ant, TArray<FFlyRow>& Out) const
+{
+	Out.Reset();
+	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	if (!M || !Lines || !Director || !IsActiveToday() || (IsHiddenByWind() && !Tuning.bClingInGust)) return;
+	const FVector P = M->GetSurfacePosition();
+	const double Reach = Tuning.RowOnTrailReach > 0.f ? Tuning.RowOnTrailReach : Director->Tuning.RideReach;
+	const bool bDown = AreSwarmsDown();
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Present || !Lines->GetLines().IsValidIndex(S.Line)) continue;
+		const FColonyLine& L = Lines->GetLines()[S.Line];
+		FFlyRow Row;
+		Row.Line = S.Line;
+		Row.Number = L.Number;
+		Row.bDown = bDown;
+		Row.Pos = S.Center + S.CenterN * Tuning.HoverHeight;
+		Row.Dist = FVector::Dist(P, Row.Pos);
+		double D = 0.0;
+		const int32 k = NearestRoutePoint(L.Route, P, D);
+		if (k != INDEX_NONE && D <= Reach)
+		{
+			Row.bOnTrail = true;
+			const FRowTrack* T = RowTrack.Find(S.Line);
+			// Not moved along it yet: a laden ant heads home (toward the nest), an empty one out (toward the patch).
+			const int32 Sign = T && T->Sign != 0 ? T->Sign : (Ant->IsCarrying() ? -1 : 1);
+			const bool bTowardPatch = k < S.From; // the stretch lies on the patch side of the ant
+			if (k >= S.From && k <= S.To) Row.Dir = 0;
+			else Row.Dir = (bTowardPatch == (Sign > 0)) ? 1 : -1;
+			if (Row.Dir == 1)
+			{
+				double Along = 0.0;
+				if (bTowardPatch)
+				{
+					for (int32 j = k; j < S.From && j + 1 < L.Route.Num(); ++j) Along += FVector::Dist(L.Route[j].Pos, L.Route[j + 1].Pos);
+				}
+				else
+				{
+					for (int32 j = k; j > S.To && j > 0; --j) Along += FVector::Dist(L.Route[j].Pos, L.Route[j - 1].Pos);
+				}
+				Row.Metres = (float)(Along / 100.0);
+			}
+		}
+		else
+		{
+			const double Dz = S.Center.Z - P.Z;
+			Row.Height = Dz > Tuning.RowHeightAround ? 1 : (Dz < -Tuning.RowHeightAround ? -1 : 0);
+		}
+		Out.Add(Row);
+	}
+	Out.Sort([](const FFlyRow& A, const FFlyRow& B) { return A.Dist < B.Dist; });
+	if (Out.Num() > 2) Out.SetNum(2);
+}
+
+const TCHAR* AFlySystem::GetTrailColourName(int32 Number)
+{
+	// FLineTuning::LineColors, in order (cyan is called blue-green: the plain word).
+	static const TCHAR* Names[] = { TEXT("blue-green"), TEXT("pink"), TEXT("violet"), TEXT("blue"), TEXT("white") };
+	return Names[FMath::Max(Number - 1, 0) % UE_ARRAY_COUNT(Names)];
+}
+
+FString AFlySystem::GetRowText(const FFlyRow& Row)
+{
+	FString T;
+	if (Row.bOnTrail)
+	{
+		if (Row.Dir > 0) T = FString::Printf(TEXT("Flies ahead on this trail, %d m"), FMath::Max(FMath::RoundToInt(Row.Metres), 1));
+		else if (Row.Dir < 0) T = TEXT("Flies behind you on this trail");
+		else T = TEXT("Flies right here on this trail");
+	}
+	else
+	{
+		T = FString::Printf(TEXT("Flies on the %s trail, %s"), GetTrailColourName(Row.Number),
+			Row.Height > 0 ? TEXT("above you") : (Row.Height < 0 ? TEXT("below you") : TEXT("at your height")));
+	}
+	if (Row.bDown) T += TEXT(", down in the gust");
+	return T;
+}
+
+bool AFlySystem::GetPointerTarget(const AAntPawn* Ant, FVector& OutPos, float& OutMetres) const
+{
+	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	if (!M || !IsActiveToday() || (IsHiddenByWind() && !Tuning.bClingInGust)) return false;
+	const FVector P = M->GetSurfacePosition();
+	double Best = 1e18;
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Present) continue;
+		if (!S.bFixed && !(Lines && Lines->GetLines().IsValidIndex(S.Line))) continue;
+		const FVector C = S.Center + S.CenterN * Tuning.HoverHeight;
+		const double D = FVector::Dist(P, C);
+		if (D < Best)
+		{
+			Best = D;
+			OutPos = C;
+		}
+	}
+	if (Best > 1e17) return false;
+	OutMetres = (float)(Best / 100.0);
+	return true;
+}
+
 FString AFlySystem::GetSwarmRowText(int32 Number, bool bShort) const
 {
 	if (!AreSwarmsDown()) return FString::Printf(TEXT("Flies on Trail %d"), Number);
@@ -825,6 +975,21 @@ void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
 	if (Lines && Lines->GetLines().IsValidIndex(S.Line))
 	{
 		const TArray<FTrailPoint>& R = Lines->GetLines()[S.Line].Route;
+		if (Metres < 0.f)
+		{
+			// O2: negative, on the patch side of the stretch, facing home down the trail (the own-ant prompt's test).
+			int32 k = FMath::Clamp(S.To, 0, R.Num() - 1);
+			double Fwd = 0.0;
+			while (k + 1 < R.Num() && Fwd < -Metres * 100.0)
+			{
+				Fwd += FVector::Dist(R[k].Pos, R[k + 1].Pos);
+				++k;
+			}
+			P = R[k].Pos;
+			Facing = R[FMath::Max(k - 1, 0)].Pos - P;
+		}
+		else
+		{
 		int32 k = FMath::Clamp(S.From, 0, R.Num() - 1);
 		double Back = 0.0;
 		while (k > 0 && Back < Metres * 100.0)
@@ -834,6 +999,7 @@ void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
 		}
 		P = R[k].Pos;
 		Facing = R[FMath::Min(k + 1, R.Num() - 1)].Pos - P;
+		}
 	}
 	Ant->GetAntMovement()->TeleportTo(P, Facing.GetSafeNormal());
 	UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesGoto: worker %d put %.1f m before swarm %d at %s"), Ant->GetWorkerIndex(), Metres, Slot, *P.ToCompactString());
@@ -1204,6 +1370,7 @@ void AFlySystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	LatchScatter();
+	UpdateRowTracking();
 	UpdateVisual(DeltaTime);
 }
 

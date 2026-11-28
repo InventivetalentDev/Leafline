@@ -144,7 +144,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdFliesGoto(
 		TEXT("Leaf.FliesGoto"),
-		TEXT("Leaf.FliesGoto [metres] [swarm] [aim]: put the controlled ant on the swarm's trail that many metres (default 4) on the nest side of its stretch, facing up the trail; 'aim' turns the camera to the swarm (scatter tests, screenshots)."),
+		TEXT("Leaf.FliesGoto [metres] [swarm] [aim]: put the controlled ant on the swarm's trail that many metres (default 4) on the nest side of its stretch, facing up the trail (negative: on the patch side, facing home); 'aim' turns the camera to the swarm (scatter tests, screenshots)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			AFlySystem* F = FliesOf(World);
