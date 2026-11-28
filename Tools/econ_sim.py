@@ -40,6 +40,9 @@ MAX_LEVEL = 6
 # lost to flies; Guards (a sixth purchase, only offered once the flies have come) guard a share of recruit trips and,
 # from level 1, every scout piece. Off (FLY_LOSS 0, no --flies) the model is unchanged.
 FLY_STAGE = 1
+# O2 (28 Nov): flies from colony day FLY_DAY on whichever tree (FFliesTuning::FirstFlyDay, bFliesFromDay); None: the
+# old rule, from tree FLY_STAGE (--fly-day 0).
+FLY_DAY = 4
 FLY_LOSS = 0.0
 GUARD_COSTS = (32, 68, 144)          # Upgrades.cpp GuardCosts
 GUARD_SHARE = (0.0, 1 / 3, 1 / 2, 1.0)  # every third trip, every second, all
@@ -224,11 +227,16 @@ def loss_probability(day, size, grip, trip_seconds, shelter_share=SHELTERED_ROUT
     return encounter * (shelter_share * sheltered_loss + (1 - shelter_share) * exposed_loss)
 
 
+def flies_due(day, tree):
+    """Flies (and the Guards row) on this day: from day FLY_DAY, or with FLY_DAY None from tree FLY_STAGE."""
+    return day >= FLY_DAY if FLY_DAY else tree.stage >= FLY_STAGE
+
+
 def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVEST_FACTOR,
                  *, tree=None):
     mandibles, strength, grip, stamina, brood = (EFFECTS[i][v] for i, v in enumerate(levels[:5]))
     guards = levels[5] if len(levels) > 5 else 0
-    flies = FLY_LOSS if (tree and tree.stage >= FLY_STAGE) else 0.0
+    flies = FLY_LOSS if (tree and flies_due(day, tree)) else 0.0
     pool = int(brood) if recruits else 0
     height = HEIGHT_DAY_ONE_M + HEIGHT_PER_DAY_M * (day - 1)
     size = min(SIZE_MAX, SIZE_DAY_ONE + SIZE_LEARNING_PER_DAY * (day - 1))
@@ -468,7 +476,7 @@ def campaign_one_tree(recruits, costs, milestones, *, max_days=MAX_DAYS,
         purchases = []
         if not (ended and stop_at_end):
             balance, purchases = buy_upgrades(day, levels, balance, recruits, costs, tree=tomorrow,
-                                              guards_offered=tree.stage >= FLY_STAGE)
+                                              guards_offered=flies_due(day, tree))
         rows.append(TreeDay(day, tree, result, seconds, total, purchases, before))
         if ended and stop_at_end:
             break
@@ -614,7 +622,7 @@ def puffball_campaign(costs, milestones, price, save_from=None, max_days=MAX_DAY
                 purchases.append(f"Puffballs ({price})")
             if not saving or have:
                 balance, more = buy_upgrades(day, levels, balance, True, costs, tree=tomorrow,
-                                             guards_offered=tree.stage >= FLY_STAGE)
+                                             guards_offered=flies_due(day, tree))
                 purchases += more
         rows.append((day, tree, result.haul, total, nest, purchases))
         if ended:
@@ -674,7 +682,7 @@ def report_one_tree_fixed(milestones, costs):
 
 
 def main():
-    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE, FLY_LOSS, FLIES_ON, GUARD_COSTS
+    global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE, FLY_LOSS, FLIES_ON, GUARD_COSTS, FLY_DAY
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-cpp", action="store_true", help="also verify Upgrades.cpp matches the recommendation")
     parser.add_argument("--one-tree", action="store_true",
@@ -690,6 +698,8 @@ def main():
     parser.add_argument("--flies", type=float, default=None,
                         help="with --one-tree: flies from tree 2 take this share of unguarded pieces (e.g. 0.075), "
                              "and Guards are offered (Game Off N3)")
+    parser.add_argument("--fly-day", type=int, default=FLY_DAY,
+                        help=f"with --flies: flies from this colony day on any tree (default {FLY_DAY}); 0: from tree 2 (the old rule)")
     parser.add_argument("--guard-costs", help="with --flies: Guards level costs, e.g. 20,60,150")
     parser.add_argument("--puffball", nargs="?", const="", default=None,
                         help="with --one-tree and --milestones: when a one-level Puffballs row is first affordable "
@@ -701,11 +711,12 @@ def main():
     CLEAN_CUT_RATE = args.clean_rate
     if args.flies is not None:
         FLIES_ON, FLY_LOSS = True, args.flies
+        FLY_DAY = args.fly_day or None
         if args.guard_costs:
             GUARD_COSTS = tuple(int(v) for v in args.guard_costs.split(","))
             if len(GUARD_COSTS) != len(GUARD_SHARE) - 1 or min(GUARD_COSTS) <= 0:
                 parser.error(f"--guard-costs needs {len(GUARD_SHARE) - 1} positive prices (Guards has three levels)")
-        print(f"Flies from tree {FLY_STAGE + 1}: {FLY_LOSS:.1%} of unguarded pieces lost; Guards costs {GUARD_COSTS}, "
+        print(f"Flies from {'day ' + str(FLY_DAY) if FLY_DAY else 'tree ' + str(FLY_STAGE + 1)}: {FLY_LOSS:.1%} of unguarded pieces lost; Guards costs {GUARD_COSTS}, "
               f"guarded share of recruit trips {tuple(round(g, 2) for g in GUARD_SHARE)}, scouts from level 1.")
     if CLEAN_CUT_RATE:
         print(f"Assumed clean cut rate {CLEAN_CUT_RATE:.0%}; expected piece value +{CLEAN_CUT_RATE * CLEAN_CUT_BONUS:.1%}.")

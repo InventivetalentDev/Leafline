@@ -153,6 +153,65 @@ namespace
 		return GEmptyPushPromptOn;
 	}
 
+	/** O2: the flies' rows in the wind panel (AFlySystem::GetRows), word-wrapped at their commas to the panel's width.
+	 *  The first line of each row carries the trail's colour swatch; no trail numbers (the owner, 28 Nov). */
+	struct FFlyRowLine
+	{
+		FString Text;
+		FLinearColor Color = FLinearColor::White;
+		FLinearColor Swatch = FLinearColor::Transparent;
+	};
+	void BuildFlyRowLines(const AFlySystem* Flies, const ALineSystem* LS, const AAntPawn* Ant, TFunctionRef<float(const FString&)> Measure,
+		float Width, TArray<FFlyRowLine>& Out)
+	{
+		Out.Reset();
+		if (!Flies || !LS || !Ant) return;
+		TArray<FFlyRow> Rows;
+		Flies->GetRows(Ant, Rows);
+		for (const FFlyRow& R : Rows)
+		{
+			TArray<FString> Parts;
+			AFlySystem::GetRowText(R).ParseIntoArray(Parts, TEXT(", "));
+			const FLinearColor Col = LS->GetLineColor(R.Number, 0.3f);
+			FString Line;
+			bool bFirst = true;
+			for (const FString& Part : Parts)
+			{
+				const FString Try = Line.IsEmpty() ? Part : Line + TEXT(", ") + Part;
+				if (!Line.IsEmpty() && Measure(Try + TEXT(",")) > Width)
+				{
+					Out.Add({ Line + TEXT(","), Col, bFirst ? LS->GetLineColor(R.Number, 0.f) : FLinearColor::Transparent });
+					bFirst = false;
+					Line = Part;
+				}
+				else Line = Try;
+			}
+			if (!Line.IsEmpty()) Out.Add({ Line, Col, bFirst ? LS->GetLineColor(R.Number, 0.f) : FLinearColor::Transparent });
+		}
+	}
+
+	/** O2: the player's own laden ant has a swarm ahead on its way home (AFlySystem::GetOwnAntSecondsToSwarm). Display
+	 *  only; logged once each time it comes on. Empty when none. */
+	bool GOwnFliesPromptOn = false;
+	FString OwnFliesPrompt(const UObject* Context, const AAntPawn* Ant, const ADayDirector* D)
+	{
+		const AFlySystem* Flies = D && D->GetPhase() == EDayPhase::Shift ? AFlySystem::Get(Context) : nullptr;
+		const float T = Flies ? Flies->GetOwnAntSecondsToSwarm(Ant) : -1.f;
+		if (T < 0.f)
+		{
+			GOwnFliesPromptOn = false;
+			return FString();
+		}
+		if (!GOwnFliesPromptOn)
+		{
+			GOwnFliesPromptOn = true;
+			UE_LOG(LogLeafline, Log, TEXT("Prompt: flies ahead on the trail of worker %d (yours), %.1f s ahead%s"), Ant->GetWorkerIndex(), T,
+				Flies->AreSwarmsDown() ? TEXT(", down in the gust") : TEXT(""));
+		}
+		return Flies->AreSwarmsDown() ? TEXT("Flies ahead on this trail, down in the gust.   Walk past them now")
+			: TEXT("Flies ahead on this trail.   Walk at them and they scatter");
+	}
+
 	FAutoConsoleCommand CmdHudIcons(
 		TEXT("Leaf.HudIcons"),
 		TEXT("Leaf.HudIcons [0|1]: animated icons in the wind panel and the carry read-out (1, default) or the text HUD as before (0); no argument toggles."),
@@ -316,10 +375,20 @@ void ALeaflineHUD::DrawHUD()
 		// The first fly day (of the session): what the flies do and the answer, while a swarm is on a trail (below the
 		// bird's hint when both show).
 		const AFlySystem* Flies = AFlySystem::Get(this);
+		// O2: the fly pointer, at the screen edge toward the nearest swarm, or on it when it is on screen (stack slot 1: the
+		// puffball pointer, O3, takes slot 0 when both point to the same edge; main joins them at the merge).
+		FVector FlyAt;
+		float FlyMetres = 0.f;
+		if (Flies && Flies->GetPointerTarget(Ant, FlyAt, FlyMetres))
+		{
+			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FString::Printf(TEXT("%d m"), FMath::RoundToInt(FlyMetres)), 1, Scale);
+		}
 		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
 			bFliesHint = true;
-			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
+			DrawTextPanel(Flies->Tuning.bClingInGust
+				? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
+				: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
 				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 		// Puffballs (N2): one line at the start of each puffball day (a bird day with the level bought), 9 s from when no
@@ -1005,10 +1074,10 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + LineH;
 		}
 		// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
-		TArray<int32> FlyLines;
+		TArray<FFlyRowLine> FlyLines;
 		const ALineSystem* Lines = D->GetLineSystem();
 		const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && Lines ? AFlySystem::Get(this) : nullptr;
-		if (Flies && M) Flies->GetSwarmLines(FlyLines);
+		if (Flies && M) BuildFlyRowLines(Flies, Lines, Cast<AAntPawn>(GetOwningPawn()), [&](const FString& T) { return (float)MeasureText(T, Font, SecondaryText(Scale)).X; }, GW, FlyLines);
 		const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f + (bBirdLine ? Style.Row : 0.f)) * Scale;
 		if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 		DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
@@ -1083,9 +1152,9 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			}
 			for (int32 k = 0; k < FlyLines.Num(); ++k)
 			{
-				if (!Lines->GetLines().IsValidIndex(FlyLines[k])) continue;
-				const int32 Number = Lines->GetLines()[FlyLines[k]].Number;
-				DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, Lines->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
+				const float RY = FlyY + k * Style.Row * Scale;
+				if (FlyLines[k].Swatch.A > 0.f) DrawRect(FlyLines[k].Swatch, GX - 30.f * Scale, RY + 0.5f * LineH - 7.f * Scale, 14.f * Scale, 14.f * Scale);
+				DrawTextAt(FlyLines[k].Text, GX, RY, FlyLines[k].Color, SecondaryText(Scale), Font);
 			}
 		}
 	}
@@ -1487,6 +1556,58 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 		CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale);
 }
 
+void ALeaflineHUD::DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale)
+{
+	// O2 (the flies; O3 builds the puffball's the same way): an icon with its distance, on the target when it is on screen
+	// (just above it, the distance beside it), else at the screen edge toward it (the distance below it, or above it at
+	// the bottom edge). Slot stacks pointers that meet at one edge, along the edge. Self-contained: icon, world target,
+	// label, slot.
+	const APlayerController* PC = GetOwningPlayerController();
+	if (!Canvas || !PC || !PC->PlayerCameraManager) return;
+	const FVector CamPos = PC->PlayerCameraManager->GetCameraLocation();
+	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
+	const FVector Local = CamRot.UnrotateVector(World - CamPos); // X forward, Y right, Z up
+	const float W = Canvas->ClipX, H = Canvas->ClipY;
+	const float Size = 34.f * Scale, Margin = 56.f * Scale, Step = 64.f * Scale;
+	const FLinearColor IconC(0.95f, 0.95f, 0.9f, 0.95f);
+	FVector2D At;
+	bool bOnScreen = false;
+	if (Local.X > 10.0)
+	{
+		const FVector P = Canvas->Project(World);
+		if (P.X >= Margin && P.X <= W - Margin && P.Y >= Margin && P.Y <= H - Margin)
+		{
+			bOnScreen = true;
+			At = FVector2D(P.X, P.Y - 0.9f * Size);
+		}
+	}
+	if (!bOnScreen)
+	{
+		// The direction on screen from the middle (behind the camera: the same side, pushed to the edge).
+		FVector2D Dir((float)Local.Y, (float)-Local.Z);
+		if (Local.X > 10.0)
+		{
+			const FVector P = Canvas->Project(World);
+			Dir = FVector2D(P.X - 0.5f * W, P.Y - 0.5f * H);
+		}
+		if (Dir.IsNearlyZero()) Dir = FVector2D(0.f, 1.f);
+		Dir.Normalize();
+		const float HX = 0.5f * W - Margin, HY = 0.5f * H - Margin;
+		const float T = FMath::Min(Dir.X != 0.f ? HX / FMath::Abs(Dir.X) : 1e9f, Dir.Y != 0.f ? HY / FMath::Abs(Dir.Y) : 1e9f);
+		At = FVector2D(0.5f * W, 0.5f * H) + Dir * T;
+		// Stack along the edge it sits on: down a side edge, inward along the top or bottom.
+		const bool bSide = FMath::Abs(FMath::Abs(At.X - 0.5f * W) - HX) < 1.f;
+		if (bSide) At.Y = FMath::Clamp(At.Y + Slot * Step * (At.Y > 0.5f * H ? -1.f : 1.f), Margin, H - Margin);
+		else At.X = FMath::Clamp(At.X + Slot * Step * (At.X > 0.5f * W ? -1.f : 1.f), Margin, W - Margin);
+	}
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.35f), At.X - 0.6f * Size, At.Y - 0.6f * Size, 1.2f * Size, 1.2f * Size);
+	DrawIcon(Icon, At.X, At.Y, Size, IconC);
+	UFont* Font = GEngine->GetMediumFont();
+	const FVector2D TS = MeasureText(Label, Font, SecondaryText(Scale));
+	if (bOnScreen) DrawTextAt(Label, At.X + 0.75f * Size, At.Y - 0.5f * TS.Y, IconC, SecondaryText(Scale), Font);
+	else DrawTextAt(Label, At.X - 0.5f * TS.X, At.Y > 0.5f * H ? At.Y - 0.65f * Size - TS.Y : At.Y + 0.65f * Size, IconC, SecondaryText(Scale), Font);
+}
+
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
 {
 	FString Prompt;
@@ -1511,6 +1632,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
 		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
+		FString OwnFlies;
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
 			: Pestered != INDEX_NONE
@@ -1537,6 +1659,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		}
 		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
 		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
+		// O2: the player's own laden ant has a swarm ahead on its way home (it scatters them; a heads-up, logged once per approach; the gust prompts win).
+		else if (!(OwnFlies = OwnFliesPrompt(this, Ant, D)).IsEmpty()) Prompt = OwnFlies;
 		else if (S == EAntState::Returning) Prompt = bWatched
 			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
 			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
@@ -2202,10 +2326,10 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + FMath::Max(LineH, 14.f * Scale + 0.55f * IconSize);
 	}
 	// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
-	TArray<int32> FlyLines;
+	TArray<FFlyRowLine> FlyLines;
 	const ALineSystem* FlyLineSys = ALineSystem::Get(this);
 	const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && FlyLineSys ? AFlySystem::Get(this) : nullptr;
-	if (Flies && M) Flies->GetSwarmLines(FlyLines);
+	if (Flies && M) BuildFlyRowLines(Flies, FlyLineSys, Cast<AAntPawn>(GetOwningPawn()), [&](const FString& T) { return (float)MeasureText(T, Font, SecondaryText(Scale)).X; }, GW, FlyLines);
 	const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + (bBirdLine ? FMath::Max(Style.Row * Scale, 14.f * Scale + 0.55f * IconSize) + 4.f * Scale : 0.f);
 	if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 	DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
@@ -2323,9 +2447,9 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		}
 		for (int32 k = 0; k < FlyLines.Num(); ++k)
 		{
-			if (!FlyLineSys->GetLines().IsValidIndex(FlyLines[k])) continue;
-			const int32 Number = FlyLineSys->GetLines()[FlyLines[k]].Number;
-			DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, FlyLineSys->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
+			const float RY = FlyY + k * Style.Row * Scale;
+			if (FlyLines[k].Swatch.A > 0.f) DrawRect(FlyLines[k].Swatch, IconX - 7.f * Scale, RY + 0.5f * LineH - 7.f * Scale, 14.f * Scale, 14.f * Scale);
+			DrawTextAt(FlyLines[k].Text, GX, RY, FlyLines[k].Color, SecondaryText(Scale), Font);
 		}
 	}
 }

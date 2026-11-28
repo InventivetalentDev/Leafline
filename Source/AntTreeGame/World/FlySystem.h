@@ -26,6 +26,13 @@ struct FFliesTuning
 	/** Tier 2: the Guards row at the nest and guarded pieces (Leaf.Tune flies bGuards). Needs bFlies. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bGuards = true;
 
+	/** O2 (overseer, 28 Nov): flies from colony day FirstFlyDay on whichever tree, in both tree modes (Leaf.Tune flies
+	 *  bFliesFromDay). Off: the old rule, from the first day on tree FirstFlyStage (one tree off: FirstFlyDayNoOneTree). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bFliesFromDay = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstFlyDay = 4;
+	/** O2: in a gust the swarm stays in sight, down on the bark of its stretch (harmless, as before), its hum faint and
+	 *  lower; the trail row ("down in the gust") and the wind map's patch stay. Off: it sinks out of sight (N3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bClingInGust = true;
 	/** One tree per stage: flies from the colony's first day on this tree (0 the first tree; 1 the second). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstFlyStage = 1;
 	/** One tree off (a new tree every day): flies from this day. */
@@ -105,9 +112,40 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumVolume = 0.55f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumInner = 250.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumFalloff = 1400.f;
+	/** bClingInGust: the hum while the swarm clings, as a share of HumVolume, and its pitch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float ClingHumShare = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float ClingHumPitch = 0.75f;
+	/** bClingInGust, the look while down: specks crawl over the middle ClingSpread share of the stretch, up to
+	 *  ClingWidth either side of the trail, ClingHeight over the bark, wandering ClingWander cm at ClingSpeed cm/s. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ClingSpread = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ClingWidth = 30.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ClingHeight = 1.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ClingWander = 7.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ClingSpeed = 1.f;
+
+	/** O2, the wind panel's rows: a swarm within this height of the controlled ant is "at your height" (as the bird's
+	 *  HuntBandAround), else above or below you. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float RowHeightAround = 600.f;
+	/** O2, the controlled ant is "on this trail" within this of the line's route; 0: the ride prompt's reach
+	 *  (FDayTuning::RideReach). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float RowOnTrailReach = 0.f;
 
 	/** Guards (tier 2): the small ant on a guarded piece, as a share of the ant's size. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guards") float GuardScale = 0.33f;
+};
+
+/** O2: one wind-panel row about a swarm, from where it is against the controlled ant (AFlySystem::GetRows). */
+struct FFlyRow
+{
+	int32 Line = INDEX_NONE;   // index into ALineSystem::GetLines
+	int32 Number = 0;          // the line's number (its colour)
+	bool bOnTrail = false;     // the controlled ant is on this swarm's trail
+	int32 Dir = 0;             // on the trail: 1 ahead (the way the ant last moved along it), -1 behind, 0 right here
+	float Metres = 0.f;        // on the trail, ahead: along the trail to the swarm's near end
+	int32 Height = 0;          // off the trail: 1 above, 0 at your height, -1 below
+	bool bDown = false;        // clinging in a gust (bClingInGust)
+	double Dist = 0.0;         // straight-line distance from the ant (rows nearest first)
+	FVector Pos = FVector::ZeroVector; // the swarm's middle, hovering
 };
 
 /**
@@ -167,8 +205,29 @@ public:
 	bool ShouldShowHint() const;
 	/** Line indices (into ALineSystem::GetLines) that have a swarm on them now (placed; also while a gust hides it). */
 	void GetSwarmLines(TArray<int32>& Out) const;
-	/** The colony has met the flies (one tree: from stage FirstFlyStage; else from day FirstFlyDayNoOneTree). */
+	/** The colony has met the flies: from day FirstFlyDay (bFliesFromDay); old rule: one tree from stage FirstFlyStage,
+	 *  else from day FirstFlyDayNoOneTree. */
 	bool HasColonyMetFlies() const;
+	/** bClingInGust: the swarms are down on the bark in a gust (seen, harmless). */
+	bool AreSwarmsDown() const { return Tuning.bFlies && Tuning.bClingInGust && IsHiddenByWind(); }
+	/** The wind panel's row for a swarm on Trail Number: "Flies on Trail 2", or with ": down in the gust" while it clings
+	 *  (bShort: ": down"). */
+	FString GetSwarmRowText(int32 Number, bool bShort = false) const;
+	/** O2: the rows for the wind panel, nearest swarm first, at most two: swarms present on a trail (also while they
+	 *  cling), none while a gust hides them (bClingInGust off). From the controlled ant (display; Tick keeps the way it
+	 *  last moved along each trail). */
+	void GetRows(const AAntPawn* Ant, TArray<FFlyRow>& Out) const;
+	/** O2: a row's words: "Flies ahead on this trail, 12 m", "Flies behind you on this trail", "Flies on the pink trail,
+	 *  above you", each ending ", down in the gust" while they cling. No trail numbers. */
+	static FString GetRowText(const FFlyRow& Row);
+	/** O2: the plain name of line Number's colour (FLineTuning::LineColors order): blue-green, pink, violet, blue, white. */
+	static const TCHAR* GetTrailColourName(int32 Number);
+	/** O2, the edge pointer: the nearest swarm present on a live line (or a test swarm), hovering; false if none. */
+	bool GetPointerTarget(const AAntPawn* Ant, FVector& OutPos, float& OutMetres) const;
+	/** O2: the player's own laden ant in a shift has a swarm ahead on the trail it walks home on (on that line's route,
+	 *  between it and the nest; or on the route it follows), within PromptSeconds: the seconds, else < 0. Its own ant
+	 *  scatters the swarm (or passes it while it clings), so this is a heads-up ("Flies ahead on this trail"). */
+	float GetOwnAntSecondsToSwarm(const AAntPawn* Ant) const;
 	/** Guards on (bFlies and bGuards). */
 	bool AreGuardsOn() const { return Tuning.bFlies && Tuning.bGuards; }
 	/** Guards: is this recruit trip guarded (0-based count of recruit departures today), at the colony's Guards level. */
@@ -217,7 +276,9 @@ private:
 		float VisChaseW = 0.f;
 		int32 VisSerial = -1;
 		int32 VisScatterSerial = 0;
-		struct FSpeck { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FVector Phase = FVector::ZeroVector; FVector Freq = FVector::OneVector; float Wing = 0.f; float WingHz = 0.f; FVector Out = FVector::ZeroVector; };
+		struct FSpeck { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FVector Phase = FVector::ZeroVector; FVector Freq = FVector::OneVector; float Wing = 0.f; float WingHz = 0.f; FVector Out = FVector::ZeroVector;
+			FVector Spot = FVector::ZeroVector; FVector SpotN = FVector::UpVector; float Along = 0.5f; float Across = 0.f; int32 SpotSerial = -1; };
+		float VisDown = 0.f;           // bClingInGust: 0 flying, 1 down on the bark (eased)
 		TArray<FSpeck> Specks;
 		TWeakObjectPtr<ULeaflineAudioLoop> Hum;
 	};
@@ -282,6 +343,12 @@ private:
 
 	// Visible.
 	void UpdateVisual(float Dt);
+	/** O2: the way the controlled ant last moved along each swarm's trail (+1 toward the patch, -1 toward the nest). */
+	void UpdateRowTracking();
+	int32 NearestRoutePoint(const TArray<FTrailPoint>& R, const FVector& P, double& OutDist) const;
+	struct FRowTrack { int32 LastIdx = INDEX_NONE; int32 Sign = 0; };
+	TMap<int32, FRowTrack> RowTrack;
+	TWeakObjectPtr<const AAntPawn> RowAnt;
 	void UpdateHum(FSwarm& S, bool bShown);
 	void BuildHatch(bool bShown);
 

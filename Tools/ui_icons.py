@@ -2,6 +2,7 @@
 """HUD status icons for Leafline's icon HUD (Leaf.HudIcons): white silhouettes on transparent, tinted by the game.
 
 python3 Tools/ui_icons.py            # writes Content/Leafline/UIRaw/Icon_*.pngraw (64 x 64)
+python3 Tools/ui_icons.py fly        # only Icon_Fly
 Drawn here from simple shapes (made for the game on 14 Nov 2026; no third-party art, no text). Needs Pillow.
 Each icon is drawn at 512 px and scaled down, so the edges are smooth.
 """
@@ -179,8 +180,32 @@ def ant():
     save(im, "Icon_Ant")
 
 
+def fly():
+    # A fly seen from above (O2, the flies' edge pointer, 28 Nov): round head, thorax, a fat abdomen, two wings spread
+    # back and out, six short legs.
+    im, d = canvas()
+    for side in (1, -1):
+        f = lambda x: 64 + side * (x - 64)
+        # wing: an ellipse 30 x 13 swept 30 degrees back, its root at the thorax
+        wing = [(66 + 30 + 30 * math.cos(t), 56 + 13 * math.sin(t)) for t in (i * math.pi / 24 for i in range(48))]
+        a = math.radians(30)
+        wing = [(66 + (x - 66) * math.cos(a) - (y - 50) * math.sin(a), 50 + (x - 66) * math.sin(a) + (y - 50) * math.cos(a)) for x, y in wing]
+        d.polygon(s(*[(f(x), y) for x, y in wing]), fill=WHITE)
+        for (sx, sy), (ex, ey) in (((64, 46), (84, 34)), ((64, 54), (88, 58)), ((64, 62), (84, 80))):
+            thick_polyline(d, [(f(sx), sy), (f(ex), ey)], 6)
+    d.ellipse(s((52, 18), (76, 40)), fill=WHITE)    # head
+    d.ellipse(s((50, 36), (78, 66)), fill=WHITE)    # thorax
+    d.ellipse(s((48, 60), (80, 112)), fill=WHITE)   # abdomen
+    save(im, "Icon_Fly")
+
+
 if __name__ == "__main__":
+    import sys
     os.makedirs(OUT, exist_ok=True)
+    if sys.argv[1:] == ["fly"]:
+        fly()
+        sys.exit(0)
+    fly()
     bird_glide()
     bird_dive()
     leaf()

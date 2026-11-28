@@ -157,7 +157,7 @@ Assumptions and limits:
 
 ### Flies and guards (27 Nov, Game Off N3)
 
-`--flies <share>` (with `--one-tree`) loses that share of unguarded pieces (recruits' and scouts' returns, after the wind's share) on every day from tree 2, and offers **Guards** as a sixth purchase once the flies have come (the nest after the first fly day; the row is hidden before): level 1 guards a third of recruit trips and every scout piece, level 2 half the recruit trips, level 3 all. `--guard-costs a,b,c` tries other prices. Without `--flies` the model is unchanged (and `--flies 0` reproduces it line by line).
+`--flies <share>` (with `--one-tree`) loses that share of unguarded pieces (recruits' and scouts' returns, after the wind's share) on every day from colony day `--fly-day` (default 4, O2, 28 Nov; `--fly-day 0`: from tree 2, the old rule), and offers **Guards** as a sixth purchase once the flies have come (the nest after the first fly day; the row is hidden before): level 1 guards a third of recruit trips and every scout piece, level 2 half the recruit trips, level 3 all. `--guard-costs a,b,c` tries other prices. Without `--flies` the model is unchanged (and `--flies 0` reproduces it line by line). O2 check (`--one-tree --milestones 20,190,335 --richness height --height-scale 40 --clean-rate 0.5 --flies 0.075`): with flies from day 4 the model's player buys Guards 1 (32) at the nest of day 4, the first fly day, beside Grip 2; end card after day 6 (19.5 min) as with the old rule (19.4 min), where it bought Guards 1 on day 5.
 
 `python3 Tools/econ_sim.py --one-tree --milestones 25,190,335 --richness height --height-scale 40 --clean-rate 0.5 --flies 0.075`, Guards at **32 / 68 / 144** (the shared ladder's second to fourth rungs):
 
