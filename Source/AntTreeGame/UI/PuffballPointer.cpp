@@ -154,7 +154,7 @@ void ALeaflineHUD::DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, f
 		bool bLow = M->GetCurrentBranch() == INDEX_NONE;
 		if (!bLow)
 		{
-			ATreeActor* Tree = const_cast<AAntPawn*>(Ant)->GetTree();
+			const ATreeActor* Tree = ATreeActor::Get(this);
 			const TArray<FTreeBranch>* Br = Tree ? &Tree->GetSkeleton().Branches : nullptr;
 			bLow = Br && Br->IsValidIndex(M->GetCurrentBranch()) && (*Br)[M->GetCurrentBranch()].Level < 0;
 		}
