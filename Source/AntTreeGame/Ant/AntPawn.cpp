@@ -486,7 +486,7 @@ void AAntPawn::UpdateIdle(float Dt)
 		FliesShakeTime += Dt;
 		// O8 (bShowPester): a longer, harder shake as it lets go, so the drop reads.
 		const float ShakeSeconds = bStrongFliesShake ? 1.3f : 0.8f;
-		const float ShakeAmp = bStrongFliesShake ? 0.6f : 0.38f;
+		const float ShakeAmp = bStrongFliesShake ? 0.6f * PesterScale : 0.38f;
 		if (FliesShakeTime >= ShakeSeconds)
 		{
 			FliesShakeTime = -1.f;
@@ -505,7 +505,7 @@ void AAntPawn::UpdateIdle(float Dt)
 	{
 		if (PesterShown > 0.01f && FliesShakeTime < 0.f)
 		{
-			const float Amp = PesterShown * (0.22f + 0.3f * PesterShown);
+			const float Amp = PesterScale * PesterShown * (0.22f + 0.3f * PesterShown);
 			const float Toss = FMath::Sin(VisTime * 2.f * PI * (4.f + 3.f * PesterShown)) * Amp;
 			IdleHead.X += Toss;
 			IdleHead.Y += 0.35f * Amp * FMath::Sin(VisTime * 2.f * PI * 2.7f);
@@ -1522,7 +1522,7 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 		{
 			const float SinceDrop = VisTime - PesterDropAt;
 			const float ShakeK = SinceDrop >= 0.f && SinceDrop < 1.3f ? FMath::Sin(PI * SinceDrop / 1.3f) : 0.f;
-			const float P = FMath::Max(PesterShown, ShakeK);
+			const float P = FMath::Max(PesterShown, ShakeK) * PesterScale;
 			if (P > 0.01f)
 			{
 				Rot.Yaw += 9.f * P * FMath::Sin(VisTime * 2.f * PI * 6.5f);
@@ -1578,7 +1578,7 @@ void AAntPawn::UpdateCutVisuals(float Dt)
 		if (PesterShown > 0.01f)
 		{
 			// O8: pestered, the piece jerks with the head and works loose (degrees, growing toward the drop).
-			const float W = PesterShown * (8.f + 22.f * PesterShown);
+			const float W = PesterScale * PesterShown * (8.f + 22.f * PesterShown);
 			Shake += FRotator(W * 0.7f * FMath::Sin(VisTime * 2.f * PI * 6.3f), W * 0.5f * FMath::Sin(VisTime * 2.f * PI * 4.1f + 0.9f),
 				W * FMath::Sin(VisTime * 2.f * PI * 5.2f + 2.1f));
 		}

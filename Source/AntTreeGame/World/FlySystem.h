@@ -181,12 +181,26 @@ struct FFliesTuning
 	 *  be a sim change). Off: the O2 look (the ball drifts toward the ant, a short shake at the drop). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bShowPester = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float PesterBallShare = 0.28f;
+	/** O8: the size of the pestered ant's head toss, body shudder and piece wobble, and of its shake as it lets go (1 as
+	 *  tested; 0.5 half as big). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float PesterShake = 1.f;
 	/** O8, the harm said once (Leaf.Tune flies bHarmHints): the first-fly hint says what flies do and the answer; the gust
 	 *  line is its own later hint, the first time a swarm is down in a gust within sight. Off: the O2 hint. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bHarmHints = true;
 	/** O8 (Leaf.Tune flies bGuardsNote): on the nest screen after the first fly day, "Pieces lost to flies: N" stands
 	 *  above the Guards row, so the purchase explains itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bGuardsNote = true;
+	/** O8b (overseer, 29 Nov), only where the swarm waits (Leaf.Tune flies bWaitOnShared): the day-start swarm sits on the
+	 *  stretch of trunk that yesterday's trails share, below where they part (at least MinFromNest of route from the
+	 *  nest), so every scout going up passes it; with no old trail (a new tree's first day), or old trails that part too
+	 *  soon, low on the trunk on the nest's side. A second swarm waits a few metres from the first. When a trail goes
+	 *  live it moves to that trail's own stretch as before (TryMoveOld), so no laden ant meets it where it waits. Off: the
+	 *  least exposed stretch of yesterday's trails, none on a new tree (O2b). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bWaitOnShared = true;
+	/** O8b: two old trails share a point when they pass within this of each other. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float SharedRadius = 80.f;
+	/** O8b: the nest-side route climbs the trunk to this height above its foot (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float NestSideClimb = 1500.f;
 
 	/** Guards (tier 2): the small ant on a guarded piece, as a share of the ant's size. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guards") float GuardScale = 0.33f;
@@ -400,6 +414,17 @@ private:
 	void PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, const FStretchPick& Pick, int32 OldPath, const TCHAR* Why);
 	/** O2b: waiting slots take the least exposed stretch of yesterday's trails (none on a new tree). */
 	void PlaceWaitingOnOld(const TCHAR* Why);
+	/** O8b (bWaitOnShared): the day-start swarms on the shared stretch of yesterday's trails, or the nest-side route. */
+	void PlaceWaitingOnShared(const TCHAR* Why);
+	/** O8b: yesterday's trail Path's points from the nest as far as every other yesterday's trail stays within
+	 *  SharedRadius of it (the shared stretch); its length in cm. */
+	double SharedPrefix(int32 Path, const TArray<int32>& Others, TArray<FTrailPoint>& Out) const;
+	/** O8b: from the nest over the ground to the trunk's foot on the nest's side and straight up that side NestSideClimb. */
+	bool BuildNestSideRoute(TArray<FTrailPoint>& Out) const;
+	/** O8b: the waiting stretch on a route: the first window from the nest that the stretch rule allows (no distance
+	 *  from the route's end), else (red bark) the
+	 *  first window MinFromNest along and MinHeight up, apart from other swarms (nobody laden walks past a waiting swarm). */
+	bool PickWaitWindow(const TArray<FTrailPoint>& Route, int32 Slot, FStretchPick& Out) const;
 	/** O2b: swarms on yesterday's trails move to a live line's stretch when one qualifies. */
 	void TryMoveOld(const TCHAR* Why);
 	/** The route a swarm sits on (its line's or its old trail's); null for a test swarm. */

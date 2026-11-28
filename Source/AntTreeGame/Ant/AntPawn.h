@@ -320,7 +320,7 @@ public:
 	/** O8 (FFliesTuning::bShowPester), visual only: flies are pestering this laden ant, Share of the way to dropping its
 	 *  piece (0..1); set every frame by AFlySystem while it is so. The ant shakes its head and the piece wobbles harder as
 	 *  Share grows, and the shake as it lets go is longer and larger. Lapses on its own when no longer set. */
-	void SetFliesPester(float Share) { PesterShare = FMath::Clamp(Share, 0.f, 1.f); PesterSetAt = VisTime; bStrongFliesShake = true; }
+	void SetFliesPester(float Share, float Scale = 1.f) { PesterShare = FMath::Clamp(Share, 0.f, 1.f); PesterSetAt = VisTime; PesterScale = FMath::Max(Scale, 0.f); bStrongFliesShake = true; }
 	/** Guards (World/FlySystem.*, tier 2): the piece carried now has a tiny guard ant on it and passes a swarm untouched. */
 	bool IsPieceGuarded() const { return bPieceGuarded && IsCarrying(); }
 	void SetPieceGuarded(bool bGuarded);
@@ -503,6 +503,8 @@ private:
 	float PesterShare = 0.f;
 	float PesterSetAt = -10.f;
 	float PesterShown = 0.f;
+	/** O8: FFliesTuning::PesterShake, the size of every pester and let-go movement (1 as tested). */
+	float PesterScale = 1.f;
 	bool bStrongFliesShake = false;
 	/** O8: VisTime when a pestered ant let its piece go (the body's shudder runs 1.3 s from it). */
 	float PesterDropAt = -10.f;

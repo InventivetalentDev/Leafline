@@ -3,6 +3,8 @@
 #include "Ant/AntPawn.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
+#include "Tree/TreeSkeleton.h"
+#include "Colony/NestActor.h"
 #include "World/WindSystem.h"
 #include "World/DayDirector.h"
 #include "Game/LeaflinePlayerController.h"
@@ -703,6 +705,17 @@ const TArray<FTrailPoint>* AFlySystem::SwarmRoute(const FSwarm& S) const
 void AFlySystem::PlaceWaitingOnOld(const TCHAR* Why)
 {
 	if (!Tuning.bEarlySwarm || !IsActiveToday() || !Director || !Director->GetTrails()) return;
+	// O8b: the day-start swarms wait where every scout going up passes.
+	if (Tuning.bWaitOnShared && FCString::Strcmp(Why, TEXT("the day starts")) == 0)
+	{
+		PlaceWaitingOnShared(Why);
+		DayStartBall.Reset();
+		for (const FSwarm& S : Swarms)
+		{
+			if (S.State == ESwarmState::Present && S.bOld) DayStartBall.Add(S.Center + S.CenterN * Tuning.HoverHeight);
+		}
+		return;
+	}
 	const ATrailNetwork* Trails = Director->GetTrails();
 	for (int32 i = 0; i < Swarms.Num(); ++i)
 	{
@@ -729,6 +742,173 @@ void AFlySystem::PlaceWaitingOnOld(const TCHAR* Why)
 		for (const FSwarm& S : Swarms)
 		{
 			if (S.State == ESwarmState::Present && S.bOld) DayStartBall.Add(S.Center + S.CenterN * Tuning.HoverHeight);
+		}
+	}
+}
+
+double AFlySystem::SharedPrefix(int32 Path, const TArray<int32>& Others, TArray<FTrailPoint>& Out) const
+{
+	Out.Reset();
+	const ATrailNetwork* Trails = Director ? Director->GetTrails() : nullptr;
+	if (!Trails) return 0.0;
+	const TArray<FTrailPoint>& A = Trails->GetPoints(Path);
+	const double R2 = FMath::Square((double)Tuning.SharedRadius);
+	double Along = 0.0, SharedTo = 0.0;
+	int32 LastShared = INDEX_NONE, Misses = 0;
+	for (int32 k = 0; k < A.Num(); ++k)
+	{
+		if (k > 0) Along += FVector::Dist(A[k - 1].Pos, A[k].Pos);
+		bool bAll = true;
+		for (int32 o : Others)
+		{
+			bool bNear = false;
+			for (const FTrailPoint& Q : Trails->GetPoints(o))
+			{
+				if (FVector::DistSquared(Q.Pos, A[k].Pos) < R2) { bNear = true; break; }
+			}
+			if (!bNear) { bAll = false; break; }
+		}
+		// Ends where another trail has not been alongside for a few points (a single stray point does not end it).
+		if (bAll)
+		{
+			Misses = 0;
+			LastShared = k;
+			SharedTo = Along;
+		}
+		else if (++Misses >= 4 || k == 0)
+		{
+			break;
+		}
+	}
+	for (int32 j = 0; j <= LastShared; ++j) Out.Add(A[j]);
+	return SharedTo;
+}
+
+bool AFlySystem::BuildNestSideRoute(TArray<FTrailPoint>& Out) const
+{
+	Out.Reset();
+	if (!Tree || !Director || !Director->GetNest()) return false;
+	const FTreeField& F = Tree->GetField();
+	const FTreeSkeleton& Sk = Tree->GetSkeleton();
+	int32 TrunkIdx = INDEX_NONE;
+	for (int32 b = 0; b < Sk.Branches.Num(); ++b)
+	{
+		if (Sk.Branches[b].Level == 0) { TrunkIdx = b; break; }
+	}
+	if (TrunkIdx == INDEX_NONE) return false;
+	const FTreeBranch& Trunk = Sk.Branches[TrunkIdx];
+	auto Project = [&F](FVector P)
+	{
+		for (int32 k = 0; k < 6; ++k) P -= F.Gradient(P).GetSafeNormal() * F.Distance(P);
+		return P;
+	};
+	const FVector NestPos = Project(Director->GetNest()->GetActorLocation() + FVector(0, 0, 20));
+	float TStart = 0.f, TEnd = 1.f;
+	bool bStart = false;
+	for (int32 k = 0; k < Trunk.Samples.Num(); ++k)
+	{
+		const float T = Trunk.SampleDist[k] / FMath::Max(Trunk.Length(), 1.f);
+		if (!bStart && Trunk.Samples[k].Z > NestPos.Z + 60.0) { TStart = T; bStart = true; }
+		if (Trunk.Samples[k].Z > Sk.TrunkBase.Z + Tuning.NestSideClimb) { TEnd = T; break; }
+	}
+	if (TEnd <= TStart) return false;
+	FVector Dir = (NestPos - TreeSkeleton::SampleAt(Trunk, TStart, nullptr, nullptr)).GetSafeNormal2D();
+	if (Dir.IsNearlyZero()) Dir = FVector::ForwardVector;
+	TArray<FVector> Guides;
+	Guides.Add(NestPos);
+	const int32 Steps = FMath::Max(8, FMath::CeilToInt((TEnd - TStart) * Trunk.Length() / 40.f));
+	for (int32 k = 0; k <= Steps; ++k)
+	{
+		float R = 0.f;
+		const FVector C = TreeSkeleton::SampleAt(Trunk, FMath::Lerp(TStart, TEnd, float(k) / Steps), &R, nullptr);
+		Guides.Add(Project(C + Dir * (R + 60.0)));
+	}
+	Out.Add({ Guides[0], F.Gradient(Guides[0]).GetSafeNormal() });
+	for (int32 g = 1; g < Guides.Num(); ++g)
+	{
+		const FVector A = Out.Last().Pos, B = Guides[g];
+		const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(A, B) / 12.0));
+		for (int32 k = 1; k <= N; ++k)
+		{
+			const FVector P = Project(FMath::Lerp(A, B, double(k) / N));
+			Out.Add({ P, F.Gradient(P).GetSafeNormal() });
+		}
+	}
+	return Out.Num() > 2;
+}
+
+bool AFlySystem::PickWaitWindow(const TArray<FTrailPoint>& R, int32 Slot, FStretchPick& Out) const
+{
+	// The first qualifying window from the nest: low, where every scout going up passes (not the least exposed one
+	// anywhere on a long shared stretch, which can be 30 m up).
+	if (FindStretchOnRoute(R, Slot, Out, 0.f, true)) return true;
+	if (!Tree || R.Num() < 2) return false;
+	// Red bark all along: the first window that is far and high enough and apart from the other swarms.
+	const double GroundZ = Tree->GetSkeleton().TrunkBase.Z;
+	const double Apart = Tuning.StretchLength + 2.0 * Tuning.PesterRadius;
+	double Along = 0.0;
+	for (int32 i = 0; i < R.Num(); ++i)
+	{
+		if (i > 0) Along += FVector::Dist(R[i - 1].Pos, R[i].Pos);
+		if (Along < Tuning.MinFromNest || R[i].Pos.Z - GroundZ < Tuning.MinHeight) continue;
+		double W = 0.0;
+		int32 j = i;
+		while (j + 1 < R.Num() && W < Tuning.StretchLength) { W += FVector::Dist(R[j].Pos, R[j + 1].Pos); ++j; }
+		if (W < Tuning.StretchLength * 0.9) return false;
+		const FVector Mid = R[(i + j) / 2].Pos;
+		bool bNear = false;
+		for (int32 s = 0; s < Swarms.Num() && !bNear; ++s)
+		{
+			if (s != Slot && Swarms[s].State == ESwarmState::Present) bNear = FVector::Dist(Swarms[s].Center, Mid) < Apart;
+		}
+		if (bNear) continue;
+		Out.From = i;
+		Out.To = j;
+		Out.Exposure = Wind ? Wind->GetExposure(Mid, R[(i + j) / 2].Normal) : 0.f;
+		return true;
+	}
+	return false;
+}
+
+void AFlySystem::PlaceWaitingOnShared(const TCHAR* Why)
+{
+	const ATrailNetwork* Trails = Director->GetTrails();
+	TArray<int32> Old;
+	for (int32 p = 0; p < Trails->NumPaths(); ++p)
+	{
+		if (Trails->IsYesterdayPath(p) && Trails->GetPoints(p).Num() >= 2) Old.Add(p);
+	}
+	// The longest stretch from the nest that every old trail shares (each of them tried as the reference).
+	TArray<FTrailPoint> Shared, Try;
+	double SharedLen = 0.0;
+	int32 SharedPath = INDEX_NONE;
+	for (int32 a : Old)
+	{
+		TArray<int32> Others = Old;
+		Others.Remove(a);
+		const double L = SharedPrefix(a, Others, Try);
+		if (L > SharedLen) { SharedLen = L; Shared = Try; SharedPath = a; }
+	}
+	const bool bShared = SharedPath != INDEX_NONE && SharedLen >= Tuning.MinFromNest + Tuning.StretchLength;
+	TArray<FTrailPoint> NestSide;
+	const bool bNestSide = !bShared && BuildNestSideRoute(NestSide);
+	const TArray<FTrailPoint>& Route = bShared ? Shared : NestSide;
+	const FString Where = bShared ? FString::Printf(TEXT("the %.1f m that yesterday's %d trails share from the nest"), SharedLen / 100.0, Old.Num())
+		: Old.Num() > 0 ? FString::Printf(TEXT("the nest's side of the trunk (yesterday's %d trails share only %.1f m)"), Old.Num(), SharedLen / 100.0)
+		: FString(TEXT("the nest's side of the trunk (no trail from yesterday)"));
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		if (Swarms[i].State != ESwarmState::Waiting) continue;
+		FStretchPick P;
+		if ((bShared || bNestSide) && PickWaitWindow(Route, i, P))
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d waits on %s"), i, *Where);
+			// An old-trail placement (bOld), so it moves to a live trail's stretch as soon as one qualifies (TryMoveOld).
+			PlaceOnRoute(i, Route, P, bShared ? SharedPath : 9999, Why);
+		}
+		else
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no waiting stretch on %s"), i, *Where);
 		}
 	}
 }
@@ -792,7 +972,7 @@ void AFlySystem::PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, cons
 	double RouteLen = FromNest;
 	for (int32 k = Mid + 1; k < L.Route.Num(); ++k) RouteLen += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
 	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on %s (%s), %.1f m along it from the nest (%.1f m from the patch) at %s, exposure %.2f (route points %d..%d)%s%s"),
-		Slot, S.bOld ? *FString::Printf(TEXT("old trail %d (yesterday's)"), OldPath) : *FString::Printf(TEXT("Trail %d"), L.Number), Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
+		Slot, *(S.bOld ? (OldPath == 9999 ? FString(TEXT("the nest's side of the trunk (waiting)")) : FString::Printf(TEXT("old trail %d (yesterday's)"), OldPath)) : FString::Printf(TEXT("Trail %d"), L.Number)), Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
 		Pick.bFallback ? TEXT(", fallback: a short trail, the stretch farthest from the patch") : TEXT(""),
 		S.bMoved ? *FString::Printf(TEXT(", flying over from %s"), *S.MoveFrom.ToCompactString()) : TEXT(""));
 }
@@ -1688,7 +1868,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			float& V = Share.FindOrAdd(A);
 			V = FMath::Max(V, E.Value / FMath::Max(Tuning.PesterSeconds, 0.1f));
 		}
-		for (const TPair<AAntPawn*, float>& E : Share) E.Key->SetFliesPester(E.Value);
+		for (const TPair<AAntPawn*, float>& E : Share) E.Key->SetFliesPester(E.Value, Tuning.PesterShake);
 	}
 
 	// Quads: per speck a body and two wings.
