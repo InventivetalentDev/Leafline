@@ -111,7 +111,7 @@ namespace
 			{
 				// The cover rule's tests: the controlled ant on a bough's windward side with a piece, the bird called at it;
 				// round: 1 sim s later it goes round to the windward underside; baitunder: 0.5 s later it goes round and drops
-				// its piece there; neighbour: another worker with a piece waits on the underside (within 120 cm).
+				// its piece there in the same step; neighbour: another worker with a piece waits on the underside (within 120 cm).
 				FVector Side, SideN, Under, UnderN, Along;
 				const int32 Index = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
 				if (!B->FindRoundSpots(Index, Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 1, Side, SideN, Under, UnderN, Along))
@@ -126,8 +126,9 @@ namespace
 				if (Mode == TEXT("round") && L) L->ScheduleAtSim(L->GetSimTime() + 1.0, Goto);
 				if (Mode == TEXT("baitunder") && L)
 				{
+					// The same step: the drop is taken at the start of the bird's step, before its re-check would break off.
 					L->ScheduleAtSim(L->GetSimTime() + 0.5, Goto);
-					L->ScheduleAtSim(L->GetSimTime() + 0.6, TEXT("Leaf.Drop"));
+					L->ScheduleAtSim(L->GetSimTime() + 0.5, TEXT("Leaf.Drop"));
 				}
 				if (Mode == TEXT("neighbour"))
 				{
