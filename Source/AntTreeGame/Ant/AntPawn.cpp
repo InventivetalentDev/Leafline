@@ -1221,6 +1221,23 @@ void AAntPawn::StartHandCarry()
 			: *FString::Printf(TEXT("by the straight line to the nest (%.1f m; no route built yet)"), HandStartNest / 100.f));
 }
 
+void AAntPawn::DebugGivePiece(float Size01)
+{
+	ADayDirector* Director = GetDirector();
+	FragmentLeaf = INDEX_NONE;
+	CarriedCutMultiplier = 1.f;
+	bCarriedPrize = !bRecruit && Director && Director->CleanCut.bHandCarry && IsOverMark(Size01);
+	bHandLine = false;
+	SetFragment(Size01);
+	if (bCarriedPrize)
+	{
+		StartHandCarry();
+		Director->NotePrize(false);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("%s: given a piece of size %.3f (mass %.1f, the mark at %.3f): %s"), *GetName(), Size01, CarriedMass, GetSafeMarkSize(),
+		bCarriedPrize ? TEXT("a prize") : TEXT("no prize"));
+}
+
 void AAntPawn::UpdateHandCarryProgress()
 {
 	if (!IsCarryingPrize() || !Movement) return;

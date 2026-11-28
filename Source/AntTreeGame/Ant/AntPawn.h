@@ -267,6 +267,10 @@ public:
 	/** W1: the line of this piece was started on the way (HandLineStartCm from the cut) while the player carried it. */
 	bool HasHandLine() const { return bHandLine; }
 	void MarkHandLine() { bHandLine = true; }
+	/** W1: the route home measured for the prize (Route[0] at the nest; empty: the straight line to the nest). */
+	const TArray<FVector>& GetHandRoute() const { return HandRoute; }
+	/** W1 tests (Leaf.PrizeTest give): hand the ant a piece as if it had just cut it here: a prize when over the mark. */
+	void DebugGivePiece(float Size01);
 	/** W1: measure the way come toward the nest since the cut (DayDirector, a few times a second while it matters). */
 	void UpdateHandCarryProgress();
 	float GetCarriedRichness() const { return CarriedRichness; }

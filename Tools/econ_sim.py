@@ -47,6 +47,16 @@ FLY_LOSS = 0.0
 GUARD_COSTS = (32, 68, 144)          # Upgrades.cpp GuardCosts
 GUARD_SHARE = (0.0, 1 / 3, 1 / 2, 1.0)  # every third trip, every second, all
 FLIES_ON = False
+# W1 (Game Off, FCleanCutTuning::bHandCarry): recruits never copy a piece over the mark (the largest size safe in any gust
+# on exposed bark, ratio 1); a scout's piece over the mark is a prize worth PRIZE_MULTIPLIER at the nest however it gets
+# there; PRIZE_CARRIES of the day's scouts (the first ones) are carried home by the player instead of sent home, and get
+# there (the scripted player who grips in every gust); a carried prize's line starts HAND_LINE_START_M into the descent.
+HAND_CARRY = False
+PRIZE_CARRIES = 0
+PRIZE_MULTIPLIER = 2.0
+PRIZE_SIZE = 1.0            # the carried prize's size: the largest piece (the leaf's cap)
+PRIZE_RIDE = False          # the descent rides the shared part of the route (rule 5) instead of walking it all
+HAND_LINE_START_M = 5.0
 # Game Off N2: the Puffballs row, one level (Upgrades.cpp PuffballCosts). --puffball reports when it is first affordable;
 # 80 is out of reach before the second milestone for the model's player, and one saved day buys it after (height richness).
 PUFFBALL_COST = 80
@@ -207,6 +217,20 @@ class Trip:
     recruit_seconds: float
     recruit_loss: float
     scout_loss: float
+    # W1: the scout's own piece (its value, cut time), and a carry home under the player's control (its length and when
+    # its line starts after the cut, in player seconds). Without W1 the scout's piece is the recruits' piece.
+    scout_value: float = 0.0
+    scout_cut: float = 0.0
+    carry_seconds: float = 0.0
+    line_delay: float = 0.0
+
+
+def safe_mark(peak, grip):
+    """W1/O5: the largest size safe in any gust on exposed bark (force = hold at exposure 1), 0..1."""
+    if grip * BASE_GRIP <= peak * BODY_AREA:
+        return 0.0
+    diameter = AREA_DIAMETER_CM * math.sqrt(grip * BASE_GRIP / peak - BODY_AREA)
+    return min(1.0, max(0.0, (diameter - DIAMETER_MIN_CM) / (DIAMETER_MAX_CM - DIAMETER_MIN_CM)))
 
 
 def loss_probability(day, size, grip, trip_seconds, shelter_share=SHELTERED_ROUTE_SHARE,
@@ -275,18 +299,58 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
             peak = PEAK_DAY_ONE * stage.gust_multiplier * (1 + GUST_PER_DAY_ON_TREE * (wind_day - 1))
         route = (height + LATERAL_ROUTE_M) * ROUTE_DETOUR + GROUND_ROUTE_M
         rich = height_richness(tree.stage, height) if (tree and RICHNESS_MODE == "height") else richness
-        value = mass * rich * (stage.richness_multiplier if tree else 1.0) * clean_multiplier
+        rich_value = rich * (stage.richness_multiplier if tree else 1.0) * clean_multiplier
+        # W1: the recruits' piece is the scout's size or the mark, whichever is smaller; the scout keeps its own.
+        day_peak = peak if peak is not None else PEAK_DAY_ONE * (1 + PEAK_PER_DAY * (wind_day - 1))
+        mark = safe_mark(day_peak, grip)
+        r_size = min(size, mark) if HAND_CARRY else size
+        r_mass = MASS_MIN + (MASS_MAX - MASS_MIN) * r_size
+        r_cut = r_size / (CUT_RATE * mandibles)
+        r_speed = WALK_MPS * max(MIN_CARRY_FACTOR, 1 - CARRY_LOSS_PER_MASS * strength * r_mass)
+        if HAND_CARRY and r_size < size:
+            # A smaller template: the patch holds pieces of that size (the same three-small/two-large rule).
+            # The extra pieces come out of the band's supply like the rest (in the day's units).
+            r_per_leaf = LARGE_PIECES_PER_LEAF if r_size > LARGE_PIECE_SIZE else SMALL_PIECES_PER_LEAF
+            extra = min(PATCH_MAX_PIECES, capacity * r_per_leaf // per_leaf) - capacity
+            if tree:
+                extra = min(extra, math.floor((available[band] + EPSILON) / piece_use))
+                available[band] -= extra * piece_use
+            capacity += max(extra, 0)
+        value = r_mass * rich_value
         home = route / laden_speed
-        recruit_trip = route / RECRUIT_OUT_MPS + cut + home / RECRUIT_HOME_MULTIPLIER
-        recruit_loss = loss_probability(wind_day, size, grip, recruit_trip, shelter, peak=peak)
+        recruit_trip = route / RECRUIT_OUT_MPS + r_cut + (route / r_speed) / RECRUIT_HOME_MULTIPLIER
+        recruit_loss = loss_probability(wind_day, r_size, grip, recruit_trip, shelter, peak=peak)
         recruit_trip += FALL_RECOVERY_EXTRA_S * recruit_loss
-        scout_loss = SCOUT_LOSS_FACTOR * loss_probability(wind_day, size, grip, home, shelter, peak=peak)
+        carry = HAND_CARRY and scout < PRIZE_CARRIES and PRIZE_SIZE > mark
+        s_size = PRIZE_SIZE if carry else size
+        s_mass = MASS_MIN + (MASS_MAX - MASS_MIN) * s_size
+        s_speed = WALK_MPS * max(MIN_CARRY_FACTOR, 1 - CARRY_LOSS_PER_MASS * strength * s_mass)
+        prize = PRIZE_MULTIPLIER if (HAND_CARRY and s_size > mark) else 1.0
+        scout_value = s_mass * rich_value * prize
+        scout_cut = s_size / (CUT_RATE * mandibles)
+        carry_seconds = line_delay = 0.0
+        if carry:
+            # Walked (or partly ridden) home by the player, who stops and grips through every gust: moving only in the calm.
+            calm = max(CALM_FLOOR, CALM_MEAN - CALM_SHRINK * (wind_day - 1))
+            hold = HOLD_MEAN_S + HOLD_GROW_S * (wind_day - 1)
+            moving = calm / (calm + WARNING_S + RISING_S + hold + FALLING_S)
+            ride = SHARED_ROUTE_FRACTION if PRIZE_RIDE else 0.0
+            carry_seconds = route * (ride / RIDE_MPS + (1 - ride) / s_speed) / moving
+            line_delay = HAND_LINE_START_M / s_speed / moving
+            home = carry_seconds
+            scout_loss = 0.0
+        else:
+            home = route / s_speed
+            scout_loss = SCOUT_LOSS_FACTOR * loss_probability(wind_day, s_size, grip, home, shelter, peak=peak)
         if flies:
-            # Flies take a share of what the wind leaves; guarded pieces pass.
+            # Flies take a share of what the wind leaves; guarded pieces pass (a carried prize gets home: the player's ant
+            # scatters them).
             recruit_loss += (1 - recruit_loss) * flies * (1 - GUARD_SHARE[guards])
-            scout_loss += (1 - scout_loss) * flies * (0.0 if guards >= 1 else 1.0)
+            if not carry:
+                scout_loss += (1 - scout_loss) * flies * (0.0 if guards >= 1 else 1.0)
         plans.append(Trip(route, capacity, band, value, home,
-                          recruit_trip, recruit_loss, scout_loss))
+                          recruit_trip, recruit_loss, scout_loss,
+                          scout_value, scout_cut, carry_seconds, line_delay))
 
     events = []
     serial = 0
@@ -302,9 +366,15 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
         if scout or (tree and tree.day_on_tree > 1):
             outbound = plan.route * (SHARED_ROUTE_FRACTION / RIDE_MPS +
                                      (1 - SHARED_ROUTE_FRACTION) / scout_speed)
-        release += outbound + SEARCH_PER_SCOUT_S + cut
-        event(release, "line", scout)
-        event(release + plan.home, "scout_home", scout)
+        release += outbound + SEARCH_PER_SCOUT_S + plan.scout_cut
+        if plan.carry_seconds > 0:
+            # W1: the player carries it home; its line starts on the way; the next scout comes out after it.
+            event(release + plan.line_delay, "line", scout)
+            release += plan.carry_seconds
+            event(release, "scout_home", scout)
+        else:
+            event(release, "line", scout)
+            event(release + plan.home, "scout_home", scout)
         release += HANDOFF_S
     last_send = release - HANDOFF_S
     patches = []
@@ -346,7 +416,7 @@ def simulate_day(day, levels, recruits, line_count=SCOUTS, harvest_factor=HARVES
                 assigned.append(0)
         elif kind == "scout_home":
             plan = plans[index]
-            haul += plan.value * (1 - plan.scout_loss)
+            haul += plan.scout_value * (1 - plan.scout_loss)
             lost += plan.scout_loss
         elif kind == "recruit_home":
             last_recruit_home = now
@@ -681,8 +751,33 @@ def report_one_tree_fixed(milestones, costs):
     return rows
 
 
+def report_hand_carry(milestones, costs):
+    """W1: the end card without W1, with rule 1 alone, and with 1 and 3 prize carries a day (walked, and partly ridden)."""
+    global HAND_CARRY, PRIZE_CARRIES, PRIZE_RIDE
+    saved = (HAND_CARRY, PRIZE_CARRIES, PRIZE_RIDE)
+    print(f"\nW1 hand carry: one tree, recruits on, milestones {milestones}; prize x{PRIZE_MULTIPLIER:g} at size {PRIZE_SIZE:g}, "
+          f"line {HAND_LINE_START_M:g} m into the descent")
+    print("variant                                end day  minutes  lifetime   day hauls")
+    results = []
+    for label, hand, carries, ride in (("W1 off (today)", False, 0, False),
+                                       ("rule 1 only (recruits capped at the mark)", True, 0, False),
+                                       ("1 prize carry a day, walked", True, 1, False),
+                                       ("3 prize carries a day, walked", True, 3, False),
+                                       ("1 prize carry a day, ridden in part", True, 1, True),
+                                       ("3 prize carries a day, ridden in part", True, 3, True)):
+        HAND_CARRY, PRIZE_CARRIES, PRIZE_RIDE = hand, carries, ride
+        rows = campaign_one_tree(True, costs, milestones)
+        ended = rows[-1].total >= milestones[-1]
+        print(f"{label:40} {rows[-1].day:5}{'' if ended else '*'}  {rows[-1].seconds / 60:7.2f}  {rows[-1].total:8.1f}   "
+              + " ".join(f"{row.result.haul:.1f}" for row in rows))
+        results.append((label, rows))
+    HAND_CARRY, PRIZE_CARRIES, PRIZE_RIDE = saved
+    return results
+
+
 def main():
     global RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M, CLEAN_CUT_RATE, FLY_LOSS, FLIES_ON, GUARD_COSTS, FLY_DAY
+    global HAND_CARRY, PRIZE_CARRIES, PRIZE_MULTIPLIER, PRIZE_SIZE, PRIZE_RIDE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-cpp", action="store_true", help="also verify Upgrades.cpp matches the recommendation")
     parser.add_argument("--one-tree", action="store_true",
@@ -704,7 +799,19 @@ def main():
     parser.add_argument("--puffball", nargs="?", const="", default=None,
                         help="with --one-tree and --milestones: when a one-level Puffballs row is first affordable "
                              "(Game Off N2) at the given prices, e.g. 64,80,96 (default: a range)")
+    parser.add_argument("--hand-carry", action="store_true",
+                        help="W1 (bHandCarry): recruits' pieces capped at the mark; a scout's piece over it is a prize")
+    parser.add_argument("--prize-carries", type=int, default=0,
+                        help="with --hand-carry: this many of the day's scouts (the first) carry a prize home themselves")
+    parser.add_argument("--prize-multiplier", type=float, default=PRIZE_MULTIPLIER, help="W1 PrizeMultiplier")
+    parser.add_argument("--prize-size", type=float, default=PRIZE_SIZE, help="W1: the carried prize's size (0..1)")
+    parser.add_argument("--prize-ride", action="store_true",
+                        help="W1: the carry rides the shared part of the route home (rule 5) instead of walking it all")
+    parser.add_argument("--w1-report", action="store_true",
+                        help="with --one-tree and --milestones: W1 off, rule 1 alone, 1 and 3 prize carries a day")
     args = parser.parse_args()
+    HAND_CARRY, PRIZE_CARRIES, PRIZE_RIDE = args.hand_carry, args.prize_carries, args.prize_ride
+    PRIZE_MULTIPLIER, PRIZE_SIZE = args.prize_multiplier, args.prize_size
     if not 0.0 <= args.clean_rate <= 1.0:
         parser.error("--clean-rate must be between 0 and 1")
     RICHNESS_MODE, RICHNESS_HEIGHT_SCALE_M = args.richness, args.height_scale
@@ -728,6 +835,9 @@ def main():
             report_one_tree(True, costs)
         except AssertionError as error:
             print(f"(no automatic recommendation: {error})")
+        if args.milestones and args.w1_report:
+            report_hand_carry(tuple(float(v) for v in args.milestones.split(",")), costs)
+            return
         if args.milestones:
             report_one_tree_fixed(tuple(float(v) for v in args.milestones.split(",")), costs)
             if args.puffball is not None:
