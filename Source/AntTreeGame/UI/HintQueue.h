@@ -7,15 +7,17 @@
  * and still makes sense offers itself (Offer); the queue answers whether it is the one on screen, decided at the end of the
  * last frame (Arbitrate), so the order of the offers within a frame does not matter (one frame of latency).
  *
- * Rules: kinds rank Danger, Reach (the action in reach), Goal, Tip. Only a Danger hint interrupts another hint (the one
- * interrupted keeps the time it has shown and comes back while it is still offered). Nothing starts while a worker's
- * banner shows. A Danger hint starts at once; the others wait their kind's gap after the last large prompt ended. A timed
+ * Rules: kinds rank Danger, Warn, Reach (the action in reach), Goal, Tip. Danger and Warn interrupt any lower kind (the
+ * one interrupted keeps the time it has shown and comes back while it is still offered); a banner pauses whatever shows. Nothing starts while a worker's
+ * banner shows. Danger and Warn start at once; the others wait their kind's gap after the last large prompt ended. A timed
  * hint (Seconds > 0) is done once it has been on screen that long; a held one (Seconds <= 0) shows while it is offered.
  * Display only; every start, end and interruption is logged ("Queue: ...").
  */
 namespace LeafHintQueue
 {
-	enum class EKind : uint8 { Danger, Reach, Goal, Tip };
+	/** Danger: what to do right now (the bird's dive, a gust with a knot near). Warn: an alert (the bird is out, flies).
+	 *  Both start without a gap; danger interrupts warn, and either interrupts the rest. */
+	enum class EKind : uint8 { Danger, Warn, Reach, Goal, Tip };
 
 	struct FGaps
 	{

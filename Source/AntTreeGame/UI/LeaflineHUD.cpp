@@ -424,8 +424,8 @@ void ALeaflineHUD::DrawHUD()
 			: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter.");
 		if (bQueue)
 		{
-			// The queue: danger, for FliesHintSeconds once each hint day, while a swarm is out.
-			if (Flies && Flies->ShouldShowHint() && LeafHintQueue::Offer(FString::Printf(TEXT("flies-d%d"), D->GetDay()), LeafHintQueue::EKind::Danger, D->Tuning.FliesHintSeconds))
+			// The queue: a warning, for FliesHintSeconds once each hint day, while a swarm is out.
+			if (Flies && Flies->ShouldShowHint() && LeafHintQueue::Offer(FString::Printf(TEXT("flies-d%d"), D->GetDay()), LeafHintQueue::EKind::Warn, D->Tuning.FliesHintSeconds))
 			{
 				bFliesHint = true;
 				LeafHudLog::Note(TEXT("flies"), TEXT("Flies wait where the air is still..."));
@@ -611,7 +611,7 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 	if (D && D->Tuning.bHintQueue)
 	{
 		// The queue: each hint is due at the same moment as before (a goal no longer holds a or c back) and waits its turn;
-		// a and b are danger, c a tip. b stays due 8 s (the dive); a and c while the bird is out. A b that never showed can
+		// b (what to do in the dive) is danger, a a warning, c a tip. b stays due 8 s (the dive); a and c while the bird is out. A b that never showed can
 		// come again at the next dive.
 		if (Bird && Bird->IsPresent() && !Bird->IsGoneForDay())
 		{
@@ -637,7 +637,9 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 		for (int32 k = 0; k < 3; ++k)
 		{
 			if (!GBirdHintDue[k]) continue;
-			const bool bOut = Bird && Bird->IsPresent() && !Bird->IsGoneForDay() && (k != 1 || Now - GBirdHintDueAt[1] < 8.f);
+			// Once on screen a hint runs its time (as before), unless a puffball sent the bird off.
+			const bool bOut = LeafHintQueue::HasShown(Ids[k]) ? !(Bird && Bird->IsGoneForDay())
+				: Bird && Bird->IsPresent() && !Bird->IsGoneForDay() && (k != 1 || Now - GBirdHintDueAt[1] < 8.f);
 			if (!bOut || LeafHintQueue::IsDone(Ids[k]))
 			{
 				GBirdHintDue[k] = false;
@@ -648,7 +650,7 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 				}
 				continue;
 			}
-			if (!bDrawn && LeafHintQueue::Offer(Ids[k], k == 2 ? LeafHintQueue::EKind::Tip : LeafHintQueue::EKind::Danger, Secs[k]))
+			if (!bDrawn && LeafHintQueue::Offer(Ids[k], k == 2 ? LeafHintQueue::EKind::Tip : k == 0 ? LeafHintQueue::EKind::Warn : LeafHintQueue::EKind::Danger, Secs[k]))
 			{
 				const FString Text = BirdHintText(k, Bird);
 				LeafHudLog::Note(Ids[k], Text);
@@ -738,7 +740,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 		}
 		bKnotHintWarnSeen = bWarn;
 		if (!GKnotHintDue) return false;
-		if (!(bWarn || (Wind && Wind->IsGustActive())) || LeafHintQueue::IsDone(TEXT("knot")))
+		// Due while the warning or the gust lasts; once on screen it runs its 9 s, as before.
+		if ((!(bWarn || (Wind && Wind->IsGustActive())) && !LeafHintQueue::HasShown(TEXT("knot"))) || LeafHintQueue::IsDone(TEXT("knot")))
 		{
 			GKnotHintDue = false;
 			if (!LeafHintQueue::HasShown(TEXT("knot"))) UE_LOG(LogLeafline, Log, TEXT("Queue: knot dropped unshown (the gust is over)"));

@@ -237,8 +237,8 @@ struct FDayTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftHints = true;
 	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
 	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger
-	 *  first (gust knot, bird, flies), then the action in reach (large ride, large shift), then the day's goals, then tips.
-	 *  Only danger interrupts; nothing starts while a worker's banner shows; each kind waits its gap after the last large
+	 *  first (the bird's dive, a gust with a knot near), then warnings (the bird is out, flies), then the action in reach
+	 *  (large ride, large shift), then the day's goals, then tips. Danger and warnings interrupt lower kinds; nothing starts while a worker's banner shows; each kind waits its gap after the last large
 	 *  prompt ended. A one-time hint is marked seen when it is shown, not when it was due. False: each hint draws on its
 	 *  own as before (several can stack). Leaf.Tune day bHintQueue 0|1 takes effect at once. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bHintQueue = true;

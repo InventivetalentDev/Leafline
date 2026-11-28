@@ -26,7 +26,7 @@ namespace
 
 	const TCHAR* KindName(EKind K)
 	{
-		return K == EKind::Danger ? TEXT("danger") : K == EKind::Reach ? TEXT("in reach") : K == EKind::Goal ? TEXT("goal") : TEXT("tip");
+		return K == EKind::Danger ? TEXT("danger") : K == EKind::Warn ? TEXT("warn") : K == EKind::Reach ? TEXT("in reach") : K == EKind::Goal ? TEXT("goal") : TEXT("tip");
 	}
 
 	void EndCurrent(double Now, const TCHAR* Why)
@@ -87,6 +87,13 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 			}
 		}
 	}
+	// A worker's banner pauses whatever shows (it comes back after, with the time it has left): never two at once.
+	if (bBanner && !GCurrent.IsEmpty())
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Queue: %s waits: a worker's banner"), *GCurrent);
+		GItems.FindChecked(GCurrent).bInterrupted = true;
+		GCurrent.Reset();
+	}
 	// The best hint due: by kind, then the longest waiting.
 	FString Best;
 	const FItem* B = nullptr;
@@ -103,16 +110,16 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 	if (B && !GCurrent.IsEmpty() && Best != GCurrent)
 	{
 		FItem& C = GItems.FindChecked(GCurrent);
-		if (B->Kind == EKind::Danger && C.Kind != EKind::Danger)
+		if (B->Kind <= EKind::Warn && B->Kind < C.Kind)
 		{
-			UE_LOG(LogLeafline, Log, TEXT("Queue: %s waits: %s (danger) comes first"), *GCurrent, *Best);
+			UE_LOG(LogLeafline, Log, TEXT("Queue: %s waits: %s (%s) comes first"), *GCurrent, *Best, KindName(B->Kind));
 			C.bInterrupted = true;
 			GCurrent.Reset(); // no gap after an interruption: the danger hint starts at once
 		}
 	}
 	if (B && GCurrent.IsEmpty() && !bBanner)
 	{
-		const float Gap = B->bInterrupted ? 1.f : B->Kind == EKind::Danger ? 0.f : B->Kind == EKind::Reach ? Gaps.Reach : B->Kind == EKind::Goal ? Gaps.Goal : Gaps.Tip;
+		const float Gap = B->bInterrupted ? 1.f : B->Kind <= EKind::Warn ? 0.f : B->Kind == EKind::Reach ? Gaps.Reach : B->Kind == EKind::Goal ? Gaps.Goal : Gaps.Tip;
 		if (Now - GLastEnd >= Gap)
 		{
 			FItem& I = GItems.FindChecked(Best);
