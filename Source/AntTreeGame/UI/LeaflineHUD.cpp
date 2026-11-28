@@ -172,7 +172,9 @@ namespace
 		{
 			TArray<FString> Parts;
 			AFlySystem::GetRowText(R).ParseIntoArray(Parts, TEXT(", "));
-			const FLinearColor Col = LS->GetLineColor(R.Number, 0.3f);
+			// O2b: a swarm on one of yesterday's trails: they are faint and have no colour, so a plain grey swatch.
+			const FLinearColor Col = R.bOld ? FLinearColor(0.85f, 0.85f, 0.82f) : LS->GetLineColor(R.Number, 0.3f);
+			const FLinearColor Sw = R.bOld ? FLinearColor(0.55f, 0.55f, 0.52f) : LS->GetLineColor(R.Number, 0.f);
 			FString Line;
 			bool bFirst = true;
 			for (const FString& Part : Parts)
@@ -180,13 +182,13 @@ namespace
 				const FString Try = Line.IsEmpty() ? Part : Line + TEXT(", ") + Part;
 				if (!Line.IsEmpty() && Measure(Try + TEXT(",")) > Width)
 				{
-					Out.Add({ Line + TEXT(","), Col, bFirst ? LS->GetLineColor(R.Number, 0.f) : FLinearColor::Transparent });
+					Out.Add({ Line + TEXT(","), Col, bFirst ? Sw : FLinearColor::Transparent });
 					bFirst = false;
 					Line = Part;
 				}
 				else Line = Try;
 			}
-			if (!Line.IsEmpty()) Out.Add({ Line, Col, bFirst ? LS->GetLineColor(R.Number, 0.f) : FLinearColor::Transparent });
+			if (!Line.IsEmpty()) Out.Add({ Line, Col, bFirst ? Sw : FLinearColor::Transparent });
 		}
 	}
 
