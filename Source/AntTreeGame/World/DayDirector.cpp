@@ -20,6 +20,7 @@
 #include "Game/LeaflineGameInstance.h"
 #include "Game/LeaflinePlayerController.h"
 #include "Colony/LineSystem.h"
+#include "World/BirdSystem.h"
 #include "Ant/AntCamera.h"
 #include "World/BirdSystem.h"
 
@@ -897,6 +898,10 @@ void ADayDirector::EndDay()
 			Trails->ExportToday(Routes);
 			GI->SetTree(Stage, Seed, StageStartDay);
 			GI->SetTreeState(Bites, Tree->GetLeaves().Num(), Routes, Day);
+			// Today's lines' boughs: where the bird watches tomorrow (FBirdTuning::bHuntOldLines).
+			TArray<int32> LineBoughs;
+			if (Lines) ABirdSystem::LineBoughs(Tree, Lines->GetLines(), LineBoughs);
+			GI->SetYesterdayLineBoughs(LineBoughs);
 			// The second and third milestones move the colony: the next day starts on a new tree. At most one move a day;
 			// if both milestones land on one day, the second move follows the day after.
 			const int32 Target = StageForMilestones(GI->GetReachedMilestoneCount());

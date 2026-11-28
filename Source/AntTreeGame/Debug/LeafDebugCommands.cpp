@@ -533,6 +533,9 @@ namespace
 		int32 Count = 0, Over1 = 0, Over3 = 0;
 		double Sum = 0.0, Worst = -1e12;
 		FVector WorstP = FVector::ZeroVector;
+		// Knot dents (Leaf.KnotDents) sink the field under the unchanged mesh on purpose: counted apart.
+		int32 InDent = 0;
+		double WorstOut = -1e12;
 		for (const FVector& V : Data.Vertices)
 		{
 			if (V.Z < Field.GroundZ + 20.0) continue; // the ground blend lifts the field there
@@ -540,6 +543,10 @@ namespace
 			if (D < -0.5) continue; // inside another branch: hidden
 			++Count;
 			Sum += D;
+			bool bDent = false;
+			Field.DentOffset(V, &bDent);
+			if (bDent) ++InDent;
+			else WorstOut = FMath::Max(WorstOut, D);
 			if (D > 1.0) ++Over1;
 			if (D > 3.0) ++Over3;
 			if (D > Worst)
@@ -548,8 +555,9 @@ namespace
 				WorstP = V;
 			}
 		}
-		UE_LOG(LogLeafline, Log, TEXT("Leaf.MeshGap: %d visible bark vertices, mean field %.3f cm, worst %.2f cm at %s, %d over 1 cm, %d over 3 cm"),
-			Count, Count ? Sum / Count : 0.0, Worst, *WorstP.ToCompactString(), Over1, Over3);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.MeshGap: %d visible bark vertices, mean field %.3f cm, worst %.2f cm at %s, %d over 1 cm, %d over 3 cm%s"),
+			Count, Count ? Sum / Count : 0.0, Worst, *WorstP.ToCompactString(), Over1, Over3,
+			Field.HasDents() ? *FString::Printf(TEXT("; %d vertices in knot dents, worst outside them %.2f cm"), InDent, WorstOut) : TEXT(""));
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs CmdMeshGap(

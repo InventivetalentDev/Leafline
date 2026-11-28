@@ -8,6 +8,7 @@
 #include "World/ExposureBands.h"
 #include "Colony/LineSystem.h"
 #include "Game/Upgrades.h"
+#include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -46,6 +47,18 @@ namespace
 	bool SoundExists(const TCHAR* Name)
 	{
 		return FPaths::FileExists(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Leafline/AudioRaw"), FString(Name) + TEXT(".wavraw")));
+	}
+
+	/** A line's bough: the bough of the leaf its scout cut (its patch is that bough and its twigs), else of the branch the
+	 *  scout stood on. Not the route: P2 may shorten routes. */
+	int32 LineBoughOf(const ATreeActor* Tree, const FColonyLine& L)
+	{
+		if (!Tree) return INDEX_NONE;
+		const FLeafSet& Leaves = Tree->GetLeaves();
+		int32 B = INDEX_NONE;
+		if (L.CutLeaf >= 0 && L.CutLeaf < Leaves.Num()) B = ABirdSystem::BoughOf(Tree, Leaves.Get(L.CutLeaf).Branch);
+		if (B == INDEX_NONE) B = ABirdSystem::BoughOf(Tree, L.CutBranch);
+		return B;
 	}
 }
 
@@ -133,6 +146,13 @@ bool ABirdSystem::InShift() const
 	return Director && Director->GetPhase() == EDayPhase::Shift;
 }
 
+bool ABirdSystem::IsPlayersOwn(const AAntPawn* A) const
+{
+	// A scout the player only watches on its way home (P1, bShiftWalksOn) walks on as if nobody looked: it is not the
+	// player's for the bird (no PlayerPreference, and the unattended scout's longer warning).
+	return A && A->IsPlayerControlled() && !(Director && Director->IsWatchingReturning(A));
+}
+
 FString ABirdSystem::Describe(const AAntPawn* A) const
 {
 	if (!A) return TEXT("(gone)");
@@ -144,7 +164,8 @@ FString ABirdSystem::Describe(const AAntPawn* A) const
 		}
 		return TEXT("a recruit");
 	}
-	return FString::Printf(TEXT("worker %d%s"), A->GetWorkerIndex(), A->IsPlayerControlled() ? TEXT(" (yours)") : TEXT(""));
+	return FString::Printf(TEXT("worker %d%s"), A->GetWorkerIndex(), IsPlayersOwn(A) ? TEXT(" (yours)")
+		: A->IsPlayerControlled() ? TEXT(" (watched on its way home)") : TEXT(""));
 }
 
 void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 InPool)
@@ -161,6 +182,7 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	Target = nullptr;
 	TargetBait = INDEX_NONE;
 	Swoops = PiecesTaken = RecruitPiecesTaken = Held = Missed = BaitsTaken = 0;
+	DivesInArea = DivesOutside = 0;
 	bDaySummaryLogged = false;
 	// Its own stream: the wind's gusts come out the same with the bird on and off.
 	Rand.Initialize((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 7919 + 4111)) & 0x7fffffff));
@@ -181,6 +203,31 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	bHintDay = bActiveToday && GHintSessionDay == Day;
 	bDiveRequested = false;
 	DropRequest = nullptr;
+	// Where it hunts (bHuntOldLines): yesterday's lines' boughs from the save (on the same tree: a move drops them, as it
+	// drops yesterday's trails); today's lines join as they are laid (RefreshHunt). Kept with the switch off too, so
+	// turning it on mid-day works; only choosing a focus draws from the stream, and only with the switch on.
+	HuntBoughs.Reset();
+	HuntLinesSeen = 0;
+	HuntFocus = INDEX_NONE;
+	AreaBranches.Reset();
+	AreaBox = FBox(ForceInit);
+	NumYesterdayBoughs = 0;
+	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	if (GI && Tree && GI->GetYesterdayDay() == Day - 1)
+	{
+		for (int32 B : GI->GetYesterdayLineBoughs())
+		{
+			// A saved index can be stale or -1 (BoughOf(-1) returns -1): only valid branches of today's tree.
+			if (!Tree->GetSkeleton().Branches.IsValidIndex(B) || BoughOf(Tree, B) != B) continue;
+			AddHuntBough(B, false);
+			++NumYesterdayBoughs;
+		}
+	}
+	if (Tuning.bHuntOldLines)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d, %d of yesterday's lines left a bough to watch (%d boughs)%s"), Day, NumYesterdayBoughs,
+			HuntBoughs.Num(), HuntBoughs.Num() ? TEXT("") : TEXT("; it watches the whole crown until today's first line"));
+	}
 	if (bActiveToday)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d, the bird hunts today (%d swoops%s; recruits %s, pool %d)"), Day, SwoopsLeft,
@@ -218,6 +265,8 @@ void ABirdSystem::EnterCircling(bool bFromAway)
 	NextLook = FMath::Max(Tuning.SwoopInterval, 1.f) * Rand.FRandRange(1.f - J, 1.f + J);
 	UE_LOG(LogLeafline, Log, TEXT("Bird: circling%s, looks for a target in %.1f s (%d swoops left today)"),
 		bFromAway ? TEXT(" again") : TEXT(""), NextLook, SwoopsLeft);
+	// Each swoop watches one group of the colony's line boughs (drawn after NextLook, so the switch never moves the jitter).
+	if (Tuning.bHuntOldLines && HuntBoughs.Num() > 0) ChooseHuntFocus(bFromAway ? TEXT("a new swoop") : TEXT("the day's first circle"));
 }
 
 void ABirdSystem::Advance(float Dt)
@@ -236,6 +285,8 @@ void ABirdSystem::Advance(float Dt)
 	}
 	Clock += Dt;
 	StateTime += Dt;
+	RefreshHunt();
+	if (Tuning.bHuntOldLines && HuntFocus == INDEX_NONE && HuntBoughs.Num() > 0) ChooseHuntFocus(TEXT("bHuntOldLines turned on"));
 	switch (State)
 	{
 	case EBirdState::Circling:
@@ -246,9 +297,9 @@ void ABirdSystem::Advance(float Dt)
 		else if (StateTime + 1e-6 >= NextLook)
 		{
 			AAntPawn* Ant = nullptr;
-			int32 Bait = INDEX_NONE, Laden = 0;
+			int32 Bait = INDEX_NONE, Laden = 0, InArea = 0;
 			float Exposure = 0.f;
-			if (ChooseTarget(Ant, Bait, Exposure, Laden))
+			if (ChooseTarget(Ant, Bait, Exposure, Laden, InArea))
 			{
 				StartDive(Ant, Bait);
 			}
@@ -256,7 +307,8 @@ void ABirdSystem::Advance(float Dt)
 			{
 				if (!bLoggedNoTarget)
 				{
-					UE_LOG(LogLeafline, Log, TEXT("Bird: no target (%d laden ants, none on exposed bark with a clear way in); looks again every %.0f s"), Laden, Tuning.LookAgain);
+					UE_LOG(LogLeafline, Log, TEXT("Bird: no target (%d laden ants%s, none on exposed bark with a clear way in); looks again every %.0f s"), Laden,
+						HasHuntArea() ? *FString::Printf(TEXT(", %d of them in its area"), InArea) : TEXT(""), Tuning.LookAgain);
 					bLoggedNoTarget = true;
 				}
 				NextLook = StateTime + FMath::Max(Tuning.LookAgain, 0.5f);
@@ -282,7 +334,7 @@ void ABirdSystem::Advance(float Dt)
 			BreakOff();
 			break;
 		}
-		if (StateTime + 1e-6 >= Tuning.WarnSeconds) Pass();
+		if (StateTime + 1e-6 >= DiveWarn) Pass();
 		break;
 	case EBirdState::Away:
 		if (SwoopsLeft > 0 && StateTime + 1e-6 >= AwayFor) EnterCircling(true);
@@ -313,12 +365,13 @@ void ABirdSystem::GatherLaden(TArray<AAntPawn*>& Out) const
 	}
 }
 
-bool ABirdSystem::ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden) const
+bool ABirdSystem::ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden, int32& OutInArea) const
 {
 	OutAnt = nullptr;
 	OutBait = INDEX_NONE;
 	OutExposure = 0.f;
 	OutLaden = 0;
+	OutInArea = 0;
 	if (!Wind) return false;
 	// Candidates on exposed bark, ranked by exposure (the player's own ant plus PlayerPreference; ties keep the fixed
 	// order); the first one the bird has a clear way in to is the target. A piece lying on exposed bark beats every ant.
@@ -352,12 +405,24 @@ bool ABirdSystem::ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExpo
 	TArray<AAntPawn*> Laden;
 	GatherLaden(Laden);
 	OutLaden = Laden.Num();
+	if (HasHuntArea())
+	{
+		// It watches its area: while any laden ant is there (exposed or hiding), only those count; the rest of the crown
+		// only when nobody laden is in it. So hiding in the area keeps the bird watching there rather than sending it on.
+		TArray<AAntPawn*> InArea;
+		for (AAntPawn* A : Laden)
+		{
+			if (IsInHuntArea(A->GetAntMovement()->GetSurfacePosition())) InArea.Add(A);
+		}
+		OutInArea = InArea.Num();
+		if (InArea.Num() > 0) Laden = MoveTemp(InArea);
+	}
 	TArray<FCand> AntCands;
 	for (int32 i = 0; i < Laden.Num(); ++i)
 	{
 		const UAntMovementComponent* M = Laden[i]->GetAntMovement();
 		const float E = Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal());
-		const float Rank = E + (Laden[i]->IsPlayerControlled() ? FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f) : 0.f);
+		const float Rank = E + (IsPlayersOwn(Laden[i]) ? FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f) : 0.f);
 		if (LeafExposure::IsExposed(E)) AntCands.Add({ Laden[i], INDEX_NONE, E, i, M->GetSurfacePosition(), M->GetSurfaceNormal(), Rank });
 	}
 	return Pick(AntCands);
@@ -369,6 +434,9 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 	StateTime = 0.0;
 	Target = Ant;
 	TargetBait = BaitIndex;
+	// An unattended scout gets the longer warning (P1: time to shift to it); recruits, the player's ant and pieces the usual.
+	const bool bUnattendedScout = Ant && BaitIndex == INDEX_NONE && !Ant->IsRecruit() && !IsPlayersOwn(Ant);
+	DiveWarn = FMath::Max(bUnattendedScout ? Tuning.WarnSecondsUnattended : Tuning.WarnSeconds, 0.1f);
 	float Exposure = 0.f;
 	if (Baits.IsValidIndex(BaitIndex))
 	{
@@ -376,7 +444,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 		TargetLastNormal = Baits[BaitIndex].Normal;
 		Exposure = Wind ? Wind->GetExposure(TargetLastPos, TargetLastNormal) : 0.f;
 		UE_LOG(LogLeafline, Log, TEXT("Bird: dives at the dropped piece at %s (exposure %.2f); pass in %.1f s"),
-			*TargetLastPos.ToCompactString(), Exposure, Tuning.WarnSeconds);
+			*TargetLastPos.ToCompactString(), Exposure, DiveWarn);
 	}
 	else if (Ant && Ant->GetAntMovement())
 	{
@@ -395,14 +463,17 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 				if (E > OtherBest) { OtherBest = E; OtherName = Describe(A); }
 			}
 		}
-		UE_LOG(LogLeafline, Log, TEXT("Bird: dives at %s (exposure %.2f, piece %.1f, %s) at %s; pass in %.1f s%s"),
+		UE_LOG(LogLeafline, Log, TEXT("Bird: dives at %s (exposure %.2f, piece %.1f, %s) at %s; pass in %.1f s%s%s"),
 			*Describe(Ant), Exposure, Ant->GetCarriedMass(), *UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()),
-			*TargetLastPos.ToCompactString(), Tuning.WarnSeconds,
-			OtherBest >= 0.f ? *FString::Printf(TEXT(" (most exposed other laden ant: %s, %.2f)"), *OtherName, OtherBest) : TEXT(""));
+			*TargetLastPos.ToCompactString(), DiveWarn,
+			OtherBest >= 0.f ? *FString::Printf(TEXT(" (most exposed other laden ant: %s, %.2f)"), *OtherName, OtherBest) : TEXT(""),
+			!HasHuntArea() ? TEXT("") : IsInHuntArea(TargetLastPos) ? TEXT(", in its area") : TEXT(", outside its area (nobody laden in it)"));
+		++(HasHuntArea() && IsInHuntArea(TargetLastPos) ? DivesInArea : DivesOutside);
 	}
 	DiveSteps = 0;
 	ChooseApproach();
 	++DiveSerial;
+	OnTargetPicked.Broadcast(this, Ant, DiveWarn);
 }
 
 FVector ABirdSystem::PassPoint() const
@@ -430,8 +501,16 @@ bool ABirdSystem::FindApproach(const FVector& T, const FVector& N, float Gap, FV
 		(N - W).GetSafeNormal(), (-W).GetSafeNormal2D(), N, (N - W + FVector(0, 0, 0.7)).GetSafeNormal(), (N + FVector(0, 0, 0.8)).GetSafeNormal(), FVector::UpVector
 	};
 	OutDir = N;
-	for (const FVector& D : Cands)
+	// bDiveFromAbove: never up from below. A way in under MinDiveAngle is raised to it, keeping its compass direction.
+	const float MinZ = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Tuning.MinDiveAngle, -89.f, 89.f)));
+	for (FVector D : Cands)
 	{
+		if (Tuning.bDiveFromAbove && D.Z < MinZ)
+		{
+			const FVector H = D.GetSafeNormal2D();
+			if (H.IsNearlyZero()) continue;
+			D = H * FMath::Sqrt(1.f - MinZ * MinZ) + FVector(0.f, 0.f, MinZ);
+		}
 		if (D.IsNearlyZero() || FVector::DotProduct(D, N) < 0.15f) continue;
 		if (IsCorridorClear(Pp, D))
 		{
@@ -572,8 +651,10 @@ void ABirdSystem::GoOff(const TCHAR* Why)
 	if (bActiveToday && !bDaySummaryLogged)
 	{
 		bDaySummaryLogged = true;
-		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d summary: %d swoops, %d pieces knocked off (%d of them recruits'), %d held by gripping, %d missed, %d dropped pieces taken"),
-			Day, Swoops, PiecesTaken, RecruitPiecesTaken, Held, Missed, BaitsTaken);
+		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d summary: %d swoops, %d pieces knocked off (%d of them recruits'), %d held by gripping, %d missed, %d dropped pieces taken%s"),
+			Day, Swoops, PiecesTaken, RecruitPiecesTaken, Held, Missed, BaitsTaken,
+			Tuning.bHuntOldLines ? *FString::Printf(TEXT("; dives at ants in its area %d, elsewhere %d (%d boughs watched, %d from yesterday's lines)"),
+				DivesInArea, DivesOutside, HuntBoughs.Num(), NumYesterdayBoughs) : TEXT(""));
 	}
 }
 
@@ -648,11 +729,12 @@ void ABirdSystem::DoDiveNow()
 		return;
 	}
 	AAntPawn* Ant = nullptr;
-	int32 Bait = INDEX_NONE, Laden = 0;
+	int32 Bait = INDEX_NONE, Laden = 0, InArea = 0;
 	float Exposure = 0.f;
-	if (!ChooseTarget(Ant, Bait, Exposure, Laden))
+	if (!ChooseTarget(Ant, Bait, Exposure, Laden, InArea))
 	{
-		UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdNow: no target (%d laden ants, none on exposed bark with a clear way in); the bird does not dive"), Laden);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdNow: no target (%d laden ants%s, none on exposed bark with a clear way in); the bird does not dive"), Laden,
+			HasHuntArea() ? *FString::Printf(TEXT(", %d of them in its area"), InArea) : TEXT(""));
 		return;
 	}
 	if (!bActiveToday)
@@ -671,6 +753,405 @@ void ABirdSystem::LogInfo() const
 		*UEnum::GetValueAsString(State), StateTime, NextLook, SwoopsLeft, Swoops, PiecesTaken, Held, Missed, BaitsTaken, BaitsTaken + Baits.Num(),
 		IsBaitOn() ? TEXT("on") : TEXT("off"), bPlaceholder ? TEXT("placeholder") : TEXT("SM_Bird"), bVisShown ? 1 : 0, *VisPos.ToCompactString());
 	UE_LOG(LogLeafline, Log, TEXT("Bird: flap amount %.2f, phase %.2f, visible mode %d"), FlapAmount, FMath::Fmod(FlapPhase, 2.f * PI), (int32)VisMode);
+	if (Tuning.bHuntOldLines) LogHunt();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Where it hunts (bHuntOldLines): the boughs of the colony's lines, one group per swoop
+
+int32 ABirdSystem::BoughOf(const ATreeActor* InTree, int32 Branch)
+{
+	if (!InTree) return INDEX_NONE;
+	const TArray<FTreeBranch>& Br = InTree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(Branch)) return INDEX_NONE;
+	if (Br[Branch].Level >= 3 && Br.IsValidIndex(Br[Branch].Parent)) Branch = Br[Branch].Parent;
+	return Br[Branch].Level == 2 ? Branch : INDEX_NONE;
+}
+
+void ABirdSystem::LineBoughs(const ATreeActor* InTree, const TArray<FColonyLine>& InLines, TArray<int32>& Out)
+{
+	Out.Reset();
+	for (const FColonyLine& L : InLines)
+	{
+		const int32 B = LineBoughOf(InTree, L);
+		if (B != INDEX_NONE) Out.Add(B);
+	}
+}
+
+void ABirdSystem::AddHuntBough(int32 Bough, bool bToday)
+{
+	for (FHuntBough& H : HuntBoughs)
+	{
+		if (H.Bough != Bough) continue;
+		++(bToday ? H.TodayLines : H.YesterdayLines);
+		return;
+	}
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(Bough)) return;
+	FHuntBough& H = HuntBoughs.AddDefaulted_GetRef();
+	H.Bough = Bough;
+	H.Branches.Add(Bough);
+	for (int32 c = 0; c < Br.Num(); ++c)
+	{
+		if (Br[c].Parent == Bough && Br[c].Level > Br[Bough].Level) H.Branches.Add(c);
+	}
+	FVector Sum = FVector::ZeroVector;
+	int32 N = 0;
+	for (int32 b : H.Branches)
+	{
+		for (const FVector& S : Br[b].Samples)
+		{
+			Sum += S;
+			++N;
+		}
+	}
+	H.Mid = N > 0 ? Sum / N : Br[Bough].Bounds.GetCenter();
+	++(bToday ? H.TodayLines : H.YesterdayLines);
+}
+
+void ABirdSystem::RefreshHunt()
+{
+	if (!Lines || !Tree) return;
+	const TArray<FColonyLine>& Today = Lines->GetLines();
+	if (Today.Num() == HuntLinesSeen) return;
+	if (Today.Num() < HuntLinesSeen)
+	{
+		// Today's lines were cleared without a new day (a debug restart): count them again from none.
+		for (FHuntBough& H : HuntBoughs) H.TodayLines = 0;
+		HuntBoughs.RemoveAll([](const FHuntBough& H) { return H.YesterdayLines == 0; });
+		HuntLinesSeen = 0;
+		HuntFocus = INDEX_NONE;
+		AreaBranches.Reset();
+	}
+	bool bAdded = false;
+	for (int32 i = HuntLinesSeen; i < Today.Num(); ++i)
+	{
+		const int32 B = LineBoughOf(Tree, Today[i]);
+		if (B == INDEX_NONE) continue;
+		AddHuntBough(B, true);
+		bAdded = true;
+		if (Tuning.bHuntOldLines) UE_LOG(LogLeafline, Log, TEXT("Bird: line %d's bough %d is watched from now on"), Today[i].Number, B);
+	}
+	HuntLinesSeen = Today.Num();
+	if (!bAdded || !Tuning.bHuntOldLines) return;
+	if (HuntFocus == INDEX_NONE) ChooseHuntFocus(TEXT("today's first line to watch"));
+	else BuildHuntArea(); // a new bough close to the focus joins its group now; others wait for the next swoop
+}
+
+void ABirdSystem::ChooseHuntFocus(const TCHAR* Why)
+{
+	HuntFocus = INDEX_NONE;
+	int32 Total = 0;
+	for (const FHuntBough& H : HuntBoughs) Total += H.YesterdayLines + H.TodayLines;
+	if (Total > 0)
+	{
+		// Seeded and weighted by lines: a bough with more of the colony's lines is watched more often.
+		int32 Pick = Rand.RandRange(0, Total - 1);
+		for (int32 i = 0; i < HuntBoughs.Num(); ++i)
+		{
+			Pick -= HuntBoughs[i].YesterdayLines + HuntBoughs[i].TodayLines;
+			if (Pick < 0)
+			{
+				HuntFocus = i;
+				break;
+			}
+		}
+	}
+	BuildHuntArea();
+	if (!HuntBoughs.IsValidIndex(HuntFocus) || !Tree) return;
+	const FVector Base = Tree->GetSkeleton().TrunkBase;
+	const FVector Focus = HuntBoughs[HuntFocus].Mid;
+	int32 Group = 0, Yest = 0, Tod = 0;
+	for (const FHuntBough& H : HuntBoughs)
+	{
+		if (FVector::Dist(H.Mid, Focus) > FMath::Max(Tuning.HuntGroupRadius, 0.f)) continue;
+		++Group;
+		Yest += H.YesterdayLines;
+		Tod += H.TodayLines;
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Bird: watches bough %d and %d more near it (%d lines: %d yesterday's, %d today's), %.0f m up, %.0f m out from the trunk, of %d watched boughs (%s)"),
+		HuntBoughs[HuntFocus].Bough, Group - 1, Yest + Tod, Yest, Tod, (AreaMid.Z - Base.Z) / 100.0, FVector::Dist2D(AreaMid, Base) / 100.0,
+		HuntBoughs.Num(), Why);
+}
+
+void ABirdSystem::BuildHuntArea()
+{
+	AreaBranches.Reset();
+	AreaBox = FBox(ForceInit);
+	AreaMid = FVector::ZeroVector;
+	if (!Tree || !HuntBoughs.IsValidIndex(HuntFocus)) return;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	const FVector Focus = HuntBoughs[HuntFocus].Mid;
+	FVector Sum = FVector::ZeroVector;
+	float W = 0.f;
+	for (const FHuntBough& H : HuntBoughs)
+	{
+		if (FVector::Dist(H.Mid, Focus) > FMath::Max(Tuning.HuntGroupRadius, 0.f)) continue;
+		for (int32 b : H.Branches)
+		{
+			if (!Br.IsValidIndex(b)) continue;
+			AreaBranches.AddUnique(b);
+			AreaBox += Br[b].Bounds;
+		}
+		const float Wt = float(FMath::Max(H.YesterdayLines + H.TodayLines, 1));
+		Sum += H.Mid * Wt;
+		W += Wt;
+	}
+	AreaMid = W > 0.f ? Sum / W : Focus;
+}
+
+bool ABirdSystem::IsInHuntArea(const FVector& P) const
+{
+	if (!HasHuntArea() || !Tree || !AreaBox.IsValid) return false;
+	const float M = FMath::Max(Tuning.HuntAreaMargin, 0.f);
+	if (!AreaBox.ExpandBy(M).IsInsideOrOn(P)) return false;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	for (int32 b : AreaBranches)
+	{
+		if (!Br.IsValidIndex(b)) continue;
+		const FTreeBranch& B = Br[b];
+		if (!B.Bounds.ExpandBy(M).IsInsideOrOn(P)) continue;
+		for (int32 i = 1; i < B.Samples.Num(); ++i)
+		{
+			const FVector C = FMath::ClosestPointOnSegment(P, B.Samples[i - 1], B.Samples[i]);
+			const float R = B.SampleRadius.IsValidIndex(i) ? FMath::Max(B.SampleRadius[i - 1], B.SampleRadius[i]) : 0.f;
+			if (FVector::Dist(P, C) - R <= M) return true;
+		}
+	}
+	return false;
+}
+
+void ABirdSystem::LogHunt() const
+{
+	const FVector Base = Tree ? Tree->GetSkeleton().TrunkBase : FVector::ZeroVector;
+	UE_LOG(LogLeafline, Log, TEXT("Bird area: bHuntOldLines %d, %d boughs watched (%d from yesterday's lines, %d of today's lines counted), %s, margin %.0f cm, group radius %.0f cm"),
+		Tuning.bHuntOldLines ? 1 : 0, HuntBoughs.Num(), NumYesterdayBoughs, HuntLinesSeen,
+		HasHuntArea() ? *FString::Printf(TEXT("area of %d branches round %s (%.0f m up, %.0f m out)"), AreaBranches.Num(), *AreaMid.ToCompactString(),
+			(AreaMid.Z - Base.Z) / 100.0, FVector::Dist2D(AreaMid, Base) / 100.0) : TEXT("no area: the whole crown"),
+		Tuning.HuntAreaMargin, Tuning.HuntGroupRadius);
+	for (int32 i = 0; i < HuntBoughs.Num(); ++i)
+	{
+		const FHuntBough& H = HuntBoughs[i];
+		UE_LOG(LogLeafline, Log, TEXT("  bough %d: %d yesterday's lines, %d today's, %d twigs, middle %.0f m up, %.0f m out%s"), H.Bough, H.YesterdayLines,
+			H.TodayLines, H.Branches.Num() - 1, (H.Mid.Z - Base.Z) / 100.0, FVector::Dist2D(H.Mid, Base) / 100.0,
+			i == HuntFocus ? TEXT(" (focus)") : AreaBranches.Contains(H.Bough) ? TEXT(" (in the focus group)") : TEXT(""));
+	}
+	TArray<AAntPawn*> Laden;
+	GatherLaden(Laden);
+	for (const AAntPawn* A : Laden)
+	{
+		const FVector P = A->GetAntMovement()->GetSurfacePosition();
+		const float E = Wind ? Wind->GetExposure(P, A->GetAntMovement()->GetSurfaceNormal()) : 0.f;
+		UE_LOG(LogLeafline, Log, TEXT("  laden %s at %.0f m up: exposure %.2f, %s"), *Describe(A), (P.Z - Base.Z) / 100.0, E,
+			HasHuntArea() ? (IsInHuntArea(P) ? TEXT("in the area") : TEXT("outside the area")) : TEXT("(no area)"));
+	}
+}
+
+void ABirdSystem::LogTargetChoice() const
+{
+	TArray<AAntPawn*> Laden;
+	GatherLaden(Laden);
+	const float Pref = FMath::Clamp(Tuning.PlayerPreference, 0.f, 1.f);
+	for (AAntPawn* A : Laden)
+	{
+		const UAntMovementComponent* M = A->GetAntMovement();
+		const FVector P = M->GetSurfacePosition();
+		const float E = Wind ? Wind->GetExposure(P, M->GetSurfaceNormal()) : 0.f;
+		const bool bOwn = IsPlayersOwn(A);
+		FVector Dir;
+		const bool bWay = FindApproach(P, M->GetSurfaceNormal(), PassGapAt(P, false), Dir);
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: candidate %s: exposure %.2f (%s), %s, rank %.2f, way in %s%s"), *Describe(A), E,
+			LeafExposure::IsExposed(E) ? TEXT("exposed") : TEXT("not exposed"), bOwn ? TEXT("the player's own") : TEXT("not the player's"),
+			E + (bOwn ? Pref : 0.f), bWay ? TEXT("clear") : TEXT("blocked"),
+			!HasHuntArea() ? TEXT("") : IsInHuntArea(P) ? TEXT(", in the area") : TEXT(", outside the area"));
+	}
+	AAntPawn* Ant = nullptr;
+	int32 Bait = INDEX_NONE, NumLaden = 0, InArea = 0;
+	float E = 0.f;
+	if (ChooseTarget(Ant, Bait, E, NumLaden, InArea))
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: would dive at %s (exposure %.2f)"), Bait != INDEX_NONE ? TEXT("the dropped piece") : *Describe(Ant), E);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird pick: no target (%d laden ants)"), NumLaden);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cover (Leaf.BirdCover): which bark the bird can reach, by the schedule's own checks
+
+namespace
+{
+	struct FBarkSample
+	{
+		FVector P = FVector::ZeroVector;
+		FVector N = FVector::UpVector;
+		FVector Along = FVector::ForwardVector;
+		int32 Branch = INDEX_NONE;
+	};
+
+	/** The survey's branches: 0 the trunk, 1 limbs (no stubs), 2 leafy boughs and twigs (where lines and laden ants are). */
+	void CoverPools(const ATreeActor* Tree, TArray<int32> (&Pools)[3])
+	{
+		const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+		for (int32 b = 0; b < Br.Num(); ++b)
+		{
+			const FTreeBranch& B = Br[b];
+			if (B.Samples.Num() < 3) continue;
+			if (B.Level == 0) Pools[0].Add(b);
+			else if (B.Level == 1 && !B.bStub) Pools[1].Add(b);
+			else if ((B.Level == 2 || B.Level == 3) && B.bLeafy) Pools[2].Add(b);
+		}
+	}
+
+	/** A random point on the bark of a random branch of Pool (uniform over the pool, along it and round it), on the walking
+	 *  field, kept only where that branch's own surface is the one underneath (not a neighbour, a junction or the ground). */
+	bool SampleBark(const ATreeActor* Tree, const TArray<int32>& Pool, FRandomStream& R, double MinZ, FBarkSample& Out)
+	{
+		if (Pool.Num() == 0) return false;
+		const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+		const FTreeField& F = Tree->GetField();
+		for (int32 Try = 0; Try < 20; ++Try)
+		{
+			const int32 b = Pool[R.RandRange(0, Pool.Num() - 1)];
+			const FTreeBranch& B = Br[b];
+			const int32 i = R.RandRange(1, B.Samples.Num() - 2);
+			const float A = R.FRandRange(0.f, 2.f * PI);
+			if (B.Samples[i].Z < MinZ) continue;
+			const FVector Axis = (B.Samples[i + 1] - B.Samples[i - 1]).GetSafeNormal();
+			FVector U = FVector::CrossProduct(Axis, FVector::UpVector);
+			if (U.SizeSquared() < 1e-4) U = FVector::CrossProduct(Axis, FVector::RightVector);
+			U.Normalize();
+			const FVector V = FVector::CrossProduct(Axis, U).GetSafeNormal();
+			FVector P = B.Samples[i] + (U * FMath::Cos(A) + V * FMath::Sin(A)) * (B.SampleRadius[i] + 30.f);
+			FVector N;
+			if (!F.Project(P, N, 0.0)) continue;
+			if (FMath::Abs(F.BranchDistance(b, P)) > 20.0) continue;
+			Out.P = P;
+			Out.N = N;
+			Out.Along = Axis;
+			Out.Branch = b;
+			return true;
+		}
+		return false;
+	}
+
+	/** Which way the bark faces: 0 down (the underside), 1 lower flank, 2 side, 3 top. */
+	int32 FacingKind(const FVector& N) { return N.Z <= -0.7f ? 0 : N.Z <= -0.25f ? 1 : N.Z < 0.25f ? 2 : 3; }
+	/** 0 windward, 1 across the wind, 2 lee. */
+	int32 WindKind(const FVector& N, const FVector& W)
+	{
+		const float F = FVector::DotProduct(N, -W);
+		return F > 0.25f ? 0 : F >= -0.25f ? 1 : 2;
+	}
+	/** Wood straight above the point within 15 m (a bough overhead, or the point's own branch when it is the underside). */
+	bool WoodAbove(const ATreeActor* Tree, const FBarkSample& S)
+	{
+		double Hit = 1.0;
+		const FVector From = S.P + S.N * 15.f;
+		return Tree->GetField().March(From, From + FVector(0.f, 0.f, 1500.f), 5.0, Hit);
+	}
+}
+
+void ABirdSystem::LogCoverSurvey(int32 Samples, int32 InSeed) const
+{
+	if (!Tree || !Wind || !Tree->GetField().IsValid())
+	{
+		UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover: needs a grown tree and the wind"));
+		return;
+	}
+	const double T0 = FPlatformTime::Seconds();
+	const FVector W = Wind->GetDirection().GetSafeNormal2D();
+	const double MinZ = Tree->GetSkeleton().TrunkBase.Z + 500.0;
+	TArray<int32> Pools[3];
+	CoverPools(Tree, Pools);
+	FRandomStream R(InSeed);
+	struct FRow { int32 N = 0, Exposed = 0, Target = 0, Blocked = 0, Below = 0, Level = 0, Above = 0; };
+	FRow Rows[3][7];
+	FRow Overhead[2][2]; // limbs, boughs and twigs: [bark facing down or not][wood within 15 m straight above or not]
+	const float Gap = Tuning.PassHeight;
+	for (int32 s = 0; s < FMath::Max(Samples, 1); ++s)
+	{
+		const int32 G = s % 3;
+		FBarkSample S;
+		if (!SampleBark(Tree, Pools[G], R, MinZ, S)) continue;
+		const float E = Wind->GetExposure(S.P, S.N);
+		const bool bExp = LeafExposure::IsExposed(E);
+		FVector Dir = S.N;
+		const bool bWay = FindApproach(S.P, S.N, Gap, Dir);
+		const bool bTarget = bExp && bWay;
+		auto Add = [&](FRow& Row)
+		{
+			++Row.N;
+			Row.Exposed += bExp ? 1 : 0;
+			Row.Target += bTarget ? 1 : 0;
+			Row.Blocked += bExp && !bWay ? 1 : 0;
+			if (bTarget) ++(Dir.Z < -0.17f ? Row.Below : Dir.Z <= 0.17f ? Row.Level : Row.Above);
+		};
+		Add(Rows[G][FacingKind(S.N)]);
+		Add(Rows[G][4 + WindKind(S.N, W)]);
+		if (G > 0) Add(Overhead[S.N.Z <= -0.25f ? 1 : 0][WoodAbove(Tree, S) ? 1 : 0]);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Bird cover survey: %d bark points (seed %d) in %.1f s, wind toward yaw %.0f. exposed: exposure >= %.2f, what the bird sees; way in: a corridor clear of wood to the pass (FindApproach, gap %.0f cm); target: both. Of the targets, the bird comes from below / level / above: the corridor rises from the pass toward the bird by < -10, -10..10, > 10 degrees."),
+		Samples, InSeed, FPlatformTime::Seconds() - T0, FMath::RadiansToDegrees(FMath::Atan2(W.Y, W.X)), LeafExposure::PartlyBelow, Gap);
+	const TCHAR* Groups[] = { TEXT("trunk"), TEXT("limbs"), TEXT("boughs and twigs") };
+	const TCHAR* Kinds[] = { TEXT("facing down (underside)"), TEXT("lower flank"), TEXT("side"), TEXT("top"), TEXT("windward"), TEXT("across the wind"), TEXT("lee") };
+	auto Line = [](const FString& Label, const FRow& Row)
+	{
+		if (Row.N == 0) return;
+		UE_LOG(LogLeafline, Log, TEXT("  %-46s %5d points: exposed %3d%%, target %3d%% (%d), exposed but no way in %d; targets from below %d, level %d, above %d"),
+			*Label, Row.N, 100 * Row.Exposed / Row.N, 100 * Row.Target / Row.N, Row.Target, Row.Blocked, Row.Below, Row.Level, Row.Above);
+	};
+	for (int32 G = 0; G < 3; ++G)
+	{
+		for (int32 K = 0; K < 7; ++K) Line(FString::Printf(TEXT("%s, %s"), Groups[G], Kinds[K]), Rows[G][K]);
+	}
+	const TCHAR* Down[] = { TEXT("limbs to twigs, facing up or sideways"), TEXT("limbs to twigs, facing down") };
+	for (int32 D = 0; D < 2; ++D)
+	{
+		Line(FString::Printf(TEXT("%s, no wood above"), Down[D]), Overhead[D][0]);
+		Line(FString::Printf(TEXT("%s, wood above"), Down[D]), Overhead[D][1]);
+	}
+}
+
+bool ABirdSystem::FindCoverSpot(const FString& Kind, int32 Index, int32 InSeed, FVector& OutPos, FVector& OutNormal, FVector& OutAlong) const
+{
+	if (!Tree || !Wind || !Tree->GetField().IsValid()) return false;
+	const FString K = Kind.ToLower();
+	const FVector W = Wind->GetDirection().GetSafeNormal2D();
+	TArray<int32> Pools[3];
+	CoverPools(Tree, Pools);
+	const bool bTrunk = K == TEXT("lee") || K == TEXT("windward");
+	const double MinZ = Tree->GetSkeleton().TrunkBase.Z + 500.0;
+	FRandomStream R(InSeed);
+	int32 Found = 0;
+	for (int32 s = 0; s < 20000; ++s)
+	{
+		FBarkSample S;
+		if (!SampleBark(Tree, Pools[bTrunk ? 0 : 2], R, MinZ, S)) continue;
+		const float E = Wind->GetExposure(S.P, S.N);
+		const float Fw = FVector::DotProduct(S.N, -W);
+		bool bOk = false;
+		if (K == TEXT("under")) bOk = S.N.Z <= -0.8f;
+		else if (K == TEXT("flank")) bOk = S.N.Z <= -0.25f && S.N.Z > -0.7f && LeafExposure::IsExposed(E);
+		else if (K == TEXT("top")) bOk = S.N.Z >= 0.7f && LeafExposure::IsExposed(E);
+		else if (K == TEXT("lee")) bOk = Fw < -0.6f;
+		else if (K == TEXT("windward")) bOk = Fw > 0.6f && LeafExposure::IsExposed(E);
+		else if (K == TEXT("overhead")) bOk = S.N.Z > 0.3f && LeafExposure::IsExposed(E) && WoodAbove(Tree, S);
+		if (!bOk || Found++ < Index) continue;
+		OutPos = S.P;
+		OutNormal = S.N;
+		OutAlong = S.Along;
+		FVector Dir = S.N;
+		const bool bWay = FindApproach(S.P, S.N, Tuning.PassHeight, Dir);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdCover try %s %d: branch %d (level %d) at %s, normal %s, exposure %.2f (%s), way in %s%s"), *K, Index, S.Branch,
+			Tree->GetSkeleton().Branches[S.Branch].Level, *S.P.ToCompactString(), *S.N.ToCompactString(), E,
+			LeafExposure::IsExposed(E) ? TEXT("exposed") : TEXT("not exposed"), bWay ? TEXT("clear along ") : TEXT("blocked"),
+			bWay ? *Dir.ToCompactString() : TEXT(""));
+		return true;
+	}
+	return false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -729,7 +1210,7 @@ void ABirdSystem::DoDrop(AAntPawn* Ant)
 		*B.Pos.ToCompactString(), B.Exposure, LeafExposure::IsExposed(B.Exposure) ? TEXT("in the bird's view") : TEXT("sheltered: the bird does not see it"));
 	Baits.Add(B);
 	Ant->DropCarried();
-	const double PassIn = FMath::Max(Tuning.WarnSeconds - StateTime, 0.0);
+	const double PassIn = FMath::Max(DiveWarn - StateTime, 0.0);
 	if (State == EBirdState::Diving && TargetBait == INDEX_NONE && LeafExposure::IsExposed(B.Exposure) && PassIn < Tuning.CommitSeconds)
 	{
 		// Too late to turn (decided on the fixed step, so the same in every run): the pass goes on at its target, and the
@@ -755,7 +1236,7 @@ void ABirdSystem::DoDrop(AAntPawn* Ant)
 			DiveRetargetTime = StateTime;
 			DiveFrom = CurPos;
 			DiveFromVel = CurVel;
-			const float Remaining = FMath::Max(float(Tuning.WarnSeconds - DiveRetargetTime), 0.35f);
+			const float Remaining = FMath::Max(float(DiveWarn - DiveRetargetTime), 0.35f);
 			DiveCtrl = DiveFrom + DiveFromVel * (Remaining / 3.f);
 		}
 		if (bVisDive)
@@ -768,6 +1249,7 @@ void ABirdSystem::DoDrop(AAntPawn* Ant)
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Bird: turns to the dropped piece (pass in %.1f s)"), PassIn);
 		}
+		OnTargetPicked.Broadcast(this, nullptr, float(PassIn));
 	}
 }
 
@@ -849,16 +1331,40 @@ FVector ABirdSystem::TargetSurfacePos(FVector* OutNormal) const
 	return TargetLastPos;
 }
 
-void ABirdSystem::ComputeCircle(const FVector& Anchor)
+bool ABirdSystem::CircleAnchorNow(FVector& OutAnchor, FVector& OutDir) const
 {
-	// Upwind of the followed ant (not the trunk: from the nest that was 40 m and more away), a little above it, out until the
-	// whole circle keeps clear of branches and their leaves. The grove stands 220 m and more out, far beyond.
+	FVector Upwind = Wind ? -Wind->GetDirection().GetSafeNormal2D() : FVector::ForwardVector;
+	if (Upwind.IsNearlyZero()) Upwind = FVector::ForwardVector;
+	if (HasHuntArea())
+	{
+		// Beside the watched part of the tree: out from the trunk through the area's middle, leaning upwind.
+		const FVector Base = Tree ? Tree->GetSkeleton().TrunkBase : FVector::ZeroVector;
+		FVector Radial = (AreaMid - Base).GetSafeNormal2D();
+		if (Radial.IsNearlyZero()) Radial = Upwind;
+		const FVector Dir = (Radial + Upwind * FMath::Max(Tuning.HuntCircleUpwind, 0.f)).GetSafeNormal2D();
+		OutAnchor = AreaMid;
+		OutDir = Dir.IsNearlyZero() ? Radial : Dir;
+		return true;
+	}
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const APawn* Followed = PC ? PC->GetPawn() : nullptr;
+	OutDir = Upwind;
+	if (!Followed) return false;
+	OutAnchor = Followed->GetActorLocation();
+	return true;
+}
+
+void ABirdSystem::ComputeCircle(const FVector& Anchor, const FVector& Dir)
+{
+	// Out from the anchor (upwind of the followed ant, not the trunk: from the nest that was 40 m and more away; or out
+	// beyond the watched area), a little above it, out until the whole circle keeps clear of branches and their leaves.
+	// The grove stands 220 m and more out, far beyond.
 	const FVector Base = Tree ? Tree->GetSkeleton().TrunkBase : FVector::ZeroVector;
 	CircleAnchor = Anchor;
 	CircleHeight = FMath::Max(Tuning.MinCircleHeight, float(Anchor.Z - Base.Z) + Tuning.CircleAbove);
 	CircleR = FMath::Max(Tuning.CircleRadius, 300.f);
 	const FVector Axis(Anchor.X, Anchor.Y, Base.Z + CircleHeight);
-	FVector Upwind = Wind ? -Wind->GetDirection().GetSafeNormal2D() : FVector::ForwardVector;
+	FVector Upwind = Dir.GetSafeNormal2D();
 	if (Upwind.IsNearlyZero()) Upwind = FVector::ForwardVector;
 	float Dist = Tuning.CircleDistance;
 	if (Tree && Tree->GetField().IsValid())
@@ -932,14 +1438,14 @@ FVector ABirdSystem::DiveCurveAt(double T, FVector* OutVel, float* OutS) const
 {
 	const FVector Pp = PassPoint();
 	const bool bRetargeted = DiveRetargetTime >= 0.0;
-	const float Duration = bRetargeted ? FMath::Max(float(Tuning.WarnSeconds - DiveRetargetTime), 0.35f)
-		: FMath::Max(Tuning.WarnSeconds, 0.1f);
+	const float Duration = bRetargeted ? FMath::Max(float(DiveWarn - DiveRetargetTime), 0.35f)
+		: FMath::Max(DiveWarn, 0.1f);
 	const float SRaw = float((T - (bRetargeted ? DiveRetargetTime : 0.0)) / Duration);
 	const float S = FMath::Clamp(SRaw, 0.f, 1.f);
 	const FVector B2 = Pp + ApproachDir * Tuning.ApproachDistance;
 	const float L = FMath::Max(FVector::Dist(DiveFrom, Pp), 1.f);
 	// The rebuilt curve's first control already encodes velocity over its remaining duration.
-	const float M0 = bRetargeted ? 1.f : FMath::Clamp(DiveFromVel.Size() * Tuning.WarnSeconds / L, 0.f, 1.5f);
+	const float M0 = bRetargeted ? 1.f : FMath::Clamp(DiveFromVel.Size() * DiveWarn / L, 0.f, 1.5f);
 	// Hermite in time: it leaves the circle at its gliding speed, speeds up, and flares to a stop at the pass.
 	const float UH = (3.f * S * S - 2.f * S * S * S) + M0 * (S * S * S - 2.f * S * S + S);
 	const float U = FMath::Clamp(UH, 0.f, 1.f);
@@ -987,9 +1493,12 @@ void ABirdSystem::BeginVisualExit()
 
 float ABirdSystem::GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLook, FVector& OutLookAt)
 {
-	if (NudgeDiveSerial != DiveSerial)
+	if (NudgeDiveSerial != DiveSerial || (Ant && NudgeAnt.Get() != Ant && IsDivingAt(Ant)))
 	{
-		NudgeDiveSerial = DiveSerial; // a new dive: the player's earlier look input no longer counts
+		// A new dive, or the player shifted to the dive's target mid-dive (P1): the nudge starts for this ant, eased in
+		// from nothing, and earlier look input no longer counts.
+		if (NudgeDiveSerial == DiveSerial) NudgeWeight = 0.f;
+		NudgeDiveSerial = DiveSerial;
 		bNudgeCancelled = false;
 		NudgeAnt = IsDivingAt(Ant) ? Ant : nullptr;
 	}
@@ -1049,9 +1558,9 @@ void ABirdSystem::UpdateVisual(float Dt)
 	{
 		if (VisMode == VisHidden || VisMode == VisLeave)
 		{
-			APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-			const APawn* Followed = PC ? PC->GetPawn() : nullptr;
-			ComputeCircle(Followed ? Followed->GetActorLocation() : Base);
+			FVector Anchor = Base, OutDir;
+			CircleAnchorNow(Anchor, OutDir);
+			ComputeCircle(Anchor, OutDir);
 			const FVector Out = (CircleCenter - FVector(Base.X, Base.Y, CircleCenter.Z)).GetSafeNormal2D();
 			if (VisMode == VisHidden)
 			{
@@ -1085,13 +1594,12 @@ void ABirdSystem::UpdateVisual(float Dt)
 		return;
 	case VisCircle:
 	{
-		APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-		const APawn* Followed = PC ? PC->GetPawn() : nullptr;
-		const FVector Anchor = Followed ? Followed->GetActorLocation() : CircleAnchor;
+		FVector Anchor = CircleAnchor, OutDir;
+		CircleAnchorNow(Anchor, OutDir);
 		CircleCheckTimer -= Dt;
 		if (CircleHeight < 0.f || FVector::Dist(Anchor, CircleAnchor) > 800.f || CircleCheckTimer <= 0.f)
 		{
-			ComputeCircle(Anchor);
+			ComputeCircle(Anchor, OutDir);
 			CircleCheckTimer = 2.f;
 		}
 		CircleAngle += CircleSign * Tuning.GlideSpeed / CircleR * Dt;

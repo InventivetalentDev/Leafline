@@ -214,6 +214,7 @@ void ULeaflineGameInstance::SetTree(int32 InStage, int32 InSeed, int32 StartDay)
 	Colony->TreeLeafCount = 0;
 	Colony->Yesterday.Reset();
 	Colony->YesterdayDay = 0;
+	Colony->YesterdayLineBoughs.Reset();
 	OnChanged.Broadcast();
 }
 
@@ -235,6 +236,7 @@ void ULeaflineGameInstance::ClearTreeState()
 	Colony->TreeLeafCount = 0;
 	Colony->Yesterday.Reset();
 	Colony->YesterdayDay = 0;
+	Colony->YesterdayLineBoughs.Reset();
 }
 
 const TArray<FSavedLeaf>& ULeaflineGameInstance::GetSavedBites() const
@@ -249,6 +251,15 @@ const TArray<FSavedTrail>& ULeaflineGameInstance::GetYesterdayTrails() const
 	return Colony ? Colony->Yesterday : None;
 }
 int32 ULeaflineGameInstance::GetYesterdayDay() const { return Colony ? Colony->YesterdayDay : 0; }
+void ULeaflineGameInstance::SetYesterdayLineBoughs(const TArray<int32>& Boughs)
+{
+	if (Colony) Colony->YesterdayLineBoughs = Boughs;
+}
+const TArray<int32>& ULeaflineGameInstance::GetYesterdayLineBoughs() const
+{
+	static const TArray<int32> None;
+	return Colony ? Colony->YesterdayLineBoughs : None;
+}
 
 float ULeaflineGameInstance::GetBestDayHaul() const { return Colony ? Colony->BestDayHaul : 0.f; }
 

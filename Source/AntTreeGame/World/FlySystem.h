@@ -59,7 +59,7 @@ struct FFliesTuning
 	 *  the piece down), then re-forms as after a scatter. Caps what one swarm can take. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
 	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 1.5f;
 	/** The shift prompt (P1's, bShiftToReturning): shown while a laden scout walking home on its own will reach a swarm
 	 *  on its way within this long (its speed along the route it follows); the cycle key shifts to it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float PromptSeconds = 8.f;

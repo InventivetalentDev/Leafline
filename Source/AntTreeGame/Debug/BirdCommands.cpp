@@ -2,7 +2,9 @@
 #include "AntTreeGame.h"
 #include "World/BirdSystem.h"
 #include "Ant/AntPawn.h"
+#include "Ant/AntMovementComponent.h"
 #include "Ant/AntCamera.h"
+#include "World/WindSystem.h"
 #include "Game/LeaflinePlayerController.h"
 #include "World/DayDirector.h"
 #include "Engine/World.h"
@@ -56,6 +58,59 @@ namespace
 				const FVector D = B->GetVisiblePosition() - PC->GetAnt()->GetActorLocation();
 				PC->GetAntCamera()->DebugAimDirection(D.GetSafeNormal2D(), FMath::RadiansToDegrees(FMath::Atan2(D.Z, D.Size2D())));
 			}
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdBirdArea(
+		TEXT("Leaf.BirdArea"),
+		TEXT("Leaf.BirdArea: log where the bird hunts (bHuntOldLines): the watched boughs, the focus group, and every laden ant in or out of the area."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		{
+			if (ABirdSystem* B = BirdOf(World)) B->LogHunt();
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdBirdPick(
+		TEXT("Leaf.BirdPick"),
+		TEXT("Leaf.BirdPick: log every laden ant the bird could pick now (exposure, the player's own or not, rank, way in) and the target it would choose; no dive."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		{
+			if (ABirdSystem* B = BirdOf(World)) B->LogTargetChoice();
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdBirdCover(
+		TEXT("Leaf.BirdCover"),
+		TEXT("Leaf.BirdCover survey [n] [seed]: sample bark on the trunk, limbs and boughs and log which the bird can pick, by facing and wind side. ")
+		TEXT("Leaf.BirdCover try <under|flank|top|lee|windward|overhead> [index] [seed]: put the controlled ant on such a spot with a piece and call Leaf.BirdNow."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ABirdSystem* B = BirdOf(World);
+			if (!B) return;
+			const FString Mode = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("survey"));
+			if (Mode == TEXT("survey"))
+			{
+				B->LogCoverSurvey(Args.Num() > 1 ? FMath::Max(FCString::Atoi(*Args[1]), 1) : 3000, Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 1);
+				return;
+			}
+			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+			AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
+			if (Mode != TEXT("try") || Args.Num() < 2 || !Ant)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover survey [n] [seed] | try <under|flank|top|lee|windward|overhead> [index] [seed] (try needs a controlled ant)"));
+				return;
+			}
+			FVector Pos, Normal, Along;
+			if (!B->FindCoverSpot(Args[1], Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 0, Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 1, Pos, Normal, Along))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover try %s: no such spot found"), *Args[1]);
+				return;
+			}
+			Ant->GetAntMovement()->TeleportTo(Pos + Normal * 5.f, Along);
+			Ant->GiveFragment(0.6f);
+			const UAntMovementComponent* M = Ant->GetAntMovement();
+			const AWindSystem* Wind = AWindSystem::Get(World);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdCover try: the ant stands at %s, normal %s, exposure %.2f, with a piece; Leaf.BirdNow"),
+				*M->GetSurfacePosition().ToCompactString(), *M->GetSurfaceNormal().ToCompactString(),
+				Wind ? Wind->GetExposure(M->GetSurfacePosition(), M->GetSurfaceNormal()) : -1.f);
+			B->DiveNow();
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdDrop(
