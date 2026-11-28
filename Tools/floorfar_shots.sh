@@ -20,7 +20,7 @@ CMDS=""
 VIEWS=()
 LAST=0
 while IFS= read -r line || [ -n "$line" ]; do
-	line=${line%$''}
+	line=${line%$'\r'}
 	case "$line" in ''|'#'*) continue;; esac
 	t=${line%%|*}; c=${line#*|}
 	if [ "${c%% *}" = SHOT ]; then VIEWS+=("${c#SHOT }"); c="HighResShot 1"; fi
