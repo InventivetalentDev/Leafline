@@ -249,12 +249,16 @@ bool AFlySystem::FindStretchOnLine(int32 LineIdx, int32 SkipSlot, FStretchPick& 
 
 bool AFlySystem::FindStretchWithFallback(const TArray<FTrailPoint>& R, int32 SkipSlot, FStretchPick& Out) const
 {
-	if (FindStretchOnRoute(R, SkipSlot, Out))
+	// Whether the line falls back is the route's own matter (exposure, height, distances): a stretch 15 m from the patch
+	// that another swarm or a walking scout's warning horizon blocks for now is waited for, not swapped for one nearer
+	// the patch (seed 1112 day 7: the scout walking home blocked Trail 2's 15 m stretches and the fallback took 12.9 m).
+	FStretchPick Probe;
+	if (Tuning.FallbackMinFromPatch >= Tuning.MinFromPatch || FindStretchOnRoute(R, SkipSlot, Probe, Tuning.MinFromPatch, false, true))
 	{
 		Out.bFallback = false;
-		return true;
+		return FindStretchOnRoute(R, SkipSlot, Out);
 	}
-	if (Tuning.FallbackMinFromPatch < Tuning.MinFromPatch && FindStretchOnRoute(R, SkipSlot, Out, Tuning.FallbackMinFromPatch, true))
+	if (FindStretchOnRoute(R, SkipSlot, Out, Tuning.FallbackMinFromPatch, true))
 	{
 		Out.bFallback = true;
 		return true;
