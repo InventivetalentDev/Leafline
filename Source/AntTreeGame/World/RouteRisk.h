@@ -46,7 +46,15 @@ namespace RouteRisk
 	/** The highest exposure where the bark turns from NA to NB between two judged points (0 if either is in a knot or the
 	 *  turn is under 10 degrees: the points themselves are judged on their own). */
 	float Between(const AWindSystem& Wind, const FPoint& A, const FVector& NA, const FPoint& B, const FVector& NB);
-	/** The highest exposure along Route[First..Last] (points and the turns between them). OutWorst: the point's index. */
+	/**
+	 * The highest exposure on the way a following ant walks from A to B (UAntMovementComponent::TickFollowStep): it moves
+	 * along the straight line between the two points and is projected onto the walking field at the ride height, so its
+	 * normal can turn past both ends' (seed 1 day 17: 0.94 felt between points judged 0.93). Sampled every 2 cm; a sample
+	 * whose facing cannot beat Floor skips the shelter rays.
+	 */
+	float Chord(const AWindSystem& Wind, const ATreeActor* Tree, const FTrailPoint& A, const FTrailPoint& B, float Floor);
+	/** The highest exposure along Route[First..Last] (points, the turns between them and the follower's chords). OutWorst:
+	 *  the point's index. */
 	float RouteMax(const AWindSystem& Wind, const ATreeActor* Tree, const TArray<FTrailPoint>& Route, int32 First, int32 Last,
 		int32* OutWorst = nullptr);
 

@@ -1406,6 +1406,7 @@ void AAntPawn::UpdateWind(float Dt)
 				*GetName(), GustMaxRatio, GustMaxExposure, CarriedMass, bGustGripped ? 1 : 0, bGustHeldEmpty ? TEXT(", held on without a piece") : TEXT(""));
 		}
 		bGustSeen = false;
+		bRouteMonitorWarned = false;
 		GustMaxRatio = 0.f;
 		GustMaxExposure = 0.f;
 		bGustGripped = false;
@@ -1419,6 +1420,14 @@ void AAntPawn::UpdateWind(float Dt)
 	const float Force = Wind->ComputeForce(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(),
 		IsCarrying() ? DiameterForSize(CarriedSize) : 0.f, &Exposure);
 	const float Hold = Wind->GetHold(GetGripMultiplier(), State == EAntState::Gripping);
+	// R1's monitor: a laden recruit meeting more exposure in a gust than its line was judged at (log only, once a gust).
+	if (bRecruit && IsCarrying() && RouteJudgedMax >= 0.f && Exposure > RouteJudgedMax + 0.002f && !bRouteMonitorWarned)
+	{
+		bRouteMonitorWarned = true;
+		const FVector P = Movement->GetSurfacePosition();
+		UE_LOG(LogLeafline, Warning, TEXT("Route risk monitor: %s on line %d felt exposure %.3f above the line's judged maximum %.3f (force %.2f, hold %.2f, state %s) at %s, %.1f m high"),
+			*GetName(), RouteJudgedLine, Exposure, RouteJudgedMax, Force, Hold, *UEnum::GetValueAsString(State), *P.ToCompactString(), P.Z / 100.0);
+	}
 	bGustSeen = true;
 	bGustGripped |= State == EAntState::Gripping;
 	if (Hold > 0.f && Force / Hold > GustMaxRatio)

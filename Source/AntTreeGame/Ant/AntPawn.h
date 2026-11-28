@@ -241,6 +241,9 @@ public:
 	const RouteRisk::FJudgement* GetCutJudgement() const { return CutJudgement.bValid ? &CutJudgement : nullptr; }
 	/** True while R1 is on (Leaf.Tune cut bRouteRisk). */
 	bool IsRouteRiskOn() const;
+	/** R1's monitor (recruits): the highest exposure the cut arc judged for this ant's line (-1: none) and the line's number.
+	 *  While laden in a gust, more than that is logged as a Warning (log only). */
+	void SetRouteMonitor(float JudgedMax, int32 Line) { RouteJudgedMax = JudgedMax; RouteJudgedLine = Line; }
 
 	// Recruits: workers the colony sends by itself along a line. Never controlled; the line system steps them.
 	void MakeRecruit(ALineSystem* Owner);
@@ -404,6 +407,9 @@ private:
 	RouteRisk::FJudgement CutJudgement;
 	mutable RouteRisk::FCutCache RouteCache;
 	bool bRouteTinted = false;
+	float RouteJudgedMax = -1.f;
+	int32 RouteJudgedLine = 0;
+	bool bRouteMonitorWarned = false;
 	/** R1: while this controlled scout cuts, tint the worst stretch of its trail home when the trail makes the piece too big. */
 	void UpdateRouteTint();
 	FCutFlash CutFlash;

@@ -230,6 +230,10 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	RecountLine(L);
 	L.PatchTotal = L.PatchRemaining + 1;
 	L.bScoutPieceInFlight = true;
+	if (const RouteRisk::FJudgement* J = Scout->GetCutJudgement(); J && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	{
+		L.JudgedMax = FMath::Max(J->TrailMax, J->LeafMax);
+	}
 	Lines.Add(MoveTemp(L));
 	const FColonyLine& Added = Lines.Last();
 	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
@@ -556,6 +560,7 @@ void ALineSystem::Depart(int32 Index)
 		return;
 	}
 	R.Pawn = Ant;
+	Ant->SetRouteMonitor(L.JudgedMax, L.Number);
 	R.Route = L.Route;
 	R.LegStart = R.Route.Num() - 1;
 	const TArray<FTrailPoint>& Approach = L.Approach[R.PatchSlot];

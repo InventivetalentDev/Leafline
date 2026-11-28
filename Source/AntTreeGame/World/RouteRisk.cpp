@@ -101,6 +101,25 @@ namespace RouteRisk
 		return Best * FMath::Max(A.Open, B.Open);
 	}
 
+	float Chord(const AWindSystem& Wind, const ATreeActor* Tree, const FTrailPoint& A, const FTrailPoint& B, float Floor)
+	{
+		if (!Tree) return 0.f;
+		constexpr double RideHeight = 1.5; // the ants' (FAntMoveTuning::RideHeight), as the route points are laid
+		const double Len = FVector::Dist(A.Pos, B.Pos);
+		const int32 N = FMath::CeilToInt(Len / 2.0);
+		float Best = 0.f;
+		for (int32 k = 1; k < N; ++k)
+		{
+			FVector Q = FMath::Lerp(A.Pos, B.Pos, double(k) / N), Nq;
+			if (!Tree->GetField().Project(Q, Nq, RideHeight)) continue;
+			if (Tree->FindKnotAt(Q) != INDEX_NONE) continue;
+			const float F = FacingWithWander(Wind, Nq);
+			if (F <= FMath::Max(Best, Floor)) continue;
+			Best = FMath::Max(Best, F * OpenWithWander(Wind, Tree, Q, Nq));
+		}
+		return Best;
+	}
+
 	float RouteMax(const AWindSystem& Wind, const ATreeActor* Tree, const TArray<FTrailPoint>& Route, int32 First, int32 Last, int32* OutWorst)
 	{
 		float Best = 0.f;
@@ -113,7 +132,7 @@ namespace RouteRisk
 		{
 			const FPoint X = Exposure(Wind, Tree, Route[i].Pos, Route[i].Normal);
 			float V = X.E;
-			if (i > First) V = FMath::Max(V, Between(Wind, Prev, PrevN, X, Route[i].Normal));
+			if (i > First) V = FMath::Max(V, FMath::Max(Between(Wind, Prev, PrevN, X, Route[i].Normal), Chord(Wind, Tree, Route[i - 1], Route[i], Best)));
 			if (Worst == INDEX_NONE || V > Best)
 			{
 				Best = V;
@@ -268,7 +287,8 @@ namespace RouteRisk
 					const FTrailPoint& P = Cache.Route[i];
 					const FPoint X = Exposure(*Wind, Tree, P.Pos, P.Normal);
 					float V = X.E;
-					if (i > 0) V = FMath::Max(V, Between(*Wind, Prev, Cache.Route[i - 1].Normal, X, P.Normal));
+					if (i > 0) V = FMath::Max(V, FMath::Max(Between(*Wind, Prev, Cache.Route[i - 1].Normal, X, P.Normal),
+						Chord(*Wind, Tree, Cache.Route[i - 1], P, Cache.RouteMax)));
 					Cache.RouteE.Add(V);
 					if (Cache.RouteWorst == INDEX_NONE || V > Cache.RouteMax)
 					{

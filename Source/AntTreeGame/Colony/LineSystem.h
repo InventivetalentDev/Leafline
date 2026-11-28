@@ -101,6 +101,9 @@ struct FColonyLine
 	int32 Reserved = 0;
 	/** The scout's own piece has not reached the nest yet (counts as home or lost when it does). */
 	bool bScoutPieceInFlight = false;
+	/** R1: the highest exposure the cut arc judged for this line (its route and its leaves' approaches); -1 if not judged.
+	 *  Its recruits carry it and log a Warning if a gust finds more on their way (the monitor). */
+	float JudgedMax = -1.f;
 
 	bool IsLive() const { return PatchRemaining > 0; }
 	/** 0 (stripped) .. 1 (untouched): drives the trail brightness and the HUD bar. */
