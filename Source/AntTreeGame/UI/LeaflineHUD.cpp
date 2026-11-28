@@ -539,6 +539,7 @@ void ALeaflineHUD::DrawHUD()
 		DrawCutArc(Ant, Scale);
 		DrawLeafTarget(Ant, Scale);
 		DrawPuffballPointer(Ant, D, Scale);
+		DrawPuffAim(Ant, Scale);
 		DrawCutLine(Ant, Scale);
 		DrawPatchPreview(Ant, Lines, Scale);
 	}
@@ -1424,7 +1425,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 				// O3: the nearest whole puffball while it circles, as in the icon version (Leaf.Tune bird bPuffballPointer).
 				FVector PuffTop;
 				float PuffDist = 0.f;
-				if (M && !Bird->IsGoneForDay() && !Bird->IsDiving() && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				if (M && !Bird->IsPuffShotOn() && !Bird->IsGoneForDay() && !Bird->IsDiving() && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
 				{
 					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
 					BirdText += TEXT("  -  ") + Puff;
@@ -1983,6 +1984,14 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 900.f, Swatch);
 }
 
+namespace
+{
+	/** N2b: the scare message shows for a few seconds after each puff-shot hit (display only, real time). */
+	int32 GScareSeen = -1;
+	float GScareUntil = 0.f;
+	bool GScareLate = false;
+}
+
 void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float Scale)
 {
 	FString Prompt;
@@ -2009,6 +2018,22 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
 		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
 		FString OwnFlies;
+		// N2b, the puff shot: the hit's message, the pod in hand, "fire at it" beside the shift prompt.
+		const bool bPuff = Bird && Bird->IsPuffShotOn();
+		FString ScareMsg;
+		if (const ABirdSystem* AnyBird = ABirdSystem::Get(this))
+		{
+			const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+			if (GScareSeen < 0 || AnyBird->GetScareSerial() < GScareSeen) GScareSeen = AnyBird->GetScareSerial();
+			if (AnyBird->GetScareSerial() != GScareSeen)
+			{
+				GScareSeen = AnyBird->GetScareSerial();
+				GScareUntil = Now + 3.5f;
+				GScareLate = AnyBird->WasLastScareLate();
+			}
+			if (Now < GScareUntil) ScareMsg = GScareLate ? TEXT("Scared off at the last second!") : TEXT("The bird is scared off");
+		}
+		const bool bPodHeld = bPuff && Bird->HasPod(Ant) && !Bird->IsPodFlying();
 		// O4: the large shift prompt, once per save, the first time the cycle key would switch ants with this ant walking or
 		// riding away from the nest (the nest is the ride prompt's moment); 7 s, or until the player shifts.
 		bool bShiftBig = false;
@@ -2046,7 +2071,11 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: Pestered != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   Flies wait on Worker %d's way home.   {Cycle}: shift to it"), Pestered + 1)
 			: FString(TEXT("Blown off! The piece is lost"));
-		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
+		else if (!ScareMsg.IsEmpty()) Prompt = ScareMsg;
+		else if (Hunted != INDEX_NONE) Prompt = bPodHeld && Bird->HasClearShot(Ant)
+			? FString::Printf(TEXT("The bird is after Worker %d.   Hold {Cut} to fire at it   {Cycle}: shift to it"), Hunted + 1)
+			: FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
+		else if (bPodHeld) Prompt = Bird->IsAiming(Ant) ? TEXT("Let go of {Cut} to fire") : TEXT("Puffball ready. Hold {Cut} to aim, let go to fire");
 		// In a shelter knot the dive misses whatever the ant does: no grip prompt (the wind panel already says safe).
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting || (bWatched && S == EAntState::Returning)))
@@ -2076,7 +2105,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		// A puffball within reach (N2): the cut button bursts it, carrying or not.
-		else if (Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
+		else if (bPuff && Bird->GetPickInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: pick up the puffball");
+		else if (!bPuff && Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
 		else if (bShiftBig)
 		{
 			Prompt = TEXT("{Cycle}: shift to another ant");
@@ -2168,6 +2198,9 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
 	if (bBirdRow && Bird->LeftAfterPuffball()) Rows.Add(TEXT("The bird stayed away after the puffball"));
+	// N2b: how often a puff shot scared the bird off today.
+	if (bBirdRow && Bird->IsPuffShotOn() && Bird->GetScaredCount() > 0)
+		Rows.Add(Bird->GetScaredCount() == 1 ? FString(TEXT("Bird scared off: 1 time")) : FString::Printf(TEXT("Bird scared off: %d times"), Bird->GetScaredCount()));
 	if (bFlyRow) Rows.Add(FString::Printf(TEXT("Pieces lost to flies: %d"), Flies->GetPiecesDropped()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
@@ -2400,6 +2433,10 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			const bool bAfford = GI && GI->CanAfford(i);
 			const int32 RowMax = LeaflineUpgrades::GetMaxLevel(i);
 			const bool bMaxed = Level >= RowMax;
+			// N2b: with the puff shot the Puffballs row says what a puffball is for now.
+			const ABirdSystem* RowBird = i == static_cast<int32>(ELeaflineUpgrade::Puffballs) ? ABirdSystem::Get(this) : nullptr;
+			const TCHAR* RowDescription = RowBird && RowBird->IsPuffShotOn()
+				? TEXT("Puffballs grow near your trails. Pick one and fire it to scare the bird off.") : Info->Description;
 			DrawTextAt(Info->Name, X + Style.Padding * Scale, Y + NameY, bSel ? AccentColor : TextColor, NameText, Font);
 			// Brood adds recruits, not workers: show the pool now and after buying, beside the name.
 			if (i == static_cast<int32>(ELeaflineUpgrade::Brood))
@@ -2411,11 +2448,11 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 				DrawTextAt(Pool, PoolX, Y + NameY + NameH - DetailH, bSel ? Style.Muted : Style.Detail, DetailText, Font);
 			}
 			// On the lighter selection bar the dim colours lose contrast: the selected row uses the brighter ones.
-			DrawTextAt(Info->Description, X + Style.Padding * Scale, Y + DetailY, bSel ? Style.Muted : Style.Detail, DetailText, Font);
+			DrawTextAt(RowDescription, X + Style.Padding * Scale, Y + DetailY, bSel ? Style.Muted : Style.Detail, DetailText, Font);
 			// Level pips: bought levels solid (gold once maxed), the rest dark with a faint edge (strokes, so they also
 			// read over a skin image).
 			const float PW = 18.f * Scale, PH = Style.Bar * Scale, PY = Y + 0.5f * (BoxH - PH), T = FMath::Max(1.f, FMath::RoundToFloat(Scale));
-			const float DescEnd = X + Style.Padding * Scale + MeasureText(Info->Description, Font, DetailText).X + 20.f * Scale;
+			const float DescEnd = X + Style.Padding * Scale + MeasureText(RowDescription, Font, DetailText).X + 20.f * Scale;
 			const float PipX0 = FMath::Max(X + 610.f * Scale, DescEnd);
 			for (int32 l = 0; l < RowMax; ++l)
 			{
@@ -2695,6 +2732,8 @@ void ALeaflineHUD::DrawControls(float Scale)
 		{ TEXT("{Pause}"), TEXT("pause") },
 	};
 	if (Bird && Bird->IsBaitOn()) Rows.Add({ TEXT("{Drop}"), TEXT("drop your piece for the bird") });
+	// N2b: one row for the puff shot, once the Puffballs row can show.
+	if (Bird && Bird->IsPuffShotOn()) Rows.Add({ TEXT("{Cut}"), TEXT("by a puffball: pick it up; then hold to aim, let go to fire") });
 
 	// Two columns centred as a block: the buttons right-aligned, the action beside them.
 	const float LineH = MeasureText(TEXT("Ag"), Font, TextScale).Y;
@@ -2906,7 +2945,7 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				// O3: the nearest whole puffball beside the watching line (with the pointer, Leaf.Tune bird bPuffballPointer).
 				FVector PuffTop;
 				float PuffDist = 0.f;
-				if (M && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				if (M && !Bird->IsPuffShotOn() && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
 				{
 					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
 					BirdText += TEXT("  -  ") + Puff;

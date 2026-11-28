@@ -450,7 +450,8 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	if (!bMenu && (ButtonsPressed & LeafButtons::Cut))
 	{
 		ABirdSystem* Bird = ABirdSystem::Get(this);
-		if (Bird && Bird->RequestBurst(GetAnt()))
+		// N2b: with the puff shot the press picks the puffball up instead (an ant with no piece; one pod at a time).
+		if (Bird && (Bird->IsPuffShotOn() ? Bird->RequestPick(GetAnt()) : Bird->RequestBurst(GetAnt())))
 		{
 			bSwallowPuffballCut = true;
 			ButtonsPressed &= ~LeafButtons::Cut;
@@ -464,6 +465,39 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 			Held &= ~LeafButtons::Cut;
 		}
 		else bSwallowPuffballCut = false;
+	}
+	// N2b, the puff shot: an ant holding a pod cuts nothing; the cut button aims while held and fires on release, along
+	// the camera's view (tilted up by PuffAimLift). A menu or pause, or the pod gone (dropped, sent home), ends the aim
+	// without a shot.
+	{
+		ABirdSystem* PuffBird = ABirdSystem::Get(this);
+		AAntPawn* PodAnt = GetAnt();
+		const bool bHasPod = PuffBird && PuffBird->IsPuffShotOn() && PuffBird->HasPod(PodAnt) && !PuffBird->IsPodFlying();
+		const bool bCutDown = (Held & LeafButtons::Cut) != 0;
+		if (bPodAiming && (bMenu || !bHasPod))
+		{
+			bPodAiming = false;
+			if (PuffBird) PuffBird->SetAiming(PodAnt, false);
+			UE_LOG(LogLeafline, Log, TEXT("Puff shot: aim cancelled (%s)"), bMenu ? TEXT("a menu or pause") : TEXT("no pod in hand"));
+		}
+		else if (bPodAiming && !bCutDown)
+		{
+			bPodAiming = false;
+			const FVector Fwd = PlayerCameraManager ? PlayerCameraManager->GetCameraRotation().Vector() : AntCamera->GetViewForward();
+			PuffBird->RequestFire(PodAnt, PuffBird->AimDirFor(Fwd));
+			PuffBird->SetAiming(PodAnt, false);
+		}
+		else if (!bPodAiming && bHasPod && !bMenu && (ButtonsPressed & LeafButtons::Cut))
+		{
+			bPodAiming = true;
+			PuffBird->SetAiming(PodAnt, true);
+		}
+		if (bHasPod && !bMenu)
+		{
+			if (bCutDown) CutUpWhy = TEXT("it holds a puffball (the cut button aims)");
+			Held &= ~LeafButtons::Cut;
+			ButtonsPressed &= ~LeafButtons::Cut;
+		}
 	}
 
 	int32 Nav = 0;
@@ -1015,7 +1049,11 @@ void ALeaflinePlayerController::HandleButtons(uint32 Pressed)
 	if (Pressed & LeafButtons::SendHome) D->SendHome(GetAnt());
 	if (Pressed & LeafButtons::Drop)
 	{
-		if (ABirdSystem* Bird = ABirdSystem::Get(this)) Bird->DropPiece(GetAnt());
+		// N2b: an ant holding a pod puts it down instead.
+		if (ABirdSystem* Bird = ABirdSystem::Get(this))
+		{
+			if (!Bird->RequestDropPod(GetAnt())) Bird->DropPiece(GetAnt());
+		}
 	}
 	// Cycle (Tab / LB) during play is UpdateWindMapButton's: a tap switches workers on release, a hold shows the wind map.
 }
