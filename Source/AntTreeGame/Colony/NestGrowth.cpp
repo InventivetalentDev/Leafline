@@ -19,9 +19,10 @@ namespace NestGrowth
 	// One fixed scatter: each stage shows the first N of each list, so a stage keeps everything the one before had.
 	constexpr int32 Seed = 6151;
 	// M_NestSoil's pellet tones (PELLET_A, between, PELLET_B); fresh spoil a little lighter and drier than the mound.
-	const FLinearColor PelletTones[3] = { FLinearColor(0.10f, 0.068f, 0.042f), FLinearColor(0.145f, 0.096f, 0.06f), FLinearColor(0.19f, 0.125f, 0.078f) };
-	const FLinearColor HeapTones[2] = { FLinearColor(0.13f, 0.088f, 0.055f), FLinearColor(0.17f, 0.115f, 0.072f) };
-	const FLinearColor MoundTone = FLinearColor(0.12f, 0.082f, 0.05f);
+	// The engine shapes are smooth and catch the low sun, so these are a little darker than the shader's colours.
+	const FLinearColor PelletTones[3] = { FLinearColor(0.085f, 0.056f, 0.034f), FLinearColor(0.12f, 0.078f, 0.047f), FLinearColor(0.155f, 0.1f, 0.06f) };
+	const FLinearColor HeapTones[2] = { FLinearColor(0.075f, 0.05f, 0.03f), FLinearColor(0.1f, 0.066f, 0.04f) };
+	const FLinearColor MoundTone = FLinearColor(0.065f, 0.044f, 0.027f);
 	// The mound's own scrap green (ANestActor's ScrapMID) and a drier, yellower one.
 	const FLinearColor ScrapTones[2] = { FLinearColor(0.07f, 0.13f, 0.035f), FLinearColor(0.12f, 0.125f, 0.04f) };
 	// Idle ant places (cm from the entrance centre, degrees from the trunk direction): behind the entrance, two rows.
@@ -45,6 +46,10 @@ namespace NestGrowth
 		const float Lo = FMath::Clamp(MinDeg, 0.f, 175.f);
 		const float Side = Rng.FRand() < 0.5f ? -1.f : 1.f;
 		return Side * (Lo + (180.f - Lo) * FMath::Pow(Rng.FRand(), 0.8f));
+	}
+	int32 BroodFor(const FNestGrowthTuning& T, const ULeaflineGameInstance* GI)
+	{
+		return T.BroodOverride >= 0 ? T.BroodOverride : (GI ? GI->GetUpgradeLevel(ELeaflineUpgrade::Brood) : 0);
 	}
 	int32 IdleAntsFor(const FNestGrowthTuning& T, int32 Brood)
 	{
@@ -96,7 +101,11 @@ void ANestActor::ClearGrowth()
 		if (C) C->DestroyComponent();
 	}
 	GrowthParts.Reset();
-	IdleAntPart = nullptr;
+	for (UStaticMeshComponent* C : IdleAntParts)
+	{
+		if (C) C->DestroyComponent();
+	}
+	IdleAntParts.Reset();
 	TallThings.Reset();
 	AllThings.Reset();
 	IdleAnts.Reset();
@@ -159,6 +168,18 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		// A sphere sunk by 0.3 of its height shows a dome M.H high meeting the ground at a low angle.
 		const FVector Scale(M.Rad / 50.f, M.Rad * M.Squash / 50.f, 1.3f * M.H / 50.f);
 		MoundPart->AddInstance(FTransform(FRotator(0.f, M.Yaw, 0.f), FVector(M.C.X, M.C.Y, M.Z - 0.3f * M.H), Scale));
+		// Lumps of dumped soil over the dome, so it reads as a spoil heap and not a smooth stone.
+		FRandomStream LR(Seed + 31 * (m + 1));
+		for (int32 k = 0; k < 34; ++k)
+		{
+			const float Rho = 0.9f * FMath::Sqrt(LR.FRand()), Th = LR.FRandRange(0.f, 2.f * PI);
+			const FVector2D U(Rho * FMath::Cos(Th) * M.Rad, Rho * FMath::Sin(Th) * M.Rad * M.Squash);
+			const FVector2D P = M.C + U.GetRotated(M.Yaw);
+			const float Z = M.Z - 0.3f * M.H + 1.3f * M.H * FMath::Sqrt(FMath::Max(0.f, 1.f - Rho * Rho));
+			const float LRad = LR.FRandRange(0.1f, 0.22f) * M.Rad, LH = LR.FRandRange(0.18f, 0.4f) * M.H;
+			HeapParts[LR.RandRange(0, 1)]->AddInstance(FTransform(FRotator(0.f, LR.FRandRange(0.f, 180.f), 0.f), FVector(P.X, P.Y, Z - 0.45f * LH),
+				FVector(LRad / 50.f, LRad * LR.FRandRange(0.65f, 1.f) / 50.f, 1.4f * LH / 50.f)));
+		}
 		TallThings.Add({ M.C, M.Rad, M.H, m == 0 ? TEXT("second mound") : TEXT("third mound") });
 		AllThings.Add(TallThings.Last());
 		++NumMounds;
@@ -175,8 +196,17 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		const int32 ToneIndex = Rng.RandRange(0, 1);
 		HeapAt.Add(P);
 		if (i >= HeapCount) continue;
-		const float Z = SurfaceZ(P.X, P.Y);
-		HeapParts[ToneIndex]->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), FVector(P.X, P.Y, Z - 0.25f * H), FVector(Rad / 50.f, Rad * Aspect / 50.f, 1.25f * H / 50.f)));
+		// A clump of three to six lumps, the biggest in the middle.
+		FRandomStream LR(Seed * 13 + i);
+		const int32 Lumps = LR.RandRange(3, 6);
+		for (int32 k = 0; k < Lumps; ++k)
+		{
+			const FVector2D Q = P + (k == 0 ? FVector2D::ZeroVector : Polar(LR.FRandRange(0.3f, 0.75f) * Rad, LR.FRandRange(-180.f, 180.f)));
+			const float LRad = (k == 0 ? 0.6f : LR.FRandRange(0.3f, 0.5f)) * Rad, LH = (k == 0 ? 1.f : LR.FRandRange(0.45f, 0.75f)) * H;
+			const float Z = SurfaceZ(Q.X, Q.Y);
+			HeapParts[(ToneIndex + k) % 2]->AddInstance(FTransform(FRotator(0.f, Yaw + 47.f * k, 0.f), FVector(Q.X, Q.Y, Z - 0.3f * LH),
+				FVector(LRad / 50.f, LRad * Aspect / 50.f, 1.3f * LH / 50.f)));
+		}
 		TallThings.Add({ P, Rad, H, TEXT("spoil heap") });
 		AllThings.Add(TallThings.Last());
 		++NumHeaps;
@@ -236,7 +266,7 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 	{
 		const float Dist = Rng.FRandRange(20.f, 58.f);
 		const FVector2D P = Polar(Dist, BackAngle(Rng, Tuning.FlatClearAngle + 10.f));
-		const float Dia = Rng.FRandRange(2.4f, 4.5f), Aspect = Rng.FRandRange(0.55f, 0.9f), Yaw = Rng.FRandRange(0.f, 360.f);
+		const float Dia = Rng.FRandRange(3.5f, 6.f), Aspect = Rng.FRandRange(0.55f, 0.9f), Yaw = Rng.FRandRange(0.f, 360.f);
 		const int32 ToneIndex = Rng.FRand() < 0.7f ? 0 : 1;
 		if (i >= ScrapCount) continue;
 		FVector N;
@@ -280,7 +310,6 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		AntMID->SetScalarParameterValue(TEXT("GaitPhase"), 0.f);
 		AntMID->SetScalarParameterValue(TEXT("GaitAmount"), 0.f);
 	}
-	IdleAntPart = AntMesh ? MakeGrowthPart(AntMesh, AntMID, true) : nullptr;
 	FRandomStream AntRng(Seed + 7);
 	for (int32 i = 0; i < (int32)UE_ARRAY_COUNT(AntSlots); ++i)
 	{
@@ -290,13 +319,22 @@ void ANestActor::BuildGrowth(int32 Stage, int32 Ants)
 		const float ToEntrance = FMath::RadiansToDegrees(FMath::Atan2(-P.Y, -P.X));
 		const float Turn = i % 2 == 0 ? AntRng.FRandRange(-50.f, 50.f) : AntRng.FRandRange(70.f, 110.f) * (AntRng.FRand() < 0.5f ? -1.f : 1.f);
 		const float Phase = AntRng.FRandRange(0.f, 2.f * PI), Rate = AntRng.FRandRange(0.35f, 0.7f);
-		if (!IdleAntPart || i >= Ants) continue;
+		if (!AntMesh || i >= Ants) continue;
 		FVector N;
 		const float Z = SurfaceZ(P.X, P.Y, &N);
 		const FQuat Rot = FQuat::FindBetweenNormals(FVector::UpVector, N) * FQuat(FVector::UpVector, FMath::DegreesToRadians(ToEntrance + Turn));
-		const FTransform Base(Rot, FVector(P.X, P.Y, Z));
-		IdleAntPart->AddInstance(Base);
-		IdleAnts.Add({ Base, Phase, Rate });
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetupAttachment(RootComponent);
+		C->SetStaticMesh(AntMesh);
+		if (AntMID) C->SetMaterial(0, AntMID);
+		C->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetGenerateOverlapEvents(false);
+		C->SetCanEverAffectNavigation(false);
+		C->SetRelativeLocationAndRotation(FVector(P.X, P.Y, Z), Rot);
+		C->RegisterComponent();
+		IdleAntParts.Add(C);
+		IdleAnts.Add({ Rot, Phase, Rate });
 		TallThings.Add({ P, AntFootprint, 6.f, TEXT("idle ant") });
 		AllThings.Add(TallThings.Last());
 	}
@@ -317,7 +355,7 @@ void ANestActor::RefreshGrowth()
 	}
 	const ULeaflineGameInstance* GI = GetGameInstance<ULeaflineGameInstance>();
 	const int32 Stage = GI ? GI->GetReachedMilestoneCount() : 0;
-	const int32 Brood = GI ? GI->GetUpgradeLevel(ELeaflineUpgrade::Brood) : 0;
+	const int32 Brood = NestGrowth::BroodFor(Tuning, GI);
 	BuildGrowth(Stage, NestGrowth::IdleAntsFor(Tuning, Brood));
 }
 
@@ -342,7 +380,7 @@ void ANestActor::UpdateGrowth(float DeltaTime)
 		{
 			const ULeaflineGameInstance* GI = GetGameInstance<ULeaflineGameInstance>();
 			const int32 Stage = GI ? GI->GetReachedMilestoneCount() : 0;
-			const int32 Ants = NestGrowth::IdleAntsFor(Tuning, GI ? GI->GetUpgradeLevel(ELeaflineUpgrade::Brood) : 0);
+			const int32 Ants = NestGrowth::IdleAntsFor(Tuning, NestGrowth::BroodFor(Tuning, GI));
 			// A milestone or a Brood level reached during a shift or the harvest shows from the recap on, not mid-day.
 			const bool bBusy = Phase == EDayPhase::Shift || Phase == EDayPhase::Harvest;
 			const bool bMoved = !GetActorLocation().Equals(ShownAt, 1.0);
@@ -352,16 +390,11 @@ void ANestActor::UpdateGrowth(float DeltaTime)
 	if (!bShownOn) return;
 
 	// The idle ants turn slowly, each at its own pace.
-	if (IdleAntPart && IdleAnts.Num() > 0)
+	for (int32 i = 0; i < IdleAnts.Num() && i < IdleAntParts.Num(); ++i)
 	{
-		for (int32 i = 0; i < IdleAnts.Num(); ++i)
-		{
-			const FIdleAnt& A = IdleAnts[i];
-			const float Yaw = 14.f * FMath::Sin(GrowthTime * A.Rate + A.Phase) + 5.f * FMath::Sin(GrowthTime * A.Rate * 2.7f + 2.f * A.Phase);
-			FTransform T = A.Base;
-			T.SetRotation(A.Base.GetRotation() * FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)));
-			IdleAntPart->UpdateInstanceTransform(i, T, false, i == IdleAnts.Num() - 1, true);
-		}
+		const FIdleAnt& A = IdleAnts[i];
+		const float Yaw = 14.f * FMath::Sin(GrowthTime * A.Rate + A.Phase) + 5.f * FMath::Sin(GrowthTime * A.Rate * 2.7f + 2.f * A.Phase);
+		if (IdleAntParts[i]) IdleAntParts[i]->SetRelativeRotation(A.Base * FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)));
 	}
 
 	// The route check: ants near the nest standing inside a tall added thing (they would pass through: nothing collides).

@@ -86,8 +86,9 @@ protected:
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> GrowthParts;
 
+	/** The idle ants: plain components like the workers' bodies (the ant materials are not set up for instancing). */
 	UPROPERTY()
-	TObjectPtr<UInstancedStaticMeshComponent> IdleAntPart;
+	TArray<TObjectPtr<UStaticMeshComponent>> IdleAntParts;
 
 	/** A tall added thing's footprint (nest local frame, cm), for the clearance checks. */
 	struct FTallThing
@@ -102,7 +103,7 @@ protected:
 	TArray<FTallThing> AllThings;
 	struct FIdleAnt
 	{
-		FTransform Base;
+		FQuat Base = FQuat::Identity;
 		float Phase = 0.f;
 		float Rate = 0.f;
 	};

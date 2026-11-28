@@ -33,9 +33,9 @@ views() { # t name
 	shot "$(awk "BEGIN{print $1+3.5}")" "$2-above"
 }
 # The nest screen: harvest, then confirm the recap.
-to_nest() { # t
+to_nest() { # t [hud]: hud toggles ShowHUD back on (the mound views hide it)
 	add "$1" "Leaf.NestGrowth look off"
-	add "$1" "ShowHUD"
+	[ "${2:-}" = hud ] && add "$1" "ShowHUD"
 	add "$(awk "BEGIN{print $1+0.5}")" "Leaf.Harvest"
 	add "$(awk "BEGIN{print $1+12}")" "Leaf.Hold cut 0.2"
 }
@@ -47,29 +47,26 @@ mound|off)
 	add 2.5 "Leaf.Milestones"
 	add 3 "Leaf.NestGrowth refresh"
 	views 3 m0
-	# Milestone 1 (20) and Brood 1.
+	# Milestone 1 (20) and Brood 1 (Leaf.Buy works only between days, so the idle ants follow BroodOverride here).
 	add 8 "Leaf.Give 30"
-	add 8.2 "Leaf.Buy 4"
+	add 8.2 "Leaf.Tune nest BroodOverride 1"
 	add 8.5 "Leaf.NestGrowth refresh"
 	views 9 m1
 	# Milestone 2 (190) and Brood 3.
 	add 14 "Leaf.Give 170"
-	add 14.2 "Leaf.Buy 4"
-	add 14.4 "Leaf.Buy 4"
+	add 14.2 "Leaf.Tune nest BroodOverride 3"
 	add 14.6 "Leaf.NestGrowth refresh"
 	views 15 m2
 	# Milestone 3 (335) and Brood 6 (the top level).
 	add 20 "Leaf.Give 1100"
-	add 20.2 "Leaf.Buy 4"
-	add 20.4 "Leaf.Buy 4"
-	add 20.6 "Leaf.Buy 4"
+	add 20.2 "Leaf.Tune nest BroodOverride 6"
 	add 20.8 "Leaf.NestGrowth refresh"
 	views 21 m3
 	add 26 "Leaf.NestGrowth check"
 	add 26.5 "Leaf.Upgrades"
 	T=29
 	if [ "$MODE" = off ]; then
-		to_nest 27
+		to_nest 27 hud
 		# Milestone 3 reached during the day: the end card comes first.
 		add 42 "Leaf.Hold cut 0.2"
 		shot 46 "screen"

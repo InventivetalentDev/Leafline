@@ -330,4 +330,7 @@ struct FNestGrowthTuning
 	/** Idle ants at the entrance: IdleAntsBase plus one per Brood level, at most IdleAntsMax. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsBase = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsMax = 9;
+	/** Shots only: -1 the colony's Brood level; 0..6 shows the idle ants for that level instead (Leaf.Buy works only
+	 *  between days). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 BroodOverride = -1;
 };
