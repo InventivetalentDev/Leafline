@@ -13,6 +13,7 @@ This file lists every player-facing string, grouped by screen, with the old text
 | The ant you play (three a day) | **worker** | | Unchanged ("Worker 2 of 3 sets out"). |
 | The automatic helpers (Brood) | **recruits** | "workers" in the idle row | The idle row counted recruits but called them workers. |
 | Your scent trail | **trail** | | Unchanged. |
+| A trail's colour, in order per day (trail 1 first, repeating; `FLineTuning::LineColors`) | **blue-green**, **pink**, **violet**, **blue**, **white** | "cyan", "magenta-pink", "ice white" (code comments) | 28 Nov, overseer: the plain names for any text that names a trail's colour (the flies row, hints). Each trail row starts with a filled swatch of its colour, so the row matches the ribbon on the bark. |
 | A trail that recruits work (internal: *line*) | **trail**, numbered in its colour: "Trail 2" | "Line 2" | The player sees a coloured trail on the bark. The game never explains "line". The number and colour still tie a row to its trail. |
 | The leaves around a cut (internal: *patch*) | **"these leaves"** (they are outlined on screen) | "patch", "Line 2 here" | The game never teaches "patch". |
 | A leaf's value multiplier (internal: *richness*) | **"each worth more"**, **"each worth much more"**, or nothing | "rich ×1.2" | See [Leaf value](#leaf-value). |
@@ -56,6 +57,7 @@ With the climb curve (`RichnessHeightScale` 40) value rises fast above the lowes
 |---|---|---|---|
 | `DrawDayInfo`, `DrawDayPanelIcons` | "Day 3: the old giant" | keep | |
 | same | worker states "1 Ready", "Out", "Returning", "Home", "Blown off" | keep | |
+| `DrawShiftTag` (new, O4, 28 Nov) | | the cycle key's icon (Tab / LB) and "shift", in a small tag right of the day panel, while a tap would switch ants (another scout out or walking home, or a prompt names one) | Owner's playtest: nothing showed that Tab shifts ants. Shown only when it does something. `Leaf.Tune day bShiftHints 0` hides it and the large prompt. |
 | same | "Hauled 3.0" | **removed** | It is `Stats.MassHauled`: everything hauled today, by workers and recruits. That is the same number as "+3.0 today" in the colony counter beside it. Two labels for one number read as two different things. |
 | `DrawCarry` (`Leaf.HudIcons 0`) | "Carrying 3.0" | "Carrying 3.0 ×1.6" (the multiplier smaller, pale yellow, only above ×1.0) | The owner's decision (14 Nov): weight as the large number, the leaf's value multiplier beside it, so "+4.8" on arrival is visibly 3.0 × 1.6. Beside rather than under the number, because the size bar sits right under it. |
 | `DrawCarry` | "Carrying: empty" | "Carrying nothing" | Plain sentence instead of `label: value`. |
@@ -136,6 +138,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Line 1" | "Trail 1" | See the glossary. |
+| a thin bar in the trail's colour left of the row, and the name tinted | a filled square in the trail's colour (edged in faint text colour) before "Trail 1" | 28 Nov, owner: "how do I know which trail is 1?" The tint alone was hard to match to the ribbon on the bark. Numbers unchanged. |
 | "Home 3   Lost 0" | keep | |
 | "5 left   rich ×1.2" | "5 pieces left" ("1 piece left", "Used up") | Counted as the bar is: pieces still on the leaves, including those recruits are on their way to cut. The old number left those out, so a trail could read "0 left" beside a half-full bar. Value is dropped here (see [Leaf value](#leaf-value)). |
 | "2 workers idle: lay a new line" | "2 recruits waiting for a new trail" ("1 recruit waiting…") | These are recruits, not workers. "Lay a new line" is jargon. |
@@ -147,14 +150,15 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Blown off! The fragment is lost" | "Blown off! The piece is lost" | One word per idea. The next prompt says the worker walks home. |
 | "Gripping. Hold on until the bird has passed" | keep | |
 | "Bird diving! Hold {Grip} to grip      {Drop}: drop your piece" | keep | |
-| "Walking home empty-handed.   {Cycle}: switch ant" | keep | |
+| "Walking home empty-handed.   {Cycle}: switch ant" | "Walking home empty-handed.   {Cycle}: shift to another ant" | O4, 28 Nov: the owner's word for it is "shift"; one verb for Tab everywhere. |
 | "Gripping. Release {Grip} when the gust passes" | keep | |
 | "Gust! You are sheltered here" (also shown while the gust is still coming) | "Gust coming: you're sheltered here" before the gust, "Gust! You're sheltered here" during it | It said "Gust!" before the gust arrived (seen in the 720p shots). The contraction matches the wind panel. |
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
 | The four gust prompts above, shown to any ant in a gust | shown only while the controlled ant carries a piece or is cutting one | Playtest (15 Nov): "Gust popup comes even though I don't carry a leaf = no reason to grip". Without a piece the wind panel's warning stays; "Gripping. Release {Grip} when the gust passes" still shows if you grip anyway. |
 | (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
-| "Heading home on the trail.   {Cycle}: switch ant" | keep | |
+| "Heading home on the trail.   {Cycle}: switch ant" | "Heading home on the trail.   {Cycle}: shift to another ant" | O4: one verb. |
+| (new, O4, 28 Nov) once per save, the first time the cycle key would switch ants while the ant walks or rides away from the nest | "{Cycle}: shift to another ant", the large prompt (hero size, accent colour, like the ride prompt), 7 s or until the player shifts | Owner's playtest: "There's no UI to indicate Tab = shift ants." Not at the nest, where the large ride prompt has its moment. Below the urgent prompts (falls, the bird, flies, gusts, gripping, cutting). |
 | "Release to finish the cut" | keep | |
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
@@ -170,7 +174,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Climb the trunk: the leaves start about 26 m up" | keep | |
-| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | keep | Trail 1 is cyan, so this stays true. |
+| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | "... on the blue-green trail to ride it up" (both versions of the hint) | 28 Nov: the trail colours' plain names (glossary); trail 1 is blue-green. |
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up" | A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
@@ -233,6 +237,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 |---|---|---|
 | "Leafline", "You are a leafcutter ant on an enormous tree.", "Cut a piece of leaf, send the worker home along your scent trail, and take over the next one." | keep | |
 | "{Cut} cut (hold)      {Send} send home      {Follow} follow a trail (hold)" | "{Cut} cut (hold)      {Send} send home      {Follow} ride a trail (hold)" | One verb. |
+| "{Grip} grip in a gust (hold)      {Cycle} switch ant (tap), wind map (hold)" | "... {Cycle} shift ants (tap), wind map (hold)" | O4: one verb for Tab. |
 | other control lines | keep | |
 | "Press E or click to continue: day 3" | "Press E or click to start day 3" | The colon read like a log line. A day quit midway restarts at dawn, so "start" is true. |
 | "Press E or click to begin", "{Back}: credits" | keep | |
@@ -278,6 +283,7 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 | Controls | "grip in a gust or a dive (hold)" | "grip in a gust or a bird dive (hold)" | "A dive" alone is unclear. |
 | Controls | "Showing the pad. A key or the mouse shows the keyboard." | "Showing the controller. Press a key to show the keyboard." | "Controller" is the usual word. Instruction first. |
 | Controls | "Showing keyboard and mouse. A pad button shows the pad." | "Showing keyboard and mouse. Press a controller button to show the controller." | |
+| Controls | "switch ant (tap), wind map (hold)" | "shift ants (tap), wind map (hold)" | O4: one verb for Tab (the title screen's list too). |
 | Controls | other rows | keep | |
 | Credits page | "Credits", "Back", "{Choose}: scroll      {Back}: back" | keep | |
 

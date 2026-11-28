@@ -198,6 +198,14 @@ struct FDayTuning
 	/** The first time a later scout (not the day's first) stands at the nest with a trail in reach, the ride prompt
 	 *  shows large, once per save (P6, 28 Nov). False: the ride prompt always shows at its usual size. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bBigRidePrompt = true;
+	/** O4 (owner's playtest, 28 Nov): the Tab / LB icon and "shift" beside the worker pips whenever the cycle key would
+	 *  switch ants (ADayDirector::CanCycleWorker), and once per save, the first time it does away from the nest, the large
+	 *  prompt "{Cycle}: shift to another ant". False: neither. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftHints = true;
+	/** O6 (owner's playtest, 28 Nov): in the harvest and the walk-home fast-forward the cycle key steps through the ants
+	 *  still out (scouts walking home, then one recruit per live line) before the trail views; a scout reached this way
+	 *  can be taken over (bShiftToReturning). False: the old cycle (the nest and the trails only). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bHarvestCycleAnts = true;
 	/** Ground distance from the nest that counts as home (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestRadius = 220.f;
 	/** Sun pitch (degrees below horizon) for the first and last shift of a day. */

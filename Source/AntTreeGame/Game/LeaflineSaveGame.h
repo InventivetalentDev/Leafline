@@ -30,6 +30,8 @@ public:
 	UPROPERTY(SaveGame) bool bEndCardSeen = false;
 	/** Set once a later scout at the nest has been shown the large ride prompt (once per save; FDayTuning::bBigRidePrompt). */
 	UPROPERTY(SaveGame) bool bRidePromptSeen = false;
+	/** Set once the large shift prompt has shown (once per save; FDayTuning::bShiftHints). */
+	UPROPERTY(SaveGame) bool bShiftPromptSeen = false;
 	/** Set once a cut has read amber with R1's hint shown (once per save; FCleanCutTuning::bRouteAmberHint). */
 	UPROPERTY(SaveGame) bool bAmberHintSeen = false;
 	/** How many cuts have shown R1's tint hint (two per save; FCleanCutTuning::bRouteTintHint). */

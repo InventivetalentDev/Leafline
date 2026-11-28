@@ -201,6 +201,8 @@ public:
 	/** Harvest camera: 0 = at the nest looking up the trunk, k = the patch end of the k-th live line. Tab steps. */
 	void CycleHarvestView();
 	int32 GetHarvestView() const { return HarvestView; }
+	/** O4: the cycle key would switch ants now (CycleWorker would shift to another scout, or to the one a prompt names). */
+	bool CanCycleWorker() const;
 	/** Debug (Leaf.Harvest): end every shift now and go straight to the harvest. */
 	void ForceHarvest();
 	/** Debug: the scout under control if it is out, else the next one called out at once (no pause). */

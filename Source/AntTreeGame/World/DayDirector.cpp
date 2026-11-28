@@ -1053,6 +1053,19 @@ void ADayDirector::CycleWorker()
 	}
 }
 
+bool ADayDirector::CanCycleWorker() const
+{
+	// Mirrors CycleWorker in a shift.
+	if (Phase != EDayPhase::Shift || Roster.Num() == 0 || !Player.IsValid()) return false;
+	if (GetBirdPromptWorker() != INDEX_NONE || GetFliesPromptWorker() != INDEX_NONE) return true;
+	for (int32 i = 0; i < Roster.Num(); ++i)
+	{
+		const FWorker& W = Roster[i];
+		if ((W.State == EWorkerState::Out || W.State == EWorkerState::Returning) && W.Pawn.IsValid() && i != Current) return true;
+	}
+	return false;
+}
+
 void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt, bool bForFlies)
 {
 	if (!Roster.IsValidIndex(Index) || !Player.IsValid()) return;
