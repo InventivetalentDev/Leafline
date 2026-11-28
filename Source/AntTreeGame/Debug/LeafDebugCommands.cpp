@@ -35,6 +35,11 @@ namespace LeafDebug
 	float HoldFollow = 0.f;
 	float HoldCycle = 0.f;
 	float CutStopAt = -1.f;
+	int32 CutTestPhys = -1;
+	int32 CutTestNoFocusFrames = 0;
+	bool bCutTestActive = false;
+	int32 CutTestRequest = 0;
+	float CutTestHold = 0.6f;
 	int32 ForcePadIcons = -1;
 	bool bInputViz = false;
 	TArray<FString> InputVizLines;
@@ -271,6 +276,17 @@ namespace
 			else if (Args[0].Equals(TEXT("follow"), ESearchCase::IgnoreCase)) LeafDebug::HoldFollow = Seconds;
 			else if (Args[0].Equals(TEXT("cycle"), ESearchCase::IgnoreCase)) LeafDebug::HoldCycle = Seconds;
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.Hold %s %.1f s"), *Args[0], Seconds);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdCutInputTest(
+		TEXT("Leaf.CutInputTest"),
+		TEXT("Leaf.CutInputTest <lost|stall|focus|tap|all> [hold seconds]: O7's scripted cut input test, with the ant beside a leaf (Leaf.GoLeaf). Presses the mouse button as a device event, holds, then: lost = a 200 ms stall on the release frame and the release event never arrives (the poll must end the cut); stall = the release arrives during that stall; focus = simulated focus loss mid-cut; tap = press and release in one frame (must start a cut). Logs PASS or FAIL with the size held and the piece."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
+		{
+			const FString M = Args.Num() ? Args[0].ToLower() : FString(TEXT("all"));
+			LeafDebug::CutTestRequest = M == TEXT("lost") ? 1 : M == TEXT("stall") ? 2 : M == TEXT("focus") ? 3 : M == TEXT("tap") ? 4 : 5;
+			LeafDebug::CutTestHold = Args.Num() > 1 ? FMath::Max(0.1f, FCString::Atof(*Args[1])) : 0.6f;
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutInputTest %s, hold %.2f s"), *M, LeafDebug::CutTestHold);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdQuitAfter(

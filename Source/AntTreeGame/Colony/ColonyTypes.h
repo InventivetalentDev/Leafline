@@ -162,6 +162,18 @@ struct FCleanCutTuning
 	 *  stands and the bark's normals this far round it (RouteRisk's CorridorFacing). 3: at 1 the strict corridor monitor
 	 *  caught recruits meeting more than their line's judgement on seed 1112; at 3 it stays silent (docs/tech.md). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") float RouteCorridor = 3.f;
+	/** P2/R1 (Game Off, O7): the cut arc's short-route search runs a few ms a frame (within R1's 4 ms budget) instead of up
+	 *  to 60 ms in the cut's first frame; it runs to the end over frames, and a route cut short by P2's 60 ms limit is not
+	 *  reused by it. Until it is done the trail is not tinted, and with amber on the label reads "...". Off: the whole search in
+	 *  the first frame, as before. Leaf.Tune cut bRouteSearchSliced 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteSearchSliced = true;
+	/** O7 (Game Off): the cut button is read from the device every frame (Windows: the mouse button's and E's physical state;
+	 *  the pad from its polled state), so a release the engine missed still ends the cut, at the size held, and the stuck key
+	 *  is released. Off: the engine's key state alone, as before. Leaf.Tune cut bCutPollButtons 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutPollButtons = true;
+	/** O7: losing the window's focus (alt-tab) or pausing ends a cut at the size held, and the button counts again only once
+	 *  let go. Off: as before. Leaf.Tune cut bCutEndOnFocusLoss 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutEndOnFocusLoss = true;
 };
 
 /** Day structure numbers. */

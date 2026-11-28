@@ -1263,6 +1263,8 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	const bool bAmber = !RouteDir || RouteDir->CleanCut.bRouteRiskAmber;
 	auto RouteColor = [&](const RouteRisk::FJudgement& J)
 	{
+		// P2/R1: with amber a piece over R 1 waits for the route search ("..."); neutral until then.
+		if (J.bSearching && bAmber && J.Ratio >= 1.f) return Style.Muted;
 		return J.Label == RouteRisk::ELabel::TooBig ? Style.CutDanger
 			: (J.Label == RouteRisk::ELabel::ThisTrail ? (bAmber ? Style.Warning : Style.CutDanger) : Style.CutSafe);
 	};

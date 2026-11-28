@@ -25,6 +25,7 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 
 /** A ride needs this much trail (cm) ahead of where it would start (P6): at a trail's very end there is nothing to ride. */
 static constexpr float RideMinLeft = 50.f;
@@ -730,8 +731,9 @@ bool AAntPawn::ShouldRecordPoint(const FVector& P, const FVector& N, const FVect
 	return bTurns && D2 >= 1.0 && FVector::DotProduct(N.GetSafeNormal(), LastN.GetSafeNormal()) < FMath::Cos(FMath::DegreesToRadians(TurnDegrees));
 }
 
-void AAntPawn::SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld)
+void AAntPawn::SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld, const TCHAR* CutUpWhy)
 {
+	if (!bInCutHeld) CutEndWhy = CutUpWhy;
 	bCutHeld = bInCutHeld;
 	bFollowHeld = bInFollowHeld;
 	bGripHeld = bInGripHeld;
@@ -749,6 +751,7 @@ void AAntPawn::UnPossessed()
 {
 	Super::UnPossessed();
 	bCutHeld = false;
+	CutEndWhy = TEXT("the player shifted to another ant");
 	bFollowHeld = false;
 	bGripHeld = false;
 	LeafSound::Stop(GripLoop);
@@ -917,8 +920,60 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 	}
 }
 
+namespace
+{
+	/** P2/R1 frame test (Leaf.FrameLog 1): the wall time of the frames round a player's cut start. */
+	struct FCutFrameLog
+	{
+		bool bOn = false;
+		double Before = 0.0;
+		/** The last ten whole frames before the cut (ms), kept while Leaf.FrameLog is on. */
+		double Ring[10] = {};
+		int32 RingN = 0;
+		TArray<double> Ms;
+		TArray<double> R1Ms;   // R1's own work in each of those frames (the label, the arc's steps, the tint, the search)
+		FString Who;
+	};
+	FCutFrameLog GCutFrames;
+	bool CutFrameLogWanted()
+	{
+		static IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("Leaf.FrameLog"));
+		return Var && Var->GetInt() != 0;
+	}
+	void FlushCutFrameLog()
+	{
+		FCutFrameLog& L = GCutFrames;
+		if (!L.bOn) return;
+		L.bOn = false;
+		double Worst = 0.0;
+		int32 WorstK = 0;
+		FString List, R1List;
+		for (int32 k = 0; k < L.Ms.Num(); ++k)
+		{
+			if (L.Ms[k] > Worst) { Worst = L.Ms[k]; WorstK = k + 1; }
+			List += FString::Printf(TEXT("%s%.1f"), k ? TEXT(" ") : TEXT(""), L.Ms[k]);
+			if (L.R1Ms.IsValidIndex(k)) R1List += FString::Printf(TEXT("%s%.1f"), k ? TEXT(" ") : TEXT(""), L.R1Ms[k]);
+		}
+		List += FString::Printf(TEXT("; R1's work in them (ms): %s"), *R1List);
+		UE_LOG(LogLeafline, Log, TEXT("Cut frames: %s: the ten frames before the cut median %.1f ms; the cut's first %d frames: worst %.1f ms (frame %d, %.1f ms above that median): %s"),
+			*L.Who, L.Before, L.Ms.Num(), Worst, WorstK, Worst - L.Before, *List);
+	}
+}
+
 void AAntPawn::UpdateCutting(float Dt)
 {
+	// P2/R1 frame test: FApp::GetDeltaTime here is the last whole frame's wall time (frame 1: the cut's first frame).
+	if (!GCutFrames.bOn && IsPlayerControlled() && CutFrameLogWanted())
+	{
+		GCutFrames.Ring[GCutFrames.RingN++ % 10] = FApp::GetDeltaTime() * 1000.0;
+	}
+	if (GCutFrames.bOn && GCutFrames.Who == GetName())
+	{
+		GCutFrames.Ms.Add(FApp::GetDeltaTime() * 1000.0);
+		// The cache's budget is per frame (GFrameCounter); last frame's total is still in it here.
+		GCutFrames.R1Ms.Add(RouteCache.BudgetFrame + 1 == GFrameCounter ? RouteCache.BudgetUsedMs : 0.0);
+		if (GCutFrames.Ms.Num() >= 40 || CuttingLeaf == INDEX_NONE) FlushCutFrameLog();
+	}
 	ATreeActor* Tree = GetTree();
 	if (!Tree)
 	{
@@ -928,8 +983,49 @@ void AAntPawn::UpdateCutting(float Dt)
 	if (CuttingLeaf == INDEX_NONE)
 	{
 		const bool bPressed = bCutHeld && !bPrevCutHeld;
+		if (bPressed && IsPlayerControlled() && !bAutoCut)
+		{
+			// O7: why a press starts no cut, for the log (Tools/cut_presses.sh counts them).
+			const TCHAR* Why = nullptr;
+			FString Detail;
+			if (IsCarrying()) Why = TEXT("carrying a piece");
+			else if (Movement->GetState() != EAntState::Walking) { Why = TEXT("the ant is not walking"); Detail = UEnum::GetValueAsString(Movement->GetState()); }
+			else if (LeafInReach == INDEX_NONE)
+			{
+				const int32 Near = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach * 3.f);
+				Why = Near != INDEX_NONE ? TEXT("a leaf just out of reach (within 3x the reach)") : TEXT("no leaf near");
+			}
+			bCutPressRefused = Why != nullptr;
+			if (Why)
+			{
+				UE_LOG(LogLeafline, Log, TEXT("%s: cut press refused: %s%s%s"), *GetName(), Why, Detail.IsEmpty() ? TEXT("") : TEXT(" "), *Detail);
+			}
+		}
+		else if (!bCutHeld)
+		{
+			bCutPressRefused = false;
+		}
+		else if (bCutPressRefused && LeafInReach != INDEX_NONE && !IsCarrying() && Movement->GetState() == EAntState::Walking)
+		{
+			bCutPressRefused = false;
+			UE_LOG(LogLeafline, Log, TEXT("%s: cut button held into reach of leaf %d: no cut (a cut starts only on a press)"), *GetName(), LeafInReach);
+		}
 		if (bPressed && LeafInReach != INDEX_NONE && !IsCarrying() && Movement->GetState() == EAntState::Walking)
 		{
+			CutStartTime = FPlatformTime::Seconds();
+			CutEndWhy = nullptr;
+			if (CutFrameLogWanted() && IsPlayerControlled())
+			{
+				FlushCutFrameLog();
+				GCutFrames.bOn = true;
+				TArray<double> Last(GCutFrames.Ring, FMath::Min(GCutFrames.RingN, 10));
+				Last.Sort();
+				GCutFrames.Before = Last.Num() ? Last[Last.Num() / 2] : 0.0;
+				GCutFrames.RingN = 0;
+				GCutFrames.Ms.Reset();
+				GCutFrames.R1Ms.Reset();
+				GCutFrames.Who = GetName();
+			}
 			CuttingLeaf = LeafInReach;
 			CutSize = 0.f;
 			CutCap = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
@@ -964,9 +1060,19 @@ void AAntPawn::UpdateCutting(float Dt)
 	}
 	else
 	{
+		if (!CutEndWhy && !IsPlayerControlled()) CutEndWhy = TEXT("no longer the controlled ant");
 		FinishCut();
 	}
 	bPrevCutHeld = bCutHeld;
+}
+
+void AAntPawn::EndCutNow(const TCHAR* Why)
+{
+	if (CuttingLeaf == INDEX_NONE || bAutoCut) return;
+	bCutHeld = false;
+	bPrevCutHeld = true; // a button still held needs a new press to cut again
+	CutEndWhy = Why;
+	FinishCut();
 }
 
 float AAntPawn::MandiblesLevel01() const
@@ -1164,6 +1270,14 @@ void AAntPawn::FinishCut()
 	const float CapNow = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
 	if (bAutoCut && CapNow < CutSize - 0.001f) CutSize = 0.f;
 	CutSize = FMath::Min(CutSize, CapNow);
+	if (!bAutoCut && !bRecruit)
+	{
+		// O7: every player cut's end and its reason.
+		UE_LOG(LogLeafline, Log, TEXT("%s: cut ends at size %.3f (cap %.2f) after %.2f s: %s%s"), *GetName(), CutSize, CutCap,
+			FPlatformTime::Seconds() - CutStartTime, CutEndWhy ? CutEndWhy : TEXT("button let go"),
+			CutSize < Cut.MinSize ? TEXT(" (below the minimum size: nothing cut)") : TEXT(""));
+	}
+	CutEndWhy = nullptr;
 	if (CutSize < Cut.MinSize || !TakeBite(CuttingLeaf, CutSize, FMath::Min(CapNow, CutCap), true))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: cut cancelled at size %.2f"), *GetName(), CutSize);

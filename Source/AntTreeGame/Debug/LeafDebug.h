@@ -22,6 +22,15 @@ namespace LeafDebug
 	extern float HoldCycle;
 	/** The player's cut stops growing at this size while held (Leaf.RouteWalk; below 0: grows to the cap as usual). */
 	extern float CutStopAt;
+	/** O7 tests (Leaf.CutInputTest): the cut button's polled device state (-1 the real device, 0 up, 1 down), frames of
+	 *  simulated focus loss, and whether a test drives the input (then the window's own focus is not needed). */
+	extern int32 CutTestPhys;
+	extern int32 CutTestNoFocusFrames;
+	extern bool bCutTestActive;
+	/** Leaf.CutInputTest's request: 0 none, 1 lost (a missed release after a 200 ms stall), 2 stall (the release arrives
+	 *  in a 200 ms stall), 3 focus, 4 tap, 5 all four in turn; hold seconds. */
+	extern int32 CutTestRequest;
+	extern float CutTestHold;
 	/** Prompt icons: -1 follow the device in use, 0 always keyboard and mouse, 1 always pad (Leaf.PadIcons). */
 	extern int32 ForcePadIcons;
 	/** Input view: where each direction would take the ant, the rule in charge, and the control trace in the log (Leaf.InputViz, F3). */

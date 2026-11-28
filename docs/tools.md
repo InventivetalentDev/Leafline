@@ -42,6 +42,10 @@ py -3 Tools/strip_image_metadata.py --check      # list what would be removed, c
 - It doesn't rename files. Pixel filenames like `PXL_20261112_081150350.jpg` still show the date and time each photo was taken.
 - Exit codes: 0 = OK, 1 = `--check` found metadata, 2 = error or unsupported file.
 
+## o7_frames.sh and cut_presses.sh
+
+`Tools/o7_frames.sh [laps]` (O7, the P2/R1 frame test): a fresh colony, `Leaf.FrameLog 1`, and three long wandering walks (`Leaf.TestWander 130|60|100 0.5 7 <laps> hold`), each held as a real cut to size 0.5; prints each cut's `Cut frames:` line (the median of the ten frames before the cut and the cut's first 40 frames) and the arc's route line (the search's frames and times). `SLICED=0` runs it with `bRouteSearchSliced` off. Log copied to `Saved/Logs/O7Frames-l<laps>-s<0|1>.log`. `Tools/cut_presses.sh <log>...` counts the cut button's presses, refusals by reason and cut endings by reason in any game log (the owner's play log too).
+
 ## line_test.sh
 
 `Tools/line_test.sh <scenario>` runs one unattended day (or twenty) of the line from the editor binaries, in its own save slot (`-LeafSlot=LineTest`), and prints the day summaries from the log. The editor must be closed (runs go through the Unreal lock). Scenarios: `smoke`, `watch` / `skip` and `windwatch` / `windskip` (a watched versus a skipped harvest of the same day; use `DAYN=2` for losses), `lines1` / `lines3`, `exposed` / `sheltered` / `small`, `dry` (a patch runs dry while scouts wait), `shots` (HUD screenshots into `Saved/RefShots/line-shots-*.png`), `perfbase` / `perfpool` / `perfharvest` (frame times with the CSV profiler), `migrate` (loads `Saved/SaveGames/LineTestV1.sav`), `auto` (twenty days with `Leaf.AutoPlay`). Environment: `SEED`, `POOL`, `DAYN`. Logs: `Saved/Logs/LineTest-<scenario>.log`.

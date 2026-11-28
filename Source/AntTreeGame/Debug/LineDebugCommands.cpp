@@ -1168,6 +1168,9 @@ namespace
 			const float Size = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.5f;
 			const int32 Seed = Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 7;
 			const int32 Laps = Args.Num() > 3 ? FMath::Clamp(FCString::Atoi(*Args[3]), 1, 10) : 1;
+			// P2/R1's frame test: "hold" stands the scout at the leaf and holds the cut (the arc and its search run, as in play)
+			// up to size; Leaf.RouteWalk stop lets go, Leaf.SendHome sends it.
+			const bool bHold = Args.Num() > 4 && Args[4].Equals(TEXT("hold"), ESearchCase::IgnoreCase);
 			ADayDirector* D = ADayDirector::Get(World);
 			ATreeActor* Tree = ATreeActor::Get(World);
 			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
@@ -1235,6 +1238,28 @@ namespace
 				Ant->GetWorkerIndex(), Best, (Leaves.Get(Best).Base.Z - NestLoc.Z) / 100.0, FVector::Dist(Leaves.Get(Best).Base, NestLoc) / 100.0,
 				WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0, Laps,
 				Parts.X, Parts.Y, Parts.Z, Parts.W, Wander.Num());
+			if (bHold)
+			{
+				if (ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()))
+				{
+					if (PC->GetAntCamera()) PC->GetAntCamera()->SetTarget(PC->GetAnt(), false);
+				}
+				// The walk was laid at once: judge its points now, as play judges them while the scout lays them, so the cut's
+				// first frame holds only what play has there (the route search).
+				if (const AWindSystem* W = AWindSystem::Get(World))
+				{
+					const double J0 = FPlatformTime::Seconds();
+					const bool bJ = RouteRisk::AreJunctionsOn();
+					RouteRisk::SetJunctions(D->CleanCut.bRouteRiskJunctions && D->CleanCut.bRouteRiskAmber);
+					RouteRisk::GetPath(*D->GetTrails(), Ant->GetPathIndex(), *W, Tree, D->CleanCut.RouteCorridor);
+					RouteRisk::SetJunctions(bJ);
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: the walk's points judged before the cut (%.0f ms)"), (FPlatformTime::Seconds() - J0) * 1000.0);
+				}
+				// The cut starts with Leaf.Hold cut, a frame or more later: this frame is long (the walk was built in it).
+				LeafDebug::CutStopAt = Size;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: at leaf %d, ready to hold the cut to size %.2f (Leaf.Hold cut)"), Best, Size);
+				return;
+			}
 			if (!Ant->DebugCutLeaf(Best, Size))
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: could not cut leaf %d"), Best);

@@ -791,7 +791,12 @@ namespace RouteRisk
 		// scout's trail grows). The scout's own walk is judged as it was laid; only new points cost anything here.
 		auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); };
 		const int32 OwnPointsNow = Trails && OwnPath >= 0 && OwnPath < Trails->NumPaths() ? Trails->GetPoints(OwnPath).Num() : 0;
-		if (Trails && (!Cache.bRouteBuilt || Cache.RouteOwnPoints != OwnPointsNow || !Cache.OwnLast.Equals(OwnLast, 0.01)))
+		// P2/R1: a sliced search not done yet gets one slice a frame, whichever call comes first (the arc's 24 steps, the label,
+		// the tint); the others this frame see it pending.
+		const bool bWasPending = Cache.bRoutePending;
+		const bool bNewInputs = !Cache.bRouteBuilt || Cache.RouteOwnPoints != OwnPointsNow || !Cache.OwnLast.Equals(OwnLast, 0.01);
+		if (bNewInputs) Cache.bRoutePending = false;
+		if (Trails && (bNewInputs || (Cache.bRoutePending && Cache.SearchFrame != GFrameCounter)))
 		{
 			const double BuildT0 = FPlatformTime::Seconds();
 			double SearchMs = 0.0;
@@ -820,8 +825,19 @@ namespace RouteRisk
 				FShortRouteRules Rules;
 				Rules.Reach = D->Tuning.ShortcutReach;
 				Rules.Detour = D->Tuning.ShortcutDetour;
-				Trails->BuildShortRoute(From, N, OwnPath, *Tree, Rules, Cache.Route);
+				// P2/R1: within the frame's budget (what this frame's R1 work has left, at least 0.5 ms), over as many frames as
+				// it takes; AutoPlay's and the debug cuts (no budget) search at once, as before.
+				if (BudgetMs > 0.0 && D->CleanCut.bRouteSearchSliced)
+				{
+					const double Used = Cache.BudgetUsedMs + (SearchT0 - CallT0) * 1000.0;
+					Rules.SliceMs = (float)FMath::Max(0.5, BudgetMs - Used);
+				}
+				FShortRouteStats RS;
+				Trails->BuildShortRoute(From, N, OwnPath, *Tree, Rules, Cache.Route, &RS);
 				SearchMs = (FPlatformTime::Seconds() - SearchT0) * 1000.0;
+				Cache.bRoutePending = RS.bPending;
+				Cache.SearchFrame = GFrameCounter;
+				Cache.SearchFrames = Rules.SliceMs > 0.f ? FMath::Max(RS.Frames, 1) : 1;
 				Cache.RoutePath = OwnPath;
 				Cache.RouteStart = OwnPointsNow - 1;
 				// The cut spot is the walk's last point since the cut started, so the line (AddLine, from the same spot on the same
@@ -842,8 +858,34 @@ namespace RouteRisk
 			Cache.RouteDone = 0;
 			Cache.RoutePrevK = INDEX_NONE;
 			Cache.EvalMs = 0.0;
-			Cache.BuildMs = (FPlatformTime::Seconds() - BuildT0) * 1000.0;
-			Cache.SearchMs = SearchMs;
+			// The first frame's build (the log's "route build ... in its first frame"); a sliced search's later slices add to
+			// its whole time and worst slice.
+			if (!bWasPending || bNewInputs)
+			{
+				Cache.BuildMs = (FPlatformTime::Seconds() - BuildT0) * 1000.0;
+				Cache.SearchMs = SearchMs;
+				Cache.SearchTotalMs = SearchMs;
+				Cache.SearchWorstMs = SearchMs;
+			}
+			else
+			{
+				Cache.SearchTotalMs += SearchMs;
+				Cache.SearchWorstMs = FMath::Max(Cache.SearchWorstMs, SearchMs);
+			}
+		}
+		if (Cache.bRoutePending)
+		{
+			// No route yet: the strict label by R alone (exact with amber off, the default), no place, no tint.
+			J.Leaf = Leaf;
+			J.Size = Size;
+			J.bProvisional = true;
+			J.bSearching = true;
+			J.TrailMax = 0.f;
+			J.RouteRatio = J.Ratio;
+			J.Label = J.Ratio < 1.f ? ELabel::AnyGust : ELabel::TooBig;
+			J.bValid = true;
+			Cache.BudgetUsedMs += (FPlatformTime::Seconds() - CallT0) * 1000.0;
+			return J;
 		}
 		if (Cache.Route.Num() >= 2 && (Cache.RouteDone < Cache.Route.Num() || Cache.NearDone < Cache.NearList.Num()))
 		{
@@ -852,8 +894,16 @@ namespace RouteRisk
 			const double Spent0 = Cache.BudgetUsedMs + (EvalT0 - CallT0) * 1000.0;
 			auto OverBudget = [&]() { return BudgetMs > 0.0 && Spent0 + (FPlatformTime::Seconds() - EvalT0) * 1000.0 >= BudgetMs; };
 			bool bOver = false;
+			// P2/R1 (bRouteSearchSliced): the budget is checked before each point too, so a call that comes after the frame's
+			// budget is spent (the arc's 24 steps) judges nothing more this frame instead of one point each.
+			const bool bStrictBudget = D && D->CleanCut.bRouteSearchSliced;
 			while (Cache.RouteDone < Cache.Route.Num())
 			{
+				if (bStrictBudget && OverBudget())
+				{
+					bOver = true;
+					break;
+				}
 				const int32 I = Cache.RouteDone;
 				int32 K = INDEX_NONE;
 				const float V = EvalRoutePoint(*Wind, Tree, Cache.Route, I, Corridor, OwnPE, Cache.OnWalk, Cache.RoutePrev, Cache.RoutePrevK, K);
@@ -894,8 +944,8 @@ namespace RouteRisk
 			{
 				int32 ZonePts = 0, ZoneLee = 0;
 				TakeJunctionCounts(ZonePts, ZoneLee);
-				UE_LOG(LogLeafline, Log, TEXT("Route risk: the arc's route judged (route build %.1f ms in its first frame: P2's route %.1f ms, the walk's points not judged yet %.1f ms (none in play, judged as laid); then points %.1f ms%s; %d route points, %d walk points judged as laid, corridor %.0f cm; since the last report %d points could not be stood on, %d points or samples fell in junction zones, %d of them out of the band's reach)"),
-					Cache.BuildMs, Cache.SearchMs, Cache.WalkMs, Cache.EvalMs, BudgetMs > 0.0 ? TEXT(" over frames, within the budget") : TEXT(" at once"), Cache.Route.Num(),
+				UE_LOG(LogLeafline, Log, TEXT("Route risk: the arc's route judged (route build %.1f ms in its first frame: P2's route %.1f ms (search over %d frames, %.1f ms in all, worst frame %.1f ms), the walk's points not judged yet %.1f ms (none in play, judged as laid); then points %.1f ms%s; %d route points, %d walk points judged as laid, corridor %.0f cm; since the last report %d points could not be stood on, %d points or samples fell in junction zones, %d of them out of the band's reach)"),
+					Cache.BuildMs, Cache.SearchMs, Cache.SearchFrames, Cache.SearchTotalMs, Cache.SearchWorstMs, Cache.WalkMs, Cache.EvalMs, BudgetMs > 0.0 ? TEXT(" over frames, within the budget") : TEXT(" at once"), Cache.Route.Num(),
 					OwnPE ? OwnPE->Num() : 0, Corridor, TakeStandFailures(), ZonePts, ZoneLee);
 			}
 		}
@@ -1029,7 +1079,10 @@ namespace RouteRisk
 		// Fallback (a): green only when R < 1, red otherwise; these values are the estimate's, and they only place and tint.
 		if (!GAmber) J.Label = J.Ratio < 1.f ? ELabel::AnyGust : ELabel::TooBig;
 		// A place and a tint only where a stretch is at or over the limit (red without one: no place, no tint).
-		if (J.Label == ELabel::TooBig && J.RouteRatio >= 1.f)
+		// P2/R1 (bRouteSearchSliced): the arc's steps (quantised) need the label's colour only; their place and tint, a walk
+		// over the whole route each, are left out.
+		const bool bColourOnly = bQuantised && D && D->CleanCut.bRouteSearchSliced;
+		if (J.Label == ELabel::TooBig && J.RouteRatio >= 1.f && !bColourOnly)
 		{
 			J.Where = J.TrailMax >= J.LeafMax ? WhereAt(Tree, J.TrailWorstPos) : EWhere::Leaves;
 			const float NeedR = 1.f / FMath::Max(J.Ratio, 1e-3f);
@@ -1150,6 +1203,8 @@ namespace RouteRisk
 			if (J.Label == ELabel::None) return FString();
 			return TEXT("Too big for a gust");
 		}
+		// P2/R1: with amber the label needs the route; until the search is done, no label (never a wrong one).
+		if (J.bSearching) return TEXT("...");
 		switch (J.Label)
 		{
 		case ELabel::AnyGust: return TEXT("Safe in any gust");

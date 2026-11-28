@@ -224,7 +224,9 @@ public:
 	static void AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out);
 
 	/** Held buttons, fed by the controller every frame while possessed. */
-	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld);
+	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld, const TCHAR* CutUpWhy = nullptr);
+	/** O7: ends the player's cut now at the size held (focus loss, pause), logging why. */
+	void EndCutNow(const TCHAR* Why);
 
 	// Cutting and carrying.
 	bool IsCutting() const { return CuttingLeaf != INDEX_NONE; }
@@ -427,6 +429,11 @@ private:
 	int32 RideRecSerial = -1;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
+	/** O7: why the cut button went up (from the controller; a static string), when the cut started (real time), and whether
+	 *  the press of the current hold was refused (for the "held into reach" log). */
+	const TCHAR* CutEndWhy = nullptr;
+	double CutStartTime = 0.0;
+	bool bCutPressRefused = false;
 	bool bFollowHeld = false;
 	bool bGripHeld = false;
 	float WindCheckTimer = 0.f;
