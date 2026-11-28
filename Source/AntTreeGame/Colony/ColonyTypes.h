@@ -143,12 +143,23 @@ struct FDayTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") int32 WorkersPerDay = 3;
 	/** Path sample spacing (cm): half an ant length. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float PathSpacing = 10.f;
+	/** Recording by turn (Game Off, the third Codex re-review of P2): a worker's trail also gets a point wherever the bark
+	 *  under it has turned more than RecordTurnDegrees since the last point (at least 1 cm on), not only every PathSpacing,
+	 *  so no recorded step spans a thin twig. (Circling a 4 cm twig, points 10 cm apart can lie on opposite sides of it, and
+	 *  a recruit following that step can be put through it.) And a recorded step that would come within 0.25 cm of the wood
+	 *  is laid in pieces with their middles projected onto the bark (AAntPawn::AppendSteppedPoints): the recording samples
+	 *  once a frame, so a long frame, or a fast ride, can carry the ant round a thin twig between two samples. Off: a
+	 *  point every PathSpacing only, as before. Not part of short routes: every trail is recorded this way.
+	 *  Leaf.Tune day bRecordTurns 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bRecordTurns = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RecordTurnDegrees = 30.f;
 	/** How close the ant must be to a trail to ride it (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RideReach = 60.f;
 	/** Short routes (P2, Game Off): a new line's route and a scout's walk home leave out the loops and dead-end side trips
 	 *  of the scout's walk (ATrailNetwork::BuildShortRoute), keeping the side of the trunk or bough it took; the line's
 	 *  trail shows the short route and the wandering stays faint. Off: only loops closer than 35 cm are skipped, as before.
-	 *  Leaf.Tune day bShortLines 0|1 (takes effect for the next line). */
+	 *  Leaf.Tune day bShortLines 0|1: read when a day starts (ADayDirector::AreShortLinesOn), so a change takes effect the
+	 *  next day; a day never mixes the two. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShortLines = false;
 	/** Short routes: the longest straight step over bark the scout did not walk (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float ShortcutReach = 150.f;

@@ -284,6 +284,10 @@ void ADayDirector::StartDay(int32 InDay, int32 SeedOverride)
 	const double StartTime = FPlatformTime::Seconds();
 	const bool bFromNest = Phase == EDayPhase::Nest;
 	Day = FMath::Max(1, InDay);
+	// Short routes are read once a day: lines, walks home, the cut's spot in the walk and the route trails all follow
+	// today's setting, whatever Leaf.Tune does until tomorrow.
+	if (bShortLinesToday != Tuning.bShortLines) UE_LOG(LogLeafline, Log, TEXT("Short routes %s from today"), Tuning.bShortLines ? TEXT("on") : TEXT("off"));
+	bShortLinesToday = Tuning.bShortLines;
 
 	for (FWorker& W : Roster)
 	{
@@ -387,7 +391,7 @@ void ADayDirector::StartDay(int32 InDay, int32 SeedOverride)
 			bGrew = true;
 		}
 		// Yesterday's routes stay one more day, faint and ridable; a move drops them (SetTree).
-		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails(), Tuning.bShortLines);
+		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails(), bShortLinesToday);
 		else Trails->ClearAll();
 		if (Wind)
 		{
@@ -1289,7 +1293,7 @@ void ADayDirector::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	// Short routes off (also when switched mid-day): the lines' route trails are left out of rides and old-rule routes.
-	if (Trails) Trails->SetRouteTrails(Tuning.bShortLines);
+	if (Trails) Trails->SetRouteTrails(bShortLinesToday);
 	if (PendingPossess > 0.f)
 	{
 		PendingPossess -= DeltaTime;

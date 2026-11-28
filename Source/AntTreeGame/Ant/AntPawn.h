@@ -17,6 +17,7 @@ class ADayDirector;
 class ULeaflineAudioLoop;
 class ALineSystem;
 class FLeafSet;
+class FTreeField;
 
 /** Where a worker's last piece came from: a line is built from here, not from where send-home was pressed. */
 struct FAntCutRecord
@@ -205,6 +206,17 @@ public:
 	void SetWorker(int32 Index, int32 Path);
 	int32 GetWorkerIndex() const { return WorkerIndex; }
 	int32 GetPathIndex() const { return PathIndex; }
+	/** The trail recording rule (UpdateRecording, Leaf.TestCircle): a new point at P (bark normal N) when it is Spacing from
+	 *  the last point, or, with bTurns, when the bark has turned more than TurnDegrees since the last point and P is at
+	 *  least 1 cm from it (FDayTuning::bRecordTurns). */
+	static bool ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
+		bool bTurns, float TurnDegrees);
+	/** Recording by turn's step check (UpdateRecording, Leaf.TestCircle): appends the points to record for the step from
+	 *  LastPos to P, P last. Where the straight step comes within 0.25 cm of the wood (or enters it), its middle projected
+	 *  onto the walking field (Height above the wood) goes in first, and the same for each half, up to 8 pieces: the
+	 *  recording samples once a frame, so in a long frame (or a fast ride) an ant circling a thin twig moves round it
+	 *  between two samples, and the straight step between them passes through the twig. */
+	static void AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out);
 
 	/** Held buttons, fed by the controller every frame while possessed. */
 	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld);
@@ -339,6 +351,9 @@ private:
 	float MandiblesLevel01() const;
 	void UpdateRiding(float Dt);
 	void UpdateRecording();
+	/** Adds a recorded point at P to this worker's trail; with StepField (recording by turn), the step from the last point
+	 *  in pieces that stay off the wood (AppendSteppedPoints). */
+	void LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVector& N, const FTreeField* StepField);
 	void UpdateGrip();
 	void UpdateWind(float Dt);
 	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
@@ -369,6 +384,7 @@ private:
 	int32 WorkerIndex = INDEX_NONE;
 	int32 PathIndex = INDEX_NONE;
 	FVector LastRecordPos = FVector::ZeroVector;
+	FVector LastRecordNormal = FVector::UpVector;
 	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
 	int32 RideLaid = -1;
 	double RideLaidLength = 0.0;

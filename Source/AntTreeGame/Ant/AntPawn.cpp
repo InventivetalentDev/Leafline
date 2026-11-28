@@ -655,6 +655,49 @@ void AAntPawn::SetWorker(int32 Index, int32 Path)
 	WorkerIndex = Index;
 	PathIndex = Path;
 	LastRecordPos = GetActorLocation();
+	LastRecordNormal = Movement ? Movement->GetSurfaceNormal() : FVector::UpVector;
+}
+
+namespace
+{
+	/** Whether the straight step A-B comes within 0.25 cm of the wood (samples every 1 cm; Height is the trail's). */
+	bool StepTouchesWood(const FTreeField& F, const FVector& A, const FVector& B, double Height)
+	{
+		const int32 N = FMath::Max(2, FMath::CeilToInt(FVector::Dist(A, B)));
+		for (int32 j = 1; j < N; ++j)
+		{
+			if (F.Distance(FMath::Lerp(A, B, double(j) / N)) < Height - 1.25) return true;
+		}
+		return false;
+	}
+
+	void AppendStep(const FTreeField& F, const FVector& A, const FTrailPoint& B, double Height, int32 Depth, TArray<FTrailPoint>& Out)
+	{
+		if (Depth < 3 && StepTouchesWood(F, A, B.Pos, Height))
+		{
+			FVector M = FMath::Lerp(A, B.Pos, 0.5), N;
+			if (F.Project(M, N, Height) && FVector::DistSquared(M, A) > 0.25 && FVector::DistSquared(M, B.Pos) > 0.25)
+			{
+				AppendStep(F, A, FTrailPoint{ M, N }, Height, Depth + 1, Out);
+				AppendStep(F, M, B, Height, Depth + 1, Out);
+				return;
+			}
+		}
+		Out.Add(B);
+	}
+}
+
+void AAntPawn::AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out)
+{
+	AppendStep(F, LastPos, P, Height, 0, Out);
+}
+
+bool AAntPawn::ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
+	bool bTurns, float TurnDegrees)
+{
+	const double D2 = FVector::DistSquared(P, LastPos);
+	if (D2 >= (double)Spacing * Spacing) return true;
+	return bTurns && D2 >= 1.0 && FVector::DotProduct(N.GetSafeNormal(), LastN.GetSafeNormal()) < FMath::Cos(FMath::DegreesToRadians(TurnDegrees));
 }
 
 void AAntPawn::SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld)
@@ -983,12 +1026,13 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	LastCut.Richness = CarriedRichness;
 	// Short routes: the cut's own spot goes into this scout's walk, so its line starts on the walk at the cut (never a
 	// chord from a sample on a neighbouring twig).
-	if (!bRecruit && PathIndex != INDEX_NONE && Director && Director->Tuning.bShortLines)
+	if (!bRecruit && PathIndex != INDEX_NONE && Director && Director->AreShortLinesOn())
 	{
 		if (ATrailNetwork* Trails = GetTrails())
 		{
 			Trails->AddPoint(PathIndex, LastCut.Pos, LastCut.Normal);
 			LastRecordPos = LastCut.Pos;
+			LastRecordNormal = LastCut.Normal;
 		}
 	}
 	if (!bRecruit && bClean)
@@ -1710,6 +1754,8 @@ void AAntPawn::UpdateRecording()
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
+	const bool bTurns = D && D->Tuning.bRecordTurns;
+	const float TurnDeg = D ? D->Tuning.RecordTurnDegrees : 30.f;
 	// A speeding-up ride (P6) covers up to 18 cm a frame at 60 fps and over a metre in a long frame. It lays this scout's
 	// trail along the trail it rides instead: a point every Spacing up to the point followed, projected onto the bark (a
 	// short route's straight steps can run under it), however far the ride got this frame.
@@ -1741,28 +1787,57 @@ void AAntPawn::UpdateRecording()
 				RideRecIndex += Dir;
 				RideRecFrac = 0.0;
 			}
-			if (FVector::DistSquared(Q, LastRecordPos) < Spacing * Spacing || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
-			Trails->AddPoint(PathIndex, Q, N);
-			if (RideLaid >= 0)
+			if (!bTurns)
 			{
-				++RideLaid;
-				RideLaidLength += FVector::Dist(Q, LastRecordPos);
+				if (FVector::DistSquared(Q, LastRecordPos) < Spacing * Spacing || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
 			}
-			LastRecordPos = Q;
+			else
+			{
+				// By turn the bark's normal at the point decides too, so it is projected first.
+				if (FVector::DistSquared(Q, LastRecordPos) < 1.0 || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
+				if (!ShouldRecordPoint(Q, N, LastRecordPos, LastRecordNormal, Spacing, true, TurnDeg)) continue;
+			}
+			LayRecorded(Trails, Q, N, bTurns ? &Tree->GetField() : nullptr);
 		}
 		return;
 	}
 	const FVector P = Movement->GetSurfacePosition();
-	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
+	const FVector PN = Movement->GetSurfaceNormal();
+	if (ShouldRecordPoint(P, PN, LastRecordPos, LastRecordNormal, Spacing, bTurns, TurnDeg))
 	{
-		const double Gap = FVector::Dist(P, LastRecordPos);
-		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
+		const ATreeActor* StepTree = bTurns ? GetTree() : nullptr;
+		LayRecorded(Trails, P, PN, StepTree ? &StepTree->GetField() : nullptr);
+	}
+}
+
+void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVector& N, const FTreeField* StepField)
+{
+	// With the step check (recording by turn): the step from the last point, in pieces that stay off the wood.
+	TArray<FTrailPoint, TInlineAllocator<8>> Pieces;
+	if (StepField)
+	{
+		TArray<FTrailPoint> Out;
+		AppendSteppedPoints(*StepField, LastRecordPos, FTrailPoint{ P, N }, Movement->Tuning.RideHeight, Out);
+		if (Out.Num() > 1)
+		{
+			UE_LOG(LogLeafline, Verbose, TEXT("%s: a recorded step would touch the wood; laid in %d pieces"), *GetName(), Out.Num());
+		}
+		Pieces.Append(Out);
+	}
+	else
+	{
+		Pieces.Add(FTrailPoint{ P, N });
+	}
+	for (const FTrailPoint& Pt : Pieces)
+	{
+		Trails->AddPoint(PathIndex, Pt.Pos, Pt.Normal);
 		if (RideLaid >= 0)
 		{
 			++RideLaid;
-			RideLaidLength += Gap;
+			RideLaidLength += FVector::Dist(Pt.Pos, LastRecordPos);
 		}
-		LastRecordPos = P;
+		LastRecordPos = Pt.Pos;
+		LastRecordNormal = Pt.Normal;
 	}
 }
 
@@ -1778,7 +1853,7 @@ void AAntPawn::StartReturn()
 	// The follower walks the straight line and projects onto the nearest bark: a jump is only taken where it stays on it.
 	auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree && Tree->StaysOnBark(A, B); };
 	const ADayDirector* Dir = GetDirector();
-	if (Dir && Tree && Dir->Tuning.bShortLines)
+	if (Dir && Tree && Dir->AreShortLinesOn())
 	{
 		// Short routes (P2): home the way its line goes, without the loops and side trips.
 		FShortRouteRules Rules;
@@ -1786,9 +1861,9 @@ void AAntPawn::StartReturn()
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
 		FShortRouteStats S;
 		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
-		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (search %.1f ms, %d rounds: %d tested, %d known before, %d laid, %d refused%s%s)"), *GetName(),
-			S.Length / 100.0, S.SearchMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
-			S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
+		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (built in %.1f ms; search %.1f ms: steps found in %.1f, tested in %.1f; %d rounds: %d tested, %d known before, %d laid, %d refused%s%s%s)"), *GetName(),
+			S.Length / 100.0, S.Ms, S.SearchMs, S.GraphMs, S.TestMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
+			S.bOutOfTime ? TEXT(", out of time") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{

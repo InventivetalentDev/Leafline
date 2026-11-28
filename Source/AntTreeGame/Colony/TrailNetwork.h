@@ -22,6 +22,9 @@ struct FShortRouteRules
 	float Detour = 2.f;
 	/** Most straight steps tested for one search (a very tangled walk then keeps some of its wandering). */
 	int32 MaxTests = 6000;
+	/** Time one search may take before it tests no more steps and finishes on the ones it accepted (ms; the soak: a
+	 *  wandering 126 m walk took 185 ms, one frame). 0: no limit. */
+	float MaxMs = 60.f;
 };
 
 /** What BuildShortRoute did, for the log. */
@@ -44,6 +47,9 @@ struct FShortRouteStats
 	bool bRawWalk = false;        // nothing of this scout's own qualified: its raw walk was used
 	double Ms = 0.0;              // this call
 	double SearchMs = 0.0;        // the search itself (when it ran or was cached)
+	double GraphMs = 0.0;         // of that, finding each point's straight steps (once per walk)
+	double TestMs = 0.0;          // and testing steps (the quick and the strict test)
+	bool bOutOfTime = false;      // MaxMs ran out: the route uses the steps accepted by then (some wandering may stay)
 };
 
 /**
@@ -171,7 +177,7 @@ public:
 	 * (same branch, parent or child; the ground with a trunk or root). OutLaid gets the points between A and B.
 	 */
 	static bool CheckShortcut(const FTreeField& Field, const FTreeSkeleton& Skeleton, const FTrailPoint& A, const FTrailPoint& B,
-		TArray<FTrailPoint>* OutLaid = nullptr, double* OutLength = nullptr, const TCHAR** OutWhy = nullptr);
+		TArray<FTrailPoint>* OutLaid = nullptr, double* OutLength = nullptr, const TCHAR** OutWhy = nullptr, double* OutMaxAbove = nullptr);
 
 	/** Short routes' start: of Walk's points within 30 cm of P facing the way Normal faces, nearest first, the first that
 	 *  is P itself or whose stretch to P passes CheckShortcut (OutConnector: the laid points between). INDEX_NONE if none.

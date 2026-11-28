@@ -786,6 +786,12 @@ namespace
 			Sk.Branches.Add(MakeBranch(FVector(0, 2100, Z), FVector(0, 2100, Z) + ChildDir * 300.0, 4.f, 3, 19, 0.f)); // 20
 			// A 4 cm twig for the bark-level chord (21).
 			Sk.Branches.Add(MakeBranch(FVector(0, 2300, Z), FVector(200, 2300, Z), 4.f, 3, 0, 0.82f));                // 21
+			// Last round, H2: two unblended 4 cm branches meeting at 75 degrees (22, and its child 23).
+			const FVector Dir75 = FVector(FMath::Cos(FMath::DegreesToRadians(75.0)), FMath::Sin(FMath::DegreesToRadians(75.0)), 0.0);
+			Sk.Branches.Add(MakeBranch(FVector(0, 2500, Z), FVector(300, 2500, Z), 4.f, 2, 0, 0.84f));                // 22
+			Sk.Branches.Last().BlendK = 0.f;
+			Sk.Branches.Add(MakeBranch(FVector(150, 2500, Z), FVector(150, 2500, Z) + Dir75 * 200.0, 4.f, 3, 22, 0.5f)); // 23
+			Sk.Branches.Last().BlendK = 0.f;
 			FTreeField F;
 			F.GroundZ = 0.0;
 			F.Build(Sk, false);
@@ -817,6 +823,11 @@ namespace
 					{ FVector(25, 2100, Z) + FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) * (4 + H), FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) },
 					{ FVector(0, 2100, Z) + ChildDir * (25.0 / ChildDir.X) + FVector(-ChildDir.Y, ChildDir.X, 0) * (-(4 + H) * FMath::Sin(PI / 3)) + FVector(0, 0, (4 + H) * FMath::Cos(PI / 3)),
 						(FVector(ChildDir.Y, -ChildDir.X, 0) * FMath::Sin(PI / 3) + FVector(0, 0, FMath::Cos(PI / 3))).GetSafeNormal() }, false },
+				// Last round, H2: top to top over the crease of two unblended 4 cm branches meeting at 75 degrees, 19 and 31 cm.
+				{ TEXT("75 degree unblended junction, 19 cm top to top"), { FVector(140, 2500, Z + 4 + H), Up },
+					{ FVector(150, 2500, Z) + Dir75 * 14.0 + FVector(0, 0, 4 + H), Up }, false },
+				{ TEXT("75 degree unblended junction, 31 cm top to top"), { FVector(130, 2500, Z + 4 + H), Up },
+					{ FVector(150, 2500, Z) + Dir75 * 19.0 + FVector(0, 0, 4 + H), Up }, false },
 				// ... and a 2.5 cm chord between two bark-level points (a scripted walk lies on the bark) on a 4 cm twig, which
 				// dips 0.2 cm into the wood.
 				{ TEXT("2.5 cm bark-level chord on a 4 cm twig"),
@@ -830,12 +841,12 @@ namespace
 			{
 				const TCHAR* Why = TEXT("");
 				TArray<FTrailPoint> Laid;
-				double L = 0.0;
-				const bool bOk = ATrailNetwork::CheckShortcut(F, Sk, Case.A, Case.B, &Laid, &L, &Why);
+				double L = 0.0, Above = 0.0;
+				const bool bOk = ATrailNetwork::CheckShortcut(F, Sk, Case.A, Case.B, &Laid, &L, &Why, &Above);
 				const bool bAsExpected = bOk == Case.bExpectOk;
 				Good += bAsExpected ? 1 : 0;
-				UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck %s: %s (%s; %.0f cm straight%s), expected %s: %s"), Case.Name,
-					bOk ? TEXT("accepted") : TEXT("refused"), Why, FVector::Dist(Case.A.Pos, Case.B.Pos),
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck %s: %s (%s; %.0f cm straight, %.2f cm above the trail at most where checked%s), expected %s: %s"), Case.Name,
+					bOk ? TEXT("accepted") : TEXT("refused"), Why, FVector::Dist(Case.A.Pos, Case.B.Pos), Above,
 					bOk ? *FString::Printf(TEXT(", %.0f cm laid in %d points"), L, Laid.Num()) : TEXT(""),
 					Case.bExpectOk ? TEXT("accepted") : TEXT("refused"), bAsExpected ? TEXT("PASS") : TEXT("FAIL"));
 			}
@@ -1081,6 +1092,199 @@ namespace
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: line route profile:%s"), *SideProfile(Tree, Wind, Line2->Route, NestLoc.Z));
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: loops-only profile:%s"), *SideProfile(Tree, Wind, LoopsOnly, NestLoc.Z));
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: scout 1 walk profile:%s"), *SideProfile(Tree, Wind, W1, NestLoc.Z));
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdConfirm(
+		TEXT("Leaf.Confirm"),
+		TEXT("Leaf.Confirm: the confirm button on the screen showing now (title, move card, recap, nest), as AutoPlay presses it (tests that move trees)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		{
+			if (ADayDirector* D = ADayDirector::Get(World))
+			{
+				const EDayPhase Was = D->GetPhase();
+				D->MenuConfirm();
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.Confirm: %s to %s"), *UEnum::GetValueAsString(Was), *UEnum::GetValueAsString(D->GetPhase()));
+			}
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTestCircle(
+		TEXT("Leaf.TestCircle"),
+		TEXT("Leaf.TestCircle [laps] [frame cm] [max radius cm] [seed]: a scout walks to a leaf on a thin twig (radius at most max radius, default 5 cm), circles the twig laps times (default 3; 0: half a turn down to its underside, 30 cm along it, half a turn back up, no loop) as a player sprinting round it would (positions every frame cm, default 6.7: 400 cm/s at 60 fps), its trail recorded by the game's own rule (AAntPawn::ShouldRecordPoint and, by turn, AppendSteppedPoints; FDayTuning::bRecordTurns), cuts and is sent home: recruits then follow its line round the twig. Logs the recorded points round the twig and how many recorded steps pass through the wood (with Leaf.FollowDiag 1 the followers are checked)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const int32 Laps = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 0, 20) : 3;
+			const double FrameStep = Args.Num() > 1 ? FMath::Max(0.5, FCString::Atod(*Args[1])) : 6.7;
+			const double MaxR = Args.Num() > 2 ? FMath::Max(1.0, FCString::Atod(*Args[2])) : 5.0;
+			const int32 Seed = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: needs a running day"));
+				return;
+			}
+			const FTreeField& F = Tree->GetField();
+			const FTreeSkeleton& Sk = Tree->GetSkeleton();
+			const FLeafSet& Leaves = Tree->GetLeaves();
+			const FVector NestLoc = D->GetNest()->GetActorLocation();
+			constexpr double H = 1.5;
+			// Leaves with pieces on a twig thin enough near them, lowest first (a short walk), shuffled a little by the seed.
+			TArray<TPair<double, int32>> Ranked;
+			FRandomStream R(Seed);
+			for (int32 i = 0; i < Leaves.Num(); ++i)
+			{
+				const FTreeLeaf& L = Leaves.Get(i);
+				if (!L.CanCut() || Leaves.PiecesLeft(i, 0.5f, 0.38f) < 1 || !Sk.Branches.IsValidIndex(L.Branch)) continue;
+				const FTreeBranch& B = Sk.Branches[L.Branch];
+				const float Sa = NearestArc(B, L.Base);
+				float Rad = 0.f;
+				TreeSkeleton::SampleAt(B, FMath::Clamp(Sa / FMath::Max(B.Length(), 1.f), 0.f, 1.f), &Rad);
+				if (Rad > MaxR || Rad < 2.0) continue;
+				Ranked.Add({ L.Base.Z + R.FRandRange(0.f, 300.f), i });
+			}
+			Ranked.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+			int32 Leaf = INDEX_NONE;
+			TArray<FTrailPoint> Walk;
+			for (int32 k = 0; k < FMath::Min(Ranked.Num(), 30) && Leaf == INDEX_NONE; ++k)
+			{
+				if (BuildTestWalk(Tree, NestLoc, Ranked[k].Value, Walk) && Walk.Num() > 20) Leaf = Ranked[k].Value;
+			}
+			if (Leaf == INDEX_NONE)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: no leaf on a twig of at most %.1f cm with a test walk (%d candidates)"), MaxR, Ranked.Num());
+				return;
+			}
+			// Where to circle: the walk's last point on the leaf's twig at least 25 cm before the leaf.
+			const FTreeBranch& Twig = Sk.Branches[Leaves.Get(Leaf).Branch];
+			int32 At = INDEX_NONE;
+			double Back = 0.0;
+			for (int32 i = Walk.Num() - 1; i > 0; --i)
+			{
+				Back += FVector::Dist(Walk[i].Pos, Walk[i - 1].Pos);
+				int32 Br = INDEX_NONE;
+				F.Distance(Walk[i - 1].Pos, &Br);
+				if (Back >= 25.0 && Br == Leaves.Get(Leaf).Branch) { At = i - 1; break; }
+			}
+			if (At == INDEX_NONE) At = FMath::Max(Walk.Num() - 4, 0);
+			const float Sc = NearestArc(Twig, Walk[At].Pos);
+			const float TwigLen = FMath::Max(Twig.Length(), 1.f);
+			FVector Tan;
+			float Rad = 0.f;
+			const FVector C0 = TreeSkeleton::SampleAt(Twig, FMath::Clamp(Sc / TwigLen, 0.f, 1.f), &Rad, &Tan);
+			Tan = Tan.GetSafeNormal();
+			FVector Ref = Walk[At].Pos - C0;
+			Ref = (Ref - Tan * FVector::DotProduct(Ref, Tan)).GetSafeNormal();
+			if (Ref.IsNearlyZero()) Ref = FVector::CrossProduct(Tan, FVector::RightVector).GetSafeNormal();
+			// The scout's path round the twig at its ride height, in 0.5 cm steps, through keyframes (cm along the twig,
+			// angle round it): laps turns 3 cm along the twig per turn, or (laps 0) half a turn down to the underside over
+			// 5 cm, 30 cm along it, half a turn back up over 5 cm. Then its positions every FrameStep of that path (one per
+			// frame), each recorded or not by the game's rule.
+			TArray<FVector2D> Keys;
+			if (Laps > 0) Keys = { FVector2D(0, 0), FVector2D(3.0 * Laps, 2.0 * PI * Laps) };
+			else Keys = { FVector2D(0, 0), FVector2D(5, PI), FVector2D(35, PI), FVector2D(40, 2.0 * PI) };
+			TArray<FTrailPoint> Path;
+			for (int32 kf = 1; kf < Keys.Num(); ++kf)
+			{
+				const FVector2D K0 = Keys[kf - 1], K1 = Keys[kf];
+				const double SegLen = FMath::Sqrt(FMath::Square(K1.X - K0.X) + FMath::Square((Rad + H) * (K1.Y - K0.Y)));
+				const int32 Fine = FMath::Max(1, FMath::CeilToInt(SegLen / 0.5));
+				for (int32 k = (kf == 1 ? 0 : 1); k <= Fine; ++k)
+				{
+					const double T = double(k) / Fine;
+					const double A = FMath::Lerp(K0.Y, K1.Y, T);
+					const float Sk2 = FMath::Clamp(Sc + float(FMath::Lerp(K0.X, K1.X, T)), 0.f, TwigLen);
+					float Rk = 0.f;
+					FVector Tk;
+					const FVector Ck = TreeSkeleton::SampleAt(Twig, Sk2 / TwigLen, &Rk, &Tk);
+					Tk = Tk.GetSafeNormal();
+					FVector Rr = (Ref - Tk * FVector::DotProduct(Ref, Tk)).GetSafeNormal();
+					const FVector Dir = Rr * FMath::Cos(A) + FVector::CrossProduct(Tk, Rr) * FMath::Sin(A);
+					FVector Q = Ck + Dir * (Rk + H), N;
+					if (!F.Project(Q, N, H)) continue;
+					Path.Add({ Q, N });
+				}
+			}
+			const float EndS = Sc + float(Keys.Last().X);
+			const float Spacing = D->Tuning.PathSpacing;
+			const bool bTurns = D->Tuning.bRecordTurns;
+			const float TurnDeg = D->Tuning.RecordTurnDegrees;
+			TArray<FTrailPoint> Recorded;
+			FVector LastPos = Walk[At].Pos, LastN = Walk[At].Normal;
+			double Along = 0.0, NextFrame = FrameStep;
+			for (int32 k = 1; k < Path.Num(); ++k)
+			{
+				Along += FVector::Dist(Path[k - 1].Pos, Path[k].Pos);
+				if (Along < NextFrame && k + 1 < Path.Num()) continue;
+				NextFrame += FrameStep;
+				if (AAntPawn::ShouldRecordPoint(Path[k].Pos, Path[k].Normal, LastPos, LastN, Spacing, bTurns, TurnDeg))
+				{
+					// By turn, the step from the last point in pieces that stay off the wood, as UpdateRecording lays it.
+					if (bTurns) AAntPawn::AppendSteppedPoints(F, LastPos, Path[k], H, Recorded);
+					else Recorded.Add(Path[k]);
+					LastPos = Path[k].Pos;
+					LastN = Path[k].Normal;
+				}
+			}
+			// The recorded steps round the twig that pass through the wood (checked every 0.5 cm).
+			int32 Through = 0;
+			double Deepest = 0.0, MaxTurn = 0.0;
+			// (From the first recorded point on: the scripted walk's own point lies on the bark, not at the trail's height.)
+			const TArray<FTrailPoint>& Round = Recorded;
+			for (int32 k = 1; k < Round.Num(); ++k)
+			{
+				const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(Round[k - 1].Pos, Round[k].Pos) / 0.5));
+				double Min = 1.0e9;
+				for (int32 j = 1; j < N; ++j) Min = FMath::Min(Min, F.Distance(FMath::Lerp(Round[k - 1].Pos, Round[k].Pos, double(j) / N)));
+				if (Min < 0.0)
+				{
+					++Through;
+					Deepest = FMath::Min(Deepest, Min);
+				}
+				MaxTurn = FMath::Max(MaxTurn, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Round[k - 1].Normal, Round[k].Normal), -1.0, 1.0))));
+			}
+			TArray<FTrailPoint> Full;
+			Full.Append(Walk.GetData(), At + 1);
+			Full.Append(Recorded);
+			// The walk goes on from its first point past where the circling ended along the twig.
+			int32 Resume = At + 1;
+			for (int32 i = At + 1; i < Walk.Num(); ++i)
+			{
+				if (NearestArc(Twig, Walk[i].Pos) >= EndS + 2.f) { Resume = i; break; }
+			}
+			for (int32 i = Resume; i < Walk.Num(); ++i) Full.Add(Walk[i]);
+			AAntPawn* Ant = D->DebugTakeNextScout();
+			if (!Ant)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: no scout to send"));
+				return;
+			}
+			for (const FTrailPoint& P : Full) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
+			Ant->GetAntMovement()->TeleportTo(Full.Last().Pos, Full.Last().Pos - Full[Full.Num() - 2].Pos);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestCircle: worker %d circles a %.1f cm twig (branch %d) %d times at %s, frames every %.1f cm, recording by turn %s: %d points recorded round it, %d recorded steps through the wood (deepest %.2f cm), the largest turn between recorded points %.0f degrees; then to leaf %d (%.1f m up)"),
+				Ant->GetWorkerIndex(), Rad, Leaves.Get(Leaf).Branch, Laps, *Walk[At].Pos.ToCompactString(), FrameStep, bTurns ? TEXT("on") : TEXT("off"),
+				Recorded.Num(), Through, Deepest, MaxTurn, Leaf, (Leaves.Get(Leaf).Base.Z - NestLoc.Z) / 100.0);
+			if (!Ant->DebugCutLeaf(Leaf, 0.5f))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: could not cut leaf %d"), Leaf);
+				return;
+			}
+			D->SendHome(Ant);
+			const ALineSystem* LS = ALineSystem::Get(World);
+			if (LS && LS->GetLines().Num() > 0 && LS->GetLines().Last().Worker == Ant->GetWorkerIndex())
+			{
+				const TArray<FTrailPoint>& Route = LS->GetLines().Last().Route;
+				int32 RouteThrough = 0;
+				for (int32 k = 1; k < Route.Num(); ++k)
+				{
+					const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(Route[k - 1].Pos, Route[k].Pos) / 0.5));
+					for (int32 j = 1; j < N; ++j)
+					{
+						if (F.Distance(FMath::Lerp(Route[k - 1].Pos, Route[k].Pos, double(j) / N)) < -1.0) { ++RouteThrough; break; }
+					}
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestCircle: line %d route, %d points, %.1f m: %d steps more than 1 cm into the wood"), LS->GetLines().Last().Number,
+					Route.Num(), WalkLength(Route) / 100.0, RouteThrough);
+			}
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTestLines(

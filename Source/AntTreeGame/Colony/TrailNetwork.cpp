@@ -628,14 +628,35 @@ namespace
 	constexpr double LaySpacing = 4.0;       // the strict test lays a point every 4 cm
 	constexpr double CheckSpacing = 1.25;    // and checks every laid segment every 1.25 cm
 	constexpr double BandBelow = 1.25;       // a checked sample may lie this far below the trail height (0.25 cm off the wood)
-	constexpr double BandAbove = 2.0;        // and this far above it (3.5 cm off the wood at most)
+	constexpr double BandAboveMax = 1.5;     // and this far above it at most (the third re-review: 2 before)
+	constexpr double BandAboveFrac = 0.1;    // or this fraction of the thinner branch's radius at the step, if less
+
+	/** The radius of branch B near P (its nearest sample's); the ground counts as very thick. */
+	double RadiusNear(const FTreeSkeleton& Sk, int32 B, const FVector& P)
+	{
+		if (!Sk.Branches.IsValidIndex(B)) return 1.0e6;
+		const FTreeBranch& Br = Sk.Branches[B];
+		double Best = TNumericLimits<double>::Max();
+		double R = 1.0e6;
+		for (int32 i = 0; i < Br.Samples.Num(); ++i)
+		{
+			const double D2 = FVector::DistSquared(P, Br.Samples[i]);
+			if (D2 < Best)
+			{
+				Best = D2;
+				R = Br.SampleRadius.IsValidIndex(i) ? Br.SampleRadius[i] : R;
+			}
+		}
+		return R;
+	}
 	constexpr double MaxHop = 6.0;           // every sample of the straight step lies within this of the walking surface
 	                                         // (the quick test) and every laid point lands within this of it (the strict one)
 	constexpr double ShortcutFacing = 0.5;   // the surface faces within 60 degrees of the way the step's ends face
 	constexpr double LoopStepReach = 35.0;   // BuildReturnRoute's loop steps (LoopReach)
 	constexpr double StartReach = 30.0;      // the route starts at the walk's point nearest P, at most this far from it
 	constexpr int32 MaxStepsPerPoint = 24;   // straight steps queued per settled point (the ones that save the most)
-	constexpr int32 MaxRounds = 64;          // lazy search rounds; the last uses accepted steps only
+	constexpr int32 MaxRounds = 64;          // lazy search rounds; the last uses accepted steps only (FShortRouteRules::MaxMs
+	                                         // also ends the testing)
 	constexpr int32 MaxScanPerPoint = 1500;  // points looked at per point when finding its steps (laps over one spot)
 
 	uint64 PairKey(int32 A, int32 B) { return (uint64(uint32(FMath::Min(A, B))) << 32) | uint64(uint32(FMath::Max(A, B))); }
@@ -717,8 +738,9 @@ bool ATrailNetwork::BranchesJoined(const FTreeSkeleton& Sk, double GroundZ, int3
 }
 
 bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, const FTrailPoint& A, const FTrailPoint& B,
-	TArray<FTrailPoint>* OutLaid, double* OutLength, const TCHAR** OutWhy)
+	TArray<FTrailPoint>* OutLaid, double* OutLength, const TCHAR** OutWhy, double* OutMaxAbove)
 {
+	if (OutMaxAbove) *OutMaxAbove = -1.0e9;
 	auto Fail = [OutWhy](const TCHAR* Why)
 	{
 		if (OutWhy) *OutWhy = Why;
@@ -766,9 +788,13 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 	}
 	Pts.Add(B);
 	// Every segment the follower will walk, densely: on the bark (not in the wood, not in the air), on joined branches.
-	int32 Branch = INDEX_NONE;
+	int32 Branch = INDEX_NONE, BranchB = INDEX_NONE;
 	const double DA = F.Distance(A.Pos, &Branch);
-	const double DB = F.Distance(B.Pos);
+	const double DB = F.Distance(B.Pos, &BranchB);
+	// How far above the trail's height a segment may rise (over a crease where two branches meet): 1.5 cm, or a tenth of
+	// the thinner branch's radius at the step (its ends and any branch it crosses onto), whichever is less.
+	double Thinnest = FMath::Min(RadiusNear(Sk, Branch, A.Pos), RadiusNear(Sk, BranchB, B.Pos));
+	auto Allow = [&Thinnest]() { return FMath::Min(BandAboveMax, BandAboveFrac * Thinnest); };
 	double L = 0.0;
 	for (int32 s = 1; s < Pts.Num(); ++s)
 	{
@@ -779,19 +805,22 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 		// own ends may sit as low as those ends, but never inside the wood (0.5 mm for rounding).
 		const double EndD = s == 1 ? DA : (s == Pts.Num() - 1 ? DB : TrailHeight);
 		const double Low = FMath::Max(FMath::Min(TrailHeight - BandBelow, EndD - 0.25), -0.05);
-		const double High = FMath::Max(TrailHeight + BandAbove, EndD + BandAbove);
 		const int32 N = FMath::Max(1, FMath::CeilToInt(SegLen / CheckSpacing));
 		for (int32 j = 1; j <= N; ++j)
 		{
 			int32 Here = INDEX_NONE;
-			const double D = F.Distance(FMath::Lerp(P0, P1, double(j) / N), &Here);
-			if (D < Low) return Fail(TEXT("a segment cuts into the wood"));
-			if (D > High) return Fail(TEXT("a segment leaves the bark"));
-			if (!BranchesJoined(Sk, F.GroundZ, Branch, Here, FMath::Lerp(P0, P1, double(j) / N)))
+			const FVector X = FMath::Lerp(P0, P1, double(j) / N);
+			const double D = F.Distance(X, &Here);
+			if (!BranchesJoined(Sk, F.GroundZ, Branch, Here, X))
 			{
 				return Fail(TEXT("a segment crosses to a branch not joined to this one there"));
 			}
+			if (Here != Branch) Thinnest = FMath::Min(Thinnest, RadiusNear(Sk, Here, X));
 			Branch = Here;
+			const double High = FMath::Max(TrailHeight, EndD) + Allow();
+			if (OutMaxAbove) *OutMaxAbove = FMath::Max(*OutMaxAbove, D - FMath::Max(TrailHeight, EndD));
+			if (D < Low) return Fail(TEXT("a segment cuts into the wood"));
+			if (D > High) return Fail(TEXT("a segment leaves the bark"));
 		}
 	}
 	if (OutLaid)
@@ -890,6 +919,7 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			for (const FCand& C : Cands) S.Steps.Add({ C.V, C.D });
 		}
 		S.First[N] = S.Steps.Num();
+		St.GraphMs = (FPlatformTime::Seconds() - T0) * 1000.0;
 	}
 	const TArray<int32>& First = S.First;
 	const TArray<FShortSearch::FStep>& Steps = S.Steps;
@@ -922,6 +952,69 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 		St.bShared = true;
 		St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
 		return;
+	}
+	auto OutOfTime = [&]() { return Rules.MaxMs > 0.f && (FPlatformTime::Seconds() - T0) * 1000.0 > Rules.MaxMs; };
+	// One step's quick test, then the strict one; remembered either way (its laid length, or -1 if refused).
+	auto TestStep = [&](int32 a, int32 b, uint64 Key)
+	{
+		++St.Tests;
+		const double TestT0 = FPlatformTime::Seconds();
+		const FTrailPoint& A = Pts[FMath::Min(a, b)];
+		const FTrailPoint& B = Pts[FMath::Max(a, b)];
+		double Laid = -1.0;
+		if (ChordHolds(F, Sk, A, B))
+		{
+			++St.Laid;
+			TArray<FTrailPoint> Way;
+			double L = 0.0;
+			if (CheckShortcut(F, Sk, A, B, &Way, &L))
+			{
+				Laid = L;
+				S.Laid.Add(Key, MoveTemp(Way));
+			}
+		}
+		if (Laid < 0.0) ++St.Rejected;
+		S.Known.Add(Key, Laid);
+		St.TestMs += (FPlatformTime::Seconds() - TestT0) * 1000.0;
+		return Laid;
+	};
+	// Loops first: back from the start, at each point the step to the earliest point within 35 cm (BuildReturnRoute's loop
+	// rule) that saves at least 25 cm and passes, up to 4 tried per point; then on from where it lands. Tested before the
+	// search, so a search that runs out of time (and ends on accepted steps only) still cuts the walk's loops and laps.
+	for (int32 u = Start; u > 0;)
+	{
+		int32 Next = u - 1;
+		TArray<int32, TInlineAllocator<24>> Back;
+		for (int32 k = First[u]; k < First[u + 1]; ++k)
+		{
+			const FStep& Step = Steps[k];
+			if (Step.V >= u - 3 || Step.D > LoopStepReach || DistAt(u) - DistAt(Step.V) - Step.D < 25.0) continue;
+			Back.Add(k);
+		}
+		Back.Sort([&Steps](int32 X, int32 Y) { return Steps[X].V < Steps[Y].V; });
+		int32 Tried = 0;
+		for (const int32 k : Back)
+		{
+			const int32 v = Steps[k].V;
+			const uint64 Key = PairKey(u, v);
+			double Laid;
+			if (const double* K = S.Known.Find(Key))
+			{
+				Laid = *K;
+			}
+			else
+			{
+				if (Tried >= 4 || St.Tests >= Rules.MaxTests || OutOfTime()) break;
+				++Tried;
+				Laid = TestStep(u, v, Key);
+			}
+			if (Laid >= 0.0)
+			{
+				Next = v;
+				break;
+			}
+		}
+		u = Next;
 	}
 	for (int32 Round = 0; Round < MaxRounds; ++Round)
 	{
@@ -981,29 +1074,17 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 			const uint64 Key = PairKey(a, b);
 			if (S.Known.Contains(Key)) continue;
 			++Fresh;
-			if (St.Tests >= Rules.MaxTests)
+			// Out of tests or out of time: this step and every later one count as refused in this call (not remembered), and
+			// the next round is the last, over accepted steps only.
+			const bool bOutOfTime = OutOfTime();
+			if (St.Tests >= Rules.MaxTests || bOutOfTime)
 			{
 				St.bCapped = true;
+				St.bOutOfTime |= bOutOfTime;
 				Untestable.Add(Key);
 				continue;
 			}
-			++St.Tests;
-			const FTrailPoint& A = Pts[FMath::Min(a, b)];
-			const FTrailPoint& B = Pts[FMath::Max(a, b)];
-			double Laid = -1.0;
-			if (ChordHolds(F, Sk, A, B))
-			{
-				++St.Laid;
-				TArray<FTrailPoint> Way;
-				double L = 0.0;
-				if (CheckShortcut(F, Sk, A, B, &Way, &L))
-				{
-					Laid = L;
-					S.Laid.Add(Key, MoveTemp(Way));
-				}
-			}
-			if (Laid < 0.0) ++St.Rejected;
-			S.Known.Add(Key, Laid);
+			TestStep(a, b, Key);
 		}
 		if (Fresh == 0)
 		{
@@ -1143,6 +1224,11 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 	OutRoute = MoveTemp(Out);
 	Stats.Walked = (Src.Dist.IsValidIndex(Start) ? Src.Dist[Start] : 0.0) + FVector::Dist(Pts[Start].Pos, P);
 	Finish();
+	if (Stats.Ms > 100.0)
+	{
+		UE_LOG(LogLeafline, Warning, TEXT("Short route: building it took %.1f ms (over 100 ms; %d points on the walk, %d rounds, %d tested; steps found in %.1f ms, tested in %.1f ms%s)"),
+			Stats.Ms, Pts.Num(), Stats.Rounds, Stats.Tests, Stats.GraphMs, Stats.TestMs, Stats.bOutOfTime ? TEXT(", out of time") : TEXT(""));
+	}
 }
 
 void ATrailNetwork::UpdateBridges(int32 PathIndex)
