@@ -141,6 +141,14 @@ struct FCleanCutTuning
 	/** R1: the colour of the trail's worst stretch while the arc is up (the wind map's exposed hue at full strength; the
 	 *  trail materials show vertex RGB x 1.1 as emissive). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") FLinearColor RouteTintColor = FLinearColor(1.f, 0.143f, 0.071f);
+	/** R1: amber on (the default). Off is the fallback the overseer asked for: a piece too big for open bark whose trail shows
+	 *  no stretch at or over the limit reads "Too big for a gust" in red, with no place and no tint; only a proven exposed
+	 *  stretch gets "Too big for this trail", the place and the tint. Green stays. Leaf.Tune cut bRouteRiskAmber 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteRiskAmber = true;
+	/** R1: how far a following ant can be from its route's line (cm). The label judges every route point where a follower
+	 *  stands and the bark's normals this far round it (RouteRisk's CorridorFacing). 3: at 1 the strict corridor monitor
+	 *  caught recruits meeting more than their line's judgement on seed 1112; at 3 it stays silent (docs/tech.md). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") float RouteCorridor = 3.f;
 };
 
 /** Day structure numbers. */

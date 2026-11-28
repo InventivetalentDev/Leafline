@@ -109,6 +109,7 @@ void AAntPawn::BeginPlay()
 	Super::BeginPlay();
 	CarrySocket->SetRelativeLocation(MandibleOffset);
 	if (Movement) Movement->SetShownComponent(VisualRoot);
+	if (Movement) RouteRisk::SetRideHeight(Movement->Tuning.RideHeight);
 	// SM_Ant2: the same generator with a neck joining head and thorax (playtest, 13 Nov: "ant's head is floating"),
 	// imported under a new name because the tools cannot reimport over SM_Ant. Loaded by path; SM_Ant is the fallback.
 	if (UStaticMesh* WithNeck = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Leafline/Meshes/SM_Ant2.SM_Ant2"), nullptr, LOAD_NoWarn | LOAD_Quiet))
@@ -836,6 +837,7 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 	UpdateGrip();
 	UpdateRecording();
 	UpdateWind(DeltaSeconds);
+	UpdateCorridorMonitor();
 	UpdateWindPush();
 	if (bVisuals) UpdateSounds();
 
@@ -1009,8 +1011,9 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	}
 	// R1: how the cut arc judges this piece on the trail home and the leaves, before the bite changes the leaf (scouts).
 	CutJudgement = RouteRisk::FJudgement();
-	LineJudgement = RouteRisk::FJudgement();
-	if (!bRecruit && IsRouteRiskOn()) CutJudgement = JudgeRoute(Leaf, Size);
+	// The player's cut keeps to the frame budget (the label may still be provisional, which is what the player saw);
+	// AutoPlay's and the debug cuts judge everything at once.
+	if (!bRecruit && IsRouteRiskOn()) CutJudgement = JudgeRoute(Leaf, Size, false, false, bAnimate ? 4.0 : 0.0);
 	// Where the piece comes out, taken before the bite changes the leaf.
 	FVector2f BiteC = FVector2f::ZeroVector;
 	float BiteR = 0.f;
@@ -1062,10 +1065,6 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	if (CutJudgement.bValid)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Route risk: worker %d cut leaf %d: %s"), WorkerIndex, Leaf, *RouteRisk::Describe(CutJudgement));
-		// The line's judgement: the same cut on the walk as it is now (short routes have added the cut spot) and the leaf
-		// as bitten, so it judges exactly the route and patch ALineSystem::AddLine will build (and shares the walk's search).
-		LineJudgement = JudgeRoute(Leaf, Size, false, true);
-		UE_LOG(LogLeafline, Log, TEXT("Route risk line judgement: worker %d leaf %d: %s"), WorkerIndex, Leaf, *RouteRisk::Describe(LineJudgement));
 	}
 	return true;
 }
@@ -1076,9 +1075,24 @@ bool AAntPawn::IsRouteRiskOn() const
 	return D && D->CleanCut.bRouteRisk;
 }
 
-RouteRisk::FJudgement AAntPawn::JudgeRoute(int32 Leaf, float Size01, bool bQuantised, bool bCutLeafBitten) const
+RouteRisk::FJudgement AAntPawn::JudgeRoute(int32 Leaf, float Size01, bool bQuantised, bool bCutLeafBitten, double BudgetMs) const
 {
-	return RouteRisk::Judge(*this, Leaf, Size01, RouteCache, bQuantised, bCutLeafBitten);
+	return RouteRisk::Judge(*this, Leaf, Size01, RouteCache, bQuantised, bCutLeafBitten, BudgetMs);
+}
+
+void AAntPawn::UpdateCorridorMonitor()
+{
+	// R1's strict monitor (log only): the label promises the bark's facing at its worst over the wind's band, so check that
+	// at this recruit's own normal every step, gust or calm, against the line's judged maximum.
+	if (!bRecruit || !IsCarrying() || RouteJudgedMax < 0.f || bCorridorWarned || !Movement) return;
+	const AWindSystem* Wind = AWindSystem::Get(this);
+	if (!Wind) return;
+	const float F = RouteRisk::BandFacing(*Wind, Movement->GetSurfaceNormal());
+	if (F <= RouteJudgedMax + 0.002f) return;
+	bCorridorWarned = true;
+	const FVector P = Movement->GetSurfacePosition();
+	UE_LOG(LogLeafline, Warning, TEXT("Route risk corridor: %s on line %d met facing %.3f above the line's judged maximum %.3f (state %s) at %s, %.1f m high"),
+		*GetName(), RouteJudgedLine, F, RouteJudgedMax, *UEnum::GetValueAsString(Movement->GetState()), *P.ToCompactString(), P.Z / 100.0);
 }
 
 void AAntPawn::UpdateRouteTint()
@@ -1089,7 +1103,7 @@ void AAntPawn::UpdateRouteTint()
 	RouteRisk::FJudgement J;
 	if (IsCutting() && !bRecruit && IsPlayerControlled() && IsRouteRiskOn() && CutSize > 0.f)
 	{
-		J = JudgeRoute(CuttingLeaf, CutSize);
+		J = JudgeRoute(CuttingLeaf, CutSize, false, false, 4.0);
 	}
 	if (J.bValid && J.TintFirst != INDEX_NONE)
 	{
@@ -1900,7 +1914,8 @@ void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVecto
 	// R1: the trail's exposure, point by point as it is laid (the running maximum the cut arc falls back on).
 	if (IsRouteRiskOn())
 	{
-		if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree());
+		const ADayDirector* RD = ADayDirector::Get(this);
+		if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree(), RD ? RD->CleanCut.RouteCorridor : 3.f);
 	}
 }
 

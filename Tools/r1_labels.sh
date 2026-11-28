@@ -3,11 +3,12 @@
 # the route label the scout's cut got and what the wind took on that line.
 #
 # Usage: Tools/r1_labels.sh <log>...    (e.g. Saved/RefShots/seeds/<label>/auto20r1-s*.log)
-# Prints, per log, one row per line laid: day, line, worker, size, arc ratio R, trail max, leaves max, route ratio, label,
-# recruit pieces home and lost to the wind on that line, whether the scout's own piece was blown off, and the route
-# check (the line's real route and approaches against the judgement; "BREACH" when a label 1 or 2 line meets a stretch
-# where a full gust takes its pieces). Then totals by label, and the days whose arc ratio R is 1 or more (the old "too big")
-# by label (a day's label is the worst of its lines).
+# Prints, per log, one row per line laid: day, line, worker, size, arc ratio R, trail max, leaves max, route ratio and
+# label as the arc showed them, the label the line committed (fix round, 28 Nov: AddLine judges the route it commits;
+# "WORSE" when that is worse than the arc showed), recruit pieces home and lost to the wind on that line, whether the
+# scout's own piece was blown off, and the committed route ratio ("LOST ON A SAFE LABEL" when a line committed as 1 or 2
+# loses a piece to the wind). Then totals by committed label, the days whose arc ratio R is 1 or more (the old "too big")
+# by label (a day's label is the worst of its lines), and the monitors' warnings.
 set -u
 [ $# -ge 1 ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 for log in "$@"; do
@@ -35,13 +36,15 @@ for log in "$@"; do
 		worker[cur SUBSEP n] = w; nl[cur] = (n > nl[cur] ? n : nl[cur])
 		next
 	}
-	/^Route risk check line [0-9]+:/ {
-		n = $0; sub(/^Route risk check line /, "", n); n += 0
-		c = $0; sub(/.*: ratio /, "", c); chk[cur SUBSEP n] = c + 0
-		if ($0 ~ /A FULL GUST CAN TAKE/) breach[cur SUBSEP n] = 1
-		if ($0 ~ /meets more exposure than the cut judged/) above[cur SUBSEP n] = 1
+	/^Route risk line [0-9]+ committed: label / {
+		n = $0; sub(/^Route risk line /, "", n); n += 0
+		c = $0; sub(/.* committed: label /, "", c); clab[cur SUBSEP n] = c + 0
+		r = $0; sub(/.*\), route ratio /, "", r); chk[cur SUBSEP n] = r + 0
+		if ($0 ~ /WORSE THAN THE ARC SHOWED/) above[cur SUBSEP n] = 1
 		next
 	}
+	/^Route risk monitor: / { nmon++; next }
+	/^Route risk corridor: / { ncorr++; next }
 	/^Recruit [0-9]+ blown off while .*on line [0-9]+ \(piece lost\)/ {
 		n = $0; sub(/.* on line /, "", n); n += 0
 		if (cause != "bird") lost[cur SUBSEP n]++
@@ -50,21 +53,22 @@ for log in "$@"; do
 	/^Recruit [0-9]+ home with .* from line [0-9]+/ { n = $0; sub(/.* from line /, "", n); n += 0; home[cur SUBSEP n]++; next }
 	/^Worker [0-9]+ blown off / { w = $0; sub(/^Worker /, "", w); w += 0; if (cause != "bird") sblown[cur SUBSEP w] = 1; next }
 	END {
-		printf "%-4s %-4s %-3s %-5s %-6s %-6s %-6s %-7s %-5s %-9s %-5s %-6s %s\n", "day", "line", "wkr", "size", "R", "trail", "leaves", "route", "label", "home/lost", "scout", "check", "note"
+		printf "%-4s %-4s %-3s %-5s %-6s %-6s %-6s %-7s %-5s %-5s %-9s %-5s %-6s %s\n", "day", "line", "wkr", "size", "R", "trail", "leaves", "route", "arc", "line", "home/lost", "scout", "commit", "note"
 		for (d = 1; d <= 60; d++) {
 			if (!(d in nl)) continue
 			dl = 0
 			for (n = 1; n <= nl[d]; n++) {
 				if (!((d SUBSEP n) in worker)) continue
 				w = worker[d SUBSEP n]; k = d SUBSEP w; ln = d SUBSEP n
-				L = (k in lab) ? lab[k] : 0
+				A = (k in lab) ? lab[k] : 0
+				L = (ln in clab) ? clab[ln] : A
 				h = home[ln] + 0; x = lost[ln] + 0
-				note = (breach[ln] ? "BREACH " : "") (above[ln] ? "route>judged " : "") ((L == 1 || L == 2) && x > 0 ? "LOST ON A SAFE LABEL" : "")
-				printf "%-4d %-4d %-3d %-5.2f %-6.3f %-6.3f %-6.3f %-7.3f %-5d %4d/%-4d %-5s %-6.3f %s\n", d, n, w, size[k], arc[k], tmax[k], lmax[k], rr[k], L, h, x, sblown[k] ? "lost" : "-", chk[ln], note
+				note = (above[ln] ? "WORSE " : "") ((L == 1 || L == 2) && x > 0 ? "LOST ON A SAFE LABEL" : "")
+				printf "%-4d %-4d %-3d %-5.2f %-6.3f %-6.3f %-6.3f %-7.3f %-5d %-5d %4d/%-4d %-5s %-6.3f %s\n", d, n, w, size[k], arc[k], tmax[k], lmax[k], rr[k], A, L, h, x, sblown[k] ? "lost" : "-", chk[ln], note
 				nlines[L]++; nh[L] += h; nx[L] += x; if (sblown[k]) ns[L]++
 				if (L > dl) dl = L
 				if (arc[k] >= 1) big = 1
-				if (breach[ln]) nbreach++
+				if ((L == 1 || L == 2) && x > 0) nsafelost += x
 				if (above[ln]) nabove++
 			}
 			if (dl > 0) { ndays[dl]++; dayx[dl] += 0 }
@@ -75,6 +79,6 @@ for log in "$@"; do
 		print ""
 		for (L = 1; L <= 3; L++) printf "label %d: %d lines, recruit pieces home %d, lost to the wind %d; scout pieces blown off %d; days (worst line) %d\n", L, nlines[L], nh[L], nx[L], ns[L], ndays[L]
 		printf "days with R >= 1 (old arc: too big): %d; by the day'"'"'s route label: 1 %d, 2 %d, 3 %d\n", bigdays, bigby[1], bigby[2], bigby[3]
-		printf "route checks: %d lines meet more exposure than judged, %d breaches\n", nabove, nbreach
+		printf "commits: %d lines worse than the arc showed; pieces lost on lines committed as 1 or 2: %d; monitor warnings: gust %d, corridor %d\n", nabove, nsafelost, nmon, ncorr
 	}'
 done

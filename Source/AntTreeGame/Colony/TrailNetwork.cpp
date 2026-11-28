@@ -315,36 +315,13 @@ void ATrailNetwork::SetRouteTint(int32 Path, const TArray<FIntPoint>& InStretche
 	TintPath = Path;
 	TintStretches = Stretches;
 	RouteTintColor = Color;
-	// The stretch's own points, and every drawn point of any path within MergeDistance of them (where the stretch runs
-	// on another path's ribbon, that ribbon is what shows).
+	// Only the scout's own trail (Codex review, 28 Nov): a nearby ribbon of another trail is never coloured.
 	TArray<TArray<uint8>> New;
 	New.SetNum(Paths.Num());
 	if (Path != INDEX_NONE)
 	{
-		const double Merge2 = MergeDistance * MergeDistance;
-		TArray<uint8> InStretch;
-		InStretch.Init(0, Paths[Path].Points.Num());
-		for (const FIntPoint& S : Stretches) for (int32 i = S.X; i <= S.Y; ++i) InStretch[i] = 1;
-		for (int32 i = 0; i < InStretch.Num(); ++i)
-		{
-			if (!InStretch[i]) continue;
-			const FVector P = Paths[Path].Points[i].Pos;
-			const FIntVector C = Cell(P);
-			for (int32 X = -1; X <= 1; ++X)
-				for (int32 Y = -1; Y <= 1; ++Y)
-					for (int32 Z = -1; Z <= 1; ++Z)
-					{
-						const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
-						if (!List) continue;
-						for (const FIntPoint& Ref : *List)
-						{
-							if (Ref.X != Path && (!Paths[Ref.X].Drawn[Ref.Y] || FVector::DistSquared(Paths[Ref.X].Points[Ref.Y].Pos, P) >= Merge2)) continue;
-							if (Ref.X == Path && !InStretch[Ref.Y]) continue;
-							if (New[Ref.X].Num() != Paths[Ref.X].Points.Num()) New[Ref.X].Init(0, Paths[Ref.X].Points.Num());
-							New[Ref.X][Ref.Y] = 1;
-						}
-					}
-		}
+		New[Path].Init(0, Paths[Path].Points.Num());
+		for (const FIntPoint& S : Stretches) for (int32 i = S.X; i <= S.Y; ++i) New[Path][i] = 1;
 	}
 	for (int32 p = 0; p < Paths.Num(); ++p)
 	{

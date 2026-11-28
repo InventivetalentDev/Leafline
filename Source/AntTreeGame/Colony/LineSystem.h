@@ -106,6 +106,11 @@ struct FColonyLine
 	/** R1: the highest exposure the cut arc judged for this line (its route and its leaves' approaches); -1 if not judged.
 	 *  Its recruits carry it and log a Warning if a gust finds more on their way (the monitor). */
 	float JudgedMax = -1.f;
+	/** R1: the committed line's label (RouteRisk::ELabel; 0 not judged), the label the arc showed for its cut, and whether the
+	 *  committed one is worse (the send-home line says so: "Trail N: too big for this trail after all"). */
+	uint8 LineLabel = 0;
+	uint8 ArcLabel = 0;
+	bool bWorseAtCommit = false;
 
 	bool IsLive() const { return PatchRemaining > 0; }
 	/** 0 (stripped) .. 1 (untouched): drives the trail brightness and the HUD bar. */

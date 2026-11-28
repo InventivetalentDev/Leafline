@@ -234,19 +234,48 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	RecountLine(L);
 	L.PatchTotal = L.PatchRemaining + 1;
 	L.bScoutPieceInFlight = true;
-	if (const RouteRisk::FJudgement* J = Scout->GetLineJudgement(); J && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	// R1 (fix 3): the label is the committed line's, judged now on the route and approaches its recruits will follow. The arc
+	// showed a preview (before the bite, on the walk without the cut spot); if the line is worse, the player is told.
+	RouteRisk::FJudgement Committed;
+	double CommitMs = 0.0;
+	const RouteRisk::FJudgement* Arc = Scout->GetCutJudgement();
+	if (Wind && Director && Director->CleanCut.bRouteRisk)
 	{
-		L.JudgedMax = FMath::Max(J->TrailMax, J->LeafMax);
+		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+		const float Ratio = Wind->PredictRiskRatio(Scout->DiameterForSize(C.Size), GI ? GI->GetGripMultiplier() : 1.f);
+		const float Corridor = Director->CleanCut.RouteCorridor;
+		const RouteRisk::FPathExposure* Walk = RouteRisk::GetPath(*Trails, Scout->GetPathIndex(), *Wind, Tree, Corridor);
+		const double CommitT0 = FPlatformTime::Seconds();
+		Committed = RouteRisk::JudgeLine(*Wind, Tree, Ratio, Corridor, L.Route, L.Approach, Walk,
+			Walk ? &Trails->GetPoints(Scout->GetPathIndex()) : nullptr, &L.Patch, &Scout->GetRouteCache());
+		CommitMs = (FPlatformTime::Seconds() - CommitT0) * 1000.0;
+		Committed.Leaf = C.Leaf;
+		Committed.Size = C.Size;
+		L.JudgedMax = FMath::Max(Committed.TrailMax, Committed.LeafMax);
+		L.LineLabel = (uint8)Committed.Label;
+		L.ArcLabel = Arc && Arc->Leaf == C.Leaf && FMath::IsNearlyEqual(Arc->Size, C.Size, 0.001f) ? (uint8)Arc->Label : 0;
+		L.bWorseAtCommit = L.ArcLabel != 0 && L.LineLabel > L.ArcLabel;
 	}
 	Lines.Add(MoveTemp(L));
 	const FColonyLine& Added = Lines.Last();
 	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
 		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
-	// R1: the line's real route and approaches against what the cut arc judged for this cut (log only).
-	if (const RouteRisk::FJudgement* J = Scout->GetLineJudgement(); J && Wind && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	if (Committed.bValid)
 	{
-		RouteRisk::CheckLine(*Wind, Tree, Added.Number, *J, Added.Route, Added.Approach, Scout->GetCutJudgement());
+		const FString Text = FString::Printf(TEXT("Route risk line %d committed: label %d (%s), route ratio %.3f (trail %.3f, leaves %.3f, %d route points (%d as the arc judged them), %d approaches, judged in %.1f ms); the arc showed %s%s"),
+			Added.Number, (int32)Committed.Label, RouteRisk::LabelName(Committed.Label), Committed.RouteRatio, Committed.TrailMax, Committed.LeafMax,
+			Added.Route.Num(), Committed.ReusedPoints, Added.Approach.Num(), CommitMs,
+			Added.ArcLabel ? *FString::Printf(TEXT("label %d, route ratio %.3f (trail %.3f, leaves %.3f)"), (int32)Added.ArcLabel, Arc->RouteRatio, Arc->TrailMax, Arc->LeafMax) : TEXT("nothing (no judged cut)"),
+			Added.bWorseAtCommit ? TEXT("; WORSE THAN THE ARC SHOWED: the player is told at send-home") : TEXT(""));
+		if (Added.bWorseAtCommit)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("%s"), *Text);
+		}
+		else
+		{
+			UE_LOG(LogLeafline, Log, TEXT("%s"), *Text);
+		}
 	}
 	if (WipeoutTrace::IsOn())
 	{
@@ -799,8 +828,9 @@ void ALineSystem::UpdateRecruit(int32 Index, float Dt)
 				const int32 LineIdx = R.Line;
 				if (Director) Director->CreditHaul(Value, true);
 				RecordDelivery(Nest ? Nest->GetActorLocation() : M->GetSurfacePosition(), Value, LineIdx);
-				UE_LOG(LogLeafline, Log, TEXT("Recruit %d home with %.1f from line %d after %.0f s out"), Index, Value,
-					Lines.IsValidIndex(LineIdx) ? Lines[LineIdx].Number : 0, SimTime - R.OutSince);
+				UE_LOG(LogLeafline, Log, TEXT("Recruit %d home with %.1f from line %d after %.0f s out (laden, at most %.1f cm off its route at %s, %.1f m high; lag up to %.1f cm)"), Index, Value,
+					Lines.IsValidIndex(LineIdx) ? Lines[LineIdx].Number : 0, SimTime - R.OutSince, M->GetMaxFollowDev(),
+					*M->GetMaxFollowDevAt().ToCompactString(), M->GetMaxFollowDevAt().Z / 100.0, M->GetMaxFollowLag());
 				FinishTrip(Index, true);
 			}
 			else

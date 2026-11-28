@@ -228,8 +228,8 @@ public:
 	}
 
 	/**
-	 * R1 (the cut arc judges the trail): draws the stretches of Path (point ranges, first and last inclusive, as X and Y),
-	 * and every drawn trail within MergeDistance of them, in Color at full brightness until cleared (Path INDEX_NONE or no
+	 * R1 (the cut arc judges the trail): draws the stretches of Path (point ranges, first and last inclusive, as X and Y)
+	 * (that path only, never another trail's ribbon nearby) in Color at full brightness until cleared (Path INDEX_NONE or no
 	 * stretches). Only the chunks that change are rebuilt.
 	 */
 	void SetRouteTint(int32 Path, const TArray<FIntPoint>& Stretches, const FLinearColor& Color);

@@ -237,6 +237,10 @@ public:
 	 *  times ReturnScale. */
 	void SetFollowSpeed(float RideOverride, float ReturnScale) { FollowRideOverride = RideOverride; FollowReturnScale = ReturnScale; }
 	int32 GetFollowIndex() const { return FollowIndex; }
+	/** The farthest from its route's line since the follow started (cm; R1's corridor check). */
+	float GetMaxFollowDev() const { return MaxFollowDev; }
+	const FVector& GetMaxFollowDevAt() const { return MaxFollowDevAt; }
+	float GetMaxFollowLag() const { return MaxFollowLag; }
 	/** The route being followed (empty when not following). */
 	const TArray<FTrailPoint>& GetFollowPoints() const { return FollowPoints; }
 	int32 GetFollowCount() const { return FollowPoints.Num(); }
@@ -475,6 +479,10 @@ private:
 
 	float FollowWait = 0.f;
 	double FollowLag = 0.0;
+	/** R1's corridor check: the farthest this follower has been from its route's line since StartFollow (cm). */
+	float MaxFollowDev = 0.f;
+	FVector MaxFollowDevAt = FVector::ZeroVector;
+	float MaxFollowLag = 0.f;
 	int32 FollowSnaps = 0;
 	float FollowRideOverride = 0.f;
 	float FollowReturnScale = 1.f;

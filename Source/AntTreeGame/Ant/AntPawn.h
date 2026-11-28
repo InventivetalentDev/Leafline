@@ -249,17 +249,17 @@ public:
 	 * on the trail home and the walks to the leaves its line would work (World/RouteRisk.h). Works with the switch off too
 	 * (AutoPlay's routecut); bQuantised for the arc's colour steps (hundredths, cached a second).
 	 */
-	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false, bool bCutLeafBitten = false) const;
-	/** The arc's judgement at this scout's last cut, made just before the bite (null if none: the switch was off, or a recruit). */
+	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false, bool bCutLeafBitten = false, double BudgetMs = 0.0) const;
+	/** The cut's cache (the leaves' walks the arc judged), for the committed line's judgement. */
+	const RouteRisk::FCutCache& GetRouteCache() const { return RouteCache; }
+	/** The arc's judgement at this scout's last cut, made just before the bite: the label the player saw (null if none: the
+	 *  switch was off, or a recruit). The line judges its committed route again when it is laid (RouteRisk::JudgeLine). */
 	const RouteRisk::FJudgement* GetCutJudgement() const { return CutJudgement.bValid ? &CutJudgement : nullptr; }
-	/** The line's judgement of that cut, made just after it on the walk ALineSystem::AddLine builds from (short routes add
-	 *  the cut spot to the walk); the line keeps its maximum (the monitor). Null if none. */
-	const RouteRisk::FJudgement* GetLineJudgement() const { return LineJudgement.bValid ? &LineJudgement : nullptr; }
 	/** True while R1 is on (Leaf.Tune cut bRouteRisk). */
 	bool IsRouteRiskOn() const;
 	/** R1's monitor (recruits): the highest exposure the cut arc judged for this ant's line (-1: none) and the line's number.
 	 *  While laden in a gust, more than that is logged as a Warning (log only). */
-	void SetRouteMonitor(float JudgedMax, int32 Line) { RouteJudgedMax = JudgedMax; RouteJudgedLine = Line; }
+	void SetRouteMonitor(float JudgedMax, int32 Line) { RouteJudgedMax = JudgedMax; RouteJudgedLine = Line; bRouteMonitorWarned = false; bCorridorWarned = false; }
 
 	// Recruits: workers the colony sends by itself along a line. Never controlled; the line system steps them.
 	void MakeRecruit(ALineSystem* Owner);
@@ -439,12 +439,15 @@ private:
 	FAntCutRecord LastCut;
 	/** R1: the judgement at the last cut, the cut's cache (leaf walks, judgements by size) and whether the trail is tinted. */
 	RouteRisk::FJudgement CutJudgement;
-	RouteRisk::FJudgement LineJudgement;
 	mutable RouteRisk::FCutCache RouteCache;
 	bool bRouteTinted = false;
 	float RouteJudgedMax = -1.f;
 	int32 RouteJudgedLine = 0;
 	bool bRouteMonitorWarned = false;
+	/** R1's strict monitor: the worst facing over the band at this laden recruit's own normal, every step, against its line's
+	 *  judged maximum (logged once a trip). */
+	bool bCorridorWarned = false;
+	void UpdateCorridorMonitor();
 	/** R1: while this controlled scout cuts, tint the worst stretch of its trail home when the trail makes the piece too big. */
 	void UpdateRouteTint();
 	FCutFlash CutFlash;

@@ -695,10 +695,139 @@ namespace
 				Size > 0.f ? *FString::Printf(TEXT(" to size %.2f"), Size) : TEXT(""));
 			for (int32 k = 1; k <= 10; ++k)
 			{
-				UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteWalk: %s"), *RouteRisk::Describe(Ant->JudgeRoute(Leaf, k / 10.f)));
+				const RouteRisk::FJudgement J = Ant->JudgeRoute(Leaf, k / 10.f);
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteWalk: %s; the arc reads \"%s\" (with bRouteRiskAmber off: \"%s\")"), *RouteRisk::Describe(J),
+					*RouteRisk::LabelText(J, true), *RouteRisk::LabelText(J, false));
 			}
 			LeafDebug::CutStopAt = Size;
 			LeafDebug::HoldCut = 3600.f;
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdRouteRiskCheck(
+		TEXT("Leaf.RouteRiskCheck"),
+		TEXT("Leaf.RouteRiskCheck [climb|exposed|sheltered|leaf] [seed]: R1's scripted checks on a test walk to a leaf (fixes 1 and 2, Codex review 28 Nov). (1) At every other walk point the real exposure (AWindSystem::GetExposure's facing and shelter ray, knots left out) for wind directions every 0.1 degree across the wander band never exceeds the label's bound; also counts points the old five-ray test called sheltered although a direction between its rays is open. (2) At every walk point the worst facing over the band at the normals of 24 bark points within the corridor (projected as a follower would be) never exceeds the bound, nor at 12 such points round each step's chord the step's value. Logs PASS or FAIL with the worst excess."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const FString Which = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("climb"));
+			const int32 Seed = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			const AWindSystem* Wind = AWindSystem::Get(World);
+			if (!D || !Tree || !Wind || !D->GetNest())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteRiskCheck: needs a running day"));
+				return;
+			}
+			int32 Leaf = Which.IsNumeric() ? FCString::Atoi(*Which) : INDEX_NONE;
+			if (Leaf == INDEX_NONE)
+			{
+				const TArray<int32> Picks = PickTestLeaves(World, 1, Which, Seed);
+				if (Picks.Num() > 0) Leaf = Picks[0];
+			}
+			TArray<FTrailPoint> Walk;
+			if (Leaf == INDEX_NONE || !BuildTestWalk(Tree, D->GetNest()->GetActorLocation(), Leaf, Walk))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteRiskCheck: no test walk (%s)"), *Which);
+				return;
+			}
+			const FTreeField& F = Tree->GetField();
+			const float Corridor = D->CleanCut.RouteCorridor;
+			const float Wander = Wind->Tuning.DirectionWanderDeg;
+			const double T0 = FPlatformTime::Seconds();
+			// (1) The shelter gap: the band every 0.1 degree, the real exposure without knots.
+			int32 Points1 = 0, Gaps = 0, Sheltered = 0;
+			double Worst1 = -1.0;
+			FVector Worst1At = FVector::ZeroVector;
+			for (int32 i = 0; i < Walk.Num(); i += 2)
+			{
+				const FVector P = Walk[i].Pos, N = Walk[i].Normal.GetSafeNormal();
+				const float Bound = RouteRisk::Exposure(*Wind, Tree, P, N, Corridor).E;
+				const FVector Start = P + N * 25.0;
+				auto IsOpen = [&](float Yaw)
+				{
+					double HitT = 1.0;
+					const FVector Dir = FRotator(0.f, Yaw, 0.f).Vector();
+					return !(F.March(Start, Start - Dir * Wind->Tuning.ShelterDistance, 5.0, HitT) && HitT < 1.0);
+				};
+				bool bFiveSheltered = true;
+				for (float O : { 0.f, -Wander, Wander, -0.5f * Wander, 0.5f * Wander }) bFiveSheltered &= !IsOpen(Wind->GetBaseYaw() + O);
+				bool bAnyOpen = false;
+				double MaxReal = 0.0;
+				for (int32 k = 0; k <= FMath::CeilToInt(Wander * 20.f); ++k)
+				{
+					const float Yaw = Wind->GetBaseYaw() - Wander + k * 0.1f;
+					const FVector Dir = FRotator(0.f, Yaw, 0.f).Vector();
+					const double Facing = FMath::Clamp(FVector::DotProduct(N, -Dir) * 0.5 + 0.5, 0.0, 1.0);
+					const bool bOpen = IsOpen(Yaw);
+					bAnyOpen |= bOpen;
+					MaxReal = FMath::Max(MaxReal, Facing * (bOpen ? 1.0 : Wind->Tuning.ShelterFactor));
+				}
+				Sheltered += bFiveSheltered ? 1 : 0;
+				Gaps += (bFiveSheltered && bAnyOpen) ? 1 : 0;
+				if (MaxReal - Bound > Worst1)
+				{
+					Worst1 = MaxReal - Bound;
+					Worst1At = P;
+				}
+				++Points1;
+			}
+			// (2) The corridor: 24 bark points within it round every walk point, projected as a follower would be.
+			FRandomStream Rand(Seed * 31 + 7);
+			int32 Points2 = 0, Samples2 = 0, StepSamples2 = 0;
+			double Worst2 = -1.0;
+			FVector Worst2At = FVector::ZeroVector;
+			for (int32 i = 0; i < Walk.Num(); ++i)
+			{
+				const FVector P = Walk[i].Pos, N = Walk[i].Normal.GetSafeNormal();
+				const float Bound = RouteRisk::Exposure(*Wind, Tree, P, N, Corridor).E;
+				const FVector T1 = FVector::CrossProduct(N, FMath::Abs(N.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+				const FVector T2 = FVector::CrossProduct(N, T1);
+				for (int32 s = 0; s < 24; ++s)
+				{
+					const double A = Rand.FRandRange(0.f, 2.f * PI), Rr = Corridor * FMath::Sqrt(Rand.GetFraction());
+					FVector Q = P + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * Rr, Nq;
+					if (!F.Project(Q, Nq, 1.5)) continue;
+					++Samples2;
+					const double Excess = RouteRisk::BandFacing(*Wind, Nq) - Bound;
+					if (Excess > Worst2)
+					{
+						Worst2 = Excess;
+						Worst2At = Q;
+					}
+				}
+				++Points2;
+				// And the step to the next point: bark points within the corridor of the chord, against the step's value.
+				if (i + 1 < Walk.Num())
+				{
+					const RouteRisk::FPoint EA = RouteRisk::Exposure(*Wind, Tree, P, N, Corridor);
+					const RouteRisk::FPoint EB = RouteRisk::Exposure(*Wind, Tree, Walk[i + 1].Pos, Walk[i + 1].Normal, Corridor);
+					const float StepBound = FMath::Max(FMath::Max(EA.E, EB.E), FMath::Max(
+						RouteRisk::Between(*Wind, EA, N, EB, Walk[i + 1].Normal), RouteRisk::Chord(*Wind, Tree, Walk[i], Walk[i + 1], Corridor)));
+					for (int32 s = 0; s < 12; ++s)
+					{
+						const double Tt = Rand.GetFraction();
+						const FVector C = FMath::Lerp(P, Walk[i + 1].Pos, Tt);
+						const FVector Nc = FMath::Lerp(N, Walk[i + 1].Normal.GetSafeNormal(), Tt).GetSafeNormal();
+						const FVector C1 = FVector::CrossProduct(Nc, FMath::Abs(Nc.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+						const FVector C2 = FVector::CrossProduct(Nc, C1);
+						const double A = Rand.FRandRange(0.f, 2.f * PI), Rr = Corridor * FMath::Sqrt(Rand.GetFraction());
+						FVector Q = C + (C1 * FMath::Cos(A) + C2 * FMath::Sin(A)) * Rr, Nq;
+						if (!F.Project(Q, Nq, 1.5)) continue;
+						++StepSamples2;
+						const double Excess = RouteRisk::BandFacing(*Wind, Nq) - StepBound;
+						if (Excess > Worst2)
+						{
+							Worst2 = Excess;
+							Worst2At = Q;
+						}
+					}
+				}
+			}
+			const bool bPass1 = Worst1 <= 1e-4, bPass2 = Worst2 <= 1e-4;
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskCheck (1) shelter gap: leaf %d, %d walk points, %d sheltered by the old five rays, %d of them open between its rays; worst real exposure minus the bound %.4f at %s: %s"),
+				Leaf, Points1, Sheltered, Gaps, Worst1, *Worst1At.ToCompactString(), bPass1 ? TEXT("PASS") : TEXT("FAIL"));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskCheck (2) corridor %.0f cm: %d walk points, %d bark points within it round the points and %d round the steps between them; worst facing minus the bound %.4f at %s: %s (%.0f ms)"),
+				Corridor, Points2, Samples2, StepSamples2, Worst2, *Worst2At.ToCompactString(), bPass2 ? TEXT("PASS") : TEXT("FAIL"), (FPlatformTime::Seconds() - T0) * 1000.0);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRouteView(

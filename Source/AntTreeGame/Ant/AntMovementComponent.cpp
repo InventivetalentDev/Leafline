@@ -1387,6 +1387,8 @@ void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32
 	FollowPoints = Points;
 	FollowIndex = FMath::Clamp(StartIndex, 0, Points.Num() - 1);
 	FollowFrac = 0.0;
+	MaxFollowDev = 0.f;
+	MaxFollowLag = 0.f;
 	FollowDir = Direction >= 0 ? 1 : -1;
 	bFollowFinished = false;
 	FollowWait = 0.f;
@@ -1745,6 +1747,24 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed, double MaxMove
 	}
 	SurfaceNormal = N;
 	LastProjError = Err;
+	// R1's corridor check (read only): how far this follower is from its route's line (the segments round the point it
+	// follows), the largest since the follow started.
+	{
+		// The nearest of the route's segments within 15 points either way of the point followed (a lagging ant is behind it).
+		double Dev = TNumericLimits<double>::Max();
+		for (int32 k = -15; k <= 15; ++k)
+		{
+			const int32 I0 = FollowIndex + k, I1 = I0 + 1;
+			if (!FollowPoints.IsValidIndex(I0) || !FollowPoints.IsValidIndex(I1)) continue;
+			Dev = FMath::Min(Dev, FMath::PointDistToSegment(Pos, FollowPoints[I0].Pos, FollowPoints[I1].Pos));
+		}
+		if (Dev < TNumericLimits<double>::Max() && Dev > MaxFollowDev)
+		{
+			MaxFollowDev = float(Dev);
+			MaxFollowDevAt = Pos;
+		}
+		MaxFollowLag = FMath::Max(MaxFollowLag, float(FollowLag));
+	}
 	Velocity = Dt > 0.f ? ProjectOnPlane((Pos - Start) / Dt, N) : FVector::ZeroVector;
 	F->Distance(Pos, &CurrentBranch);
 	UpdateOrientation(Dt);

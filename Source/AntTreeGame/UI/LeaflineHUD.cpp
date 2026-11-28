@@ -483,8 +483,22 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
 		!D->IsWatchingReturning(Watched))
 	{
-		DrawTextPanel(FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1),
-			CX, Y, TextColor, SecondaryText(Scale), Scale);
+		// R1 (fix 3): the line this scout just laid came out worse than its cut's label showed (the committed route meets a
+		// stretch over the limit): say so here, in the send-home line.
+		FString HomeLine = FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1);
+		FLinearColor HomeColor = TextColor;
+		if (const ALineSystem* LS = ALineSystem::Get(this))
+		{
+			for (const FColonyLine& L : LS->GetLines())
+			{
+				if (L.Worker == Watched->GetWorkerIndex() && L.bScoutPieceInFlight && L.bWorseAtCommit)
+				{
+					HomeLine = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
+					HomeColor = Style.CutDanger;
+				}
+			}
+		}
+		DrawTextPanel(HomeLine, CX, Y, HomeColor, SecondaryText(Scale), Scale);
 	}
 	if (BannerTime <= 0.f) return;
 	BannerTime = FMath::Max(0.f, BannerTime - Dt);
@@ -1088,13 +1102,17 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	const float GripMul = GI ? GI->GetGripMultiplier() : 1.f;
 	// R1 (Leaf.Tune cut bRouteRisk): judged on the scout's trail home and its line's leaves instead (World/RouteRisk.h).
 	const bool bRoute = Ant->IsRouteRiskOn() && Ant->GetCuttingLeaf() != INDEX_NONE;
+	// bRouteRiskAmber off (the fallback): amber shows red, as "Too big for a gust".
+	const ADayDirector* RouteDir = ADayDirector::Get(this);
+	const bool bAmber = !RouteDir || RouteDir->CleanCut.bRouteRiskAmber;
 	auto RouteColor = [&](const RouteRisk::FJudgement& J)
 	{
-		return J.Label == RouteRisk::ELabel::TooBig ? Style.CutDanger : (J.Label == RouteRisk::ELabel::ThisTrail ? Style.Warning : Style.CutSafe);
+		return J.Label == RouteRisk::ELabel::TooBig ? Style.CutDanger
+			: (J.Label == RouteRisk::ELabel::ThisTrail ? (bAmber ? Style.Warning : Style.CutDanger) : Style.CutSafe);
 	};
 	auto RiskColor = [&](float S, float& OutRatio)
 	{
-		if (bRoute) return RouteColor(Ant->JudgeRoute(Ant->GetCuttingLeaf(), S, true));
+		if (bRoute) return RouteColor(Ant->JudgeRoute(Ant->GetCuttingLeaf(), S, true, false, 4.0));
 		OutRatio = Wind ? Wind->PredictRiskRatio(Ant->DiameterForSize(S), GripMul) : 0.f;
 		const float Risky = Wind ? Wind->Tuning.RiskyRatio : 0.6f;
 		if (OutRatio >= 1.f) return Style.CutDanger;
@@ -1123,7 +1141,7 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		DrawLine(CX + X * (VeinR - Tick), CY + Y * (VeinR - Tick),
 			CX + X * (VeinR + Tick), CY + Y * (VeinR + Tick), Mark, 2.f * Scale);
 	}
-	const RouteRisk::FJudgement Judged = bRoute ? Ant->JudgeRoute(Ant->GetCuttingLeaf(), Size) : RouteRisk::FJudgement();
+	const RouteRisk::FJudgement Judged = bRoute ? Ant->JudgeRoute(Ant->GetCuttingLeaf(), Size, false, false, 4.0) : RouteRisk::FJudgement();
 	const FLinearColor Now = bRoute ? RouteColor(Judged) : RiskColor(Size, Ratio);
 	// The piece's weight, and under it the leaf's value multiplier when above \u00D71.0 (weight times it arrives as "+N").
 	const FString Weight = FString::Printf(TEXT("%.1f"), Ant->MassForSize(Size));
@@ -1147,7 +1165,7 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		DrawTextCentered(Mul, CX, Top + NumH + G, Style.Rich, SecondaryText(Scale), Font);
 	}
 	// The label judges the size being cut as the arc grows (good, getting big, too big), not the ant or the leaf.
-	const FString Label = bRoute ? RouteRisk::LabelText(Judged) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
+	const FString Label = bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
 		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
 	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
 }
