@@ -130,6 +130,8 @@ void AFlySystem::StartDay()
 	LastShifts = 0; // the director resets its count after this (the first shift is 1)
 	LastLineCount = 0;
 	LastMine = nullptr;
+	bPromptBlocked = false;
+	NextBlockedRetry = 0.0;
 	bWasHidden = false;
 	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = QuickPasses = 0;
 	bSummaryLogged = false;
@@ -272,6 +274,9 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 		Samples.Add(Sm);
 	}
 	const double Apart = Tuning.StretchLength + 2.0 * Tuning.PesterRadius;
+	TArray<FTrailPoint> Horizon;
+	GatherPromptHorizons(Horizon);
+	const double PR2 = FMath::Square((double)Tuning.PesterRadius);
 	bool bFound = false;
 	for (int32 i = 0; i + W < Samples.Num(); ++i)
 	{
@@ -292,6 +297,25 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 			bNear = FVector::Dist(Swarms[s].Center, Mid) < Apart;
 		}
 		if (bNear) continue;
+		// Not right in front of a laden scout walking home on its own: the shift prompt needs its PromptSeconds of warning.
+		bool bAhead = false;
+		for (int32 j = i; j <= i + W && !bAhead && Horizon.Num() > 0; ++j)
+		{
+			const FTrailPoint& Wp = R[Samples[j].Index];
+			for (const FTrailPoint& H : Horizon)
+			{
+				if (FVector::DistSquared(H.Pos, Wp.Pos) < PR2 && FVector::DotProduct(H.Normal, Wp.Normal) >= 0.0)
+				{
+					bAhead = true;
+					break;
+				}
+			}
+		}
+		if (bAhead)
+		{
+			bPromptBlocked = true;
+			continue;
+		}
 		const float Mean = Sum / (W + 1);
 		if (!bFound || Mean < Out.Exposure - 1e-5f)
 		{
@@ -395,7 +419,7 @@ void AFlySystem::Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why)
 		Slot, L.Number, Why, FromNest / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To);
 }
 
-void AFlySystem::TryPlaceWaiting(const TCHAR* Why)
+void AFlySystem::TryPlaceWaiting(const TCHAR* Why, bool bQuiet)
 {
 	for (int32 i = 0; i < Swarms.Num(); ++i)
 	{
@@ -405,7 +429,7 @@ void AFlySystem::TryPlaceWaiting(const TCHAR* Why)
 		{
 			Place(i, P, Why);
 		}
-		else if (Lines && Lines->NumLiveLines() > 0)
+		else if (Lines && Lines->NumLiveLines() > 0 && !bQuiet)
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch (%s): no live trail with %.0f m of bark under exposure %.2f, %.0f m from the nest and the leaves"),
 				i, Why, Tuning.StretchLength / 100.f, Tuning.MaxExposure, FMath::Min(Tuning.MinFromNest, Tuning.MinFromPatch) / 100.f);
@@ -512,6 +536,35 @@ bool AFlySystem::AreScoutPiecesGuarded() const
 	return AreGuardsOn() && GuardLevel(this) >= 1;
 }
 
+void AFlySystem::GatherPromptHorizons(TArray<FTrailPoint>& Out) const
+{
+	Out.Reset();
+	if (!Director || !Director->Tuning.bShiftToReturning || bIgnorePromptHorizon) return;
+	for (int32 i = 0; i < Director->NumWorkers(); ++i)
+	{
+		const AAntPawn* A = Director->GetWorkerPawn(i);
+		// Also one the player is still on: right after a send-home the player stays with it for a moment (the hand-off),
+		// then it walks on alone; one the player has shifted to scatters a swarm anyway.
+		if (!A || A->IsVanishing() || !A->IsCarrying() || IsGuarded(A)) continue;
+		const UAntMovementComponent* M = A->GetAntMovement();
+		if (Director->GetWorkerState(i) != EWorkerState::Returning || !M || M->GetState() != EAntState::Returning) continue;
+		const TArray<FTrailPoint>& R = M->GetFollowPoints();
+		if (R.Num() < 2) continue;
+		const int32 Dir = M->GetFollowDir() >= 0 ? 1 : -1;
+		// PromptSeconds plus 2 s: the hand-off after a send-home (1.4 s) comes off the warning.
+		const double MaxDist = FMath::Max(M->GetVelocity().Size(), 150.0) * (Tuning.PromptSeconds + 2.0);
+		FVector Prev = M->GetSurfacePosition();
+		double Dist = 0.0;
+		for (int32 k = FMath::Clamp(M->GetFollowIndex(), 0, R.Num() - 1); k >= 0 && k < R.Num(); k += Dir)
+		{
+			Dist += FVector::Dist(Prev, R[k].Pos);
+			Prev = R[k].Pos;
+			if (Dist > MaxDist) break;
+			Out.Add(R[k]);
+		}
+	}
+}
+
 float AFlySystem::SecondsToSwarm(const AAntPawn* Ant, float Horizon) const
 {
 	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
@@ -519,8 +572,8 @@ float AFlySystem::SecondsToSwarm(const AAntPawn* Ant, float Horizon) const
 	const TArray<FTrailPoint>& R = M->GetFollowPoints();
 	if (R.Num() < 2) return -1.f;
 	const int32 Dir = M->GetFollowDir() >= 0 ? 1 : -1;
-	// Its speed along the route now (a laden scout walks home at a steady pace); a floor so a pause does not hide it.
-	const double Speed = FMath::Max(M->GetVelocity().Size(), 60.0);
+	// Its speed along the route now (a laden scout walks home at a steady pace); a floor (a laden scout walks home at 120 to 180 cm/s) so a pause, or the moment it turns for home, does not shorten the warning.
+	const double Speed = FMath::Max(M->GetVelocity().Size(), 150.0);
 	const double MaxDist = Speed * Horizon;
 	FVector Prev = M->GetSurfacePosition();
 	double Dist = 0.0;
@@ -783,8 +836,17 @@ void AFlySystem::DoRequest()
 		P.To = B;
 		P.Exposure = Wind ? Wind->GetExposure(R[NearestPt].Pos, R[NearestPt].Normal) : 0.f;
 	}
-	else if (!FindStretchOnLine(LineIdx, 0, P))
+	else
 	{
+		// A test placement: the prompt's warning horizon does not apply (tests put a swarm in a scout's way on purpose).
+		bIgnorePromptHorizon = true;
+		const bool bFound = FindStretchOnLine(LineIdx, 0, P);
+		bIgnorePromptHorizon = false;
+		if (bFound)
+		{
+			Place(0, P, TEXT("Leaf.FliesNow"));
+			return;
+		}
 		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: Trail %d has no stretch under exposure %.2f, %.0f m from the nest and the leaves: no swarm"),
 			All[LineIdx].Number, Tuning.MaxExposure, Tuning.MinFromNest / 100.f);
 		return;
@@ -861,6 +923,15 @@ void AFlySystem::Advance(float Dt)
 	{
 		LastLineCount = NumLines;
 		if (IsActiveToday() && NumLines > 0) TryPlaceWaiting(TEXT("a trail is laid"));
+	}
+	// A stretch was passed over for a scout walking home towards it: look again every 2 s until it has passed (quietly).
+	if (bPromptBlocked && Clock >= NextBlockedRetry)
+	{
+		bPromptBlocked = false;
+		NextBlockedRetry = Clock + 2.0;
+		bool bWaiting = false;
+		for (const FSwarm& S : Swarms) bWaiting |= S.State == ESwarmState::Waiting;
+		if (bWaiting && IsActiveToday()) TryPlaceWaiting(TEXT("a scout has passed"), true);
 	}
 	// Scatters the frame latched (LatchScatter), taken here so the fixed steps decide; also just as a gust warning starts.
 	for (int32 i = 0; i < Swarms.Num(); ++i)

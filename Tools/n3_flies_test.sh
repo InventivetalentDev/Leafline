@@ -95,12 +95,12 @@ firstday)
 	add 31 "Leaf.GoLeaf"
 	add 32 "Leaf.Hold cut 3"
 	shot 33.5 "tree2-cutting"
-	add 32 "Leaf.Move"
-	add 37 "Leaf.StartDay 1"
-	add 40 "Leaf.TestLines 3 0.6 climb 11"
-	add 43 "Leaf.FliesInfo trail"
-	shot 46 "tree3-two"
-	T=55
+	add 37 "Leaf.Move"
+	add 42 "Leaf.StartDay 1"
+	add 45 "Leaf.TestLines 3 0.6 climb 11"
+	add 48 "Leaf.FliesInfo trail"
+	shot 51 "tree3-two"
+	T=60
 	;;
 prompt)
 	# The flies' shift prompt on the first fly day (tree 2): a scout walks home through a swarm on its own trail.
@@ -111,6 +111,9 @@ prompt)
 	add 8 "Leaf.StartDay 1"
 	add 11 "Leaf.FliesPromptTest ignore"
 	add 12 "Leaf.TestLines 1 0.6 climb 7"
+	# A swarm put on the scout's way at once (Leaf.FliesNow skips the rule that keeps swarms out of a walking scout's
+	# warning horizon), as when a later scout heads home along a trail that already has one.
+	add 12.5 "Leaf.FliesNow 1"
 	add 14 "Leaf.FliesInfo trail"
 	add 100 "Leaf.FliesInfo"
 	add 102 "Leaf.StartDay 1"

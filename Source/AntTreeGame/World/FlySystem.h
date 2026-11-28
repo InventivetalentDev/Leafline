@@ -236,7 +236,7 @@ private:
 	int32 BusiestLiveLine(int32 SkipSlot) const;
 	void Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why);
 	/** Waiting slots try to find a stretch (start of a shift, or a re-form). */
-	void TryPlaceWaiting(const TCHAR* Why);
+	void TryPlaceWaiting(const TCHAR* Why, bool bQuiet = false);
 	void ReForm(int32 Slot, const TCHAR* Why);
 	void Scatter(int32 Slot, const AAntPawn* By);
 	void Clear(int32 Slot);
@@ -254,6 +254,9 @@ private:
 	/** Frame side of the scatter (Tick): the path the player's ant moved since the last frame is tested against each
 	 *  present swarm, and a touch is latched for the next fixed step, so the outcome does not depend on the frame rate. */
 	void LatchScatter();
+	/** The route ahead of each laden, unguarded scout walking home on its own, as far as it gets in PromptSeconds: a swarm
+	 *  does not settle there, so the shift prompt always gets its full warning (empty without bShiftToReturning). */
+	void GatherPromptHorizons(TArray<FTrailPoint>& Out) const;
 	/** Seconds until this ant, following its route, is inside a present swarm (0 if it is), or < 0 if not within Horizon. */
 	float SecondsToSwarm(const AAntPawn* Ant, float Horizon) const;
 	FString Describe(const AAntPawn* Ant) const;
@@ -290,6 +293,11 @@ private:
 	int32 LastShifts = 0;
 	/** Lines laid today when the schedule last looked (a new line is a chance to settle, besides a shift start). */
 	int32 LastLineCount = 0;
+	/** A stretch was passed over because a laden scout walking home would reach it within PromptSeconds: look again soon. */
+	mutable bool bPromptBlocked = false;
+	/** Leaf.FliesNow: a test placement ignores the prompt horizon (GatherPromptHorizons). */
+	bool bIgnorePromptHorizon = false;
+	double NextBlockedRetry = 0.0;
 	/** LatchScatter: the player's ant and where it was on the last frame. */
 	TWeakObjectPtr<const AAntPawn> LastMine;
 	FVector LastMinePos = FVector::ZeroVector;
