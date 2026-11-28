@@ -123,20 +123,6 @@ struct FAntMoveTuning
 	 *  below the bark, W/S too) runs the other way on screen; on, the stick goes the way it points on screen there as
 	 *  well, but a fresh press behind a twig reverses an orbit. Leaf.Tune move bExactBehind True. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bExactBehind = false;
-	/** Low camera (P8 trial, off until the owner says): with the camera nearly in the bark's plane behind the ant, the
-	 *  exact mapping gives up (a rolled, grazing view) and its fallback, the old branch-on-screen rule, can send the ant
-	 *  the other way from the first frame. With this on, the reading there is the camera's forward and right projected
-	 *  onto the bark (W away from the camera along the surface): fully at LowCamFullDeg or less above the bark (and seen
-	 *  through the wood), easing back to the usual reading by LowCamEndDeg. Read at the press and held, as everywhere.
-	 *  Leaf.Tune move bLowCamProject True. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bLowCamProject = false;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float LowCamFullDeg = 8.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float LowCamEndDeg = 15.f;
-	/** Low camera, seen through the wood (the camera below the bark's plane): there "away along the surface" shows as
-	 *  DOWN on screen. Off: the projection anyway (W walks away, the third-person habit). On: the exact reading, also on
-	 *  bark facing away (W goes up on screen), where it is well conditioned (fit over LowCamBehindMinFit). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bLowCamBehindExact = false;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float LowCamBehindMinFit = 0.3f;
 	/** Junctions (P8, off until the owner has played it): the held stick direction is carried over the bark, and through
 	 *  the sharp curve where a branch leaves its parent it comes out turned (back up a limb, up the trunk instead of down,
 	 *  round the limb) while the stick still points elsewhere on screen. With this on, when the ant crosses from a branch
@@ -366,10 +352,7 @@ private:
 	/** Exact screen direction: fills the tangent directions whose screen image points up and right; returns the fit
 	 *  (see ExactMinFit), 0 when the bark is seen edge-on or there is no camera. */
 	float MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind = false) const;
-	/** Low camera trial: turn the reading toward the camera's forward and right projected onto the bark, by the low-camera
-	 *  weight (see bLowCamProject). */
-	void ApplyLowCamProjection(const FVector& N, const FVector& Axis, FVector& InOutFwd, FVector& InOutRight) const;
-	/** The input view: what the live reading is made of (exact, the old rule, the low-camera projection) in words. */
+	/** The input view: what the live reading is made of (exact, the old rule, or a blend) in words. */
 	FString DescribeReading() const;
 	/** The input view's label tag for the live reading: empty for the exact mapping, else what is in charge. */
 	FString ReadingTag() const;
@@ -485,12 +468,8 @@ private:
 	float JunctionAfter = 0.f;
 	bool bJunctionSpent = false;
 	float JunctionWeightUsed = 0.f;
-	// The last live reading (MakeScreenBasis, mode -1), for the input view: the exact fit (-1 none), the low-camera
-	// weight, the camera's height above the bark (deg), whether the exact reading behind the wood was used.
+	// The last live reading (MakeScreenBasis, mode -1), for the input view: the exact mapping's fit (-1 none).
 	mutable float ReadFit = -1.f;
-	mutable float ReadLowCam = 0.f;
-	mutable float ReadElevation = 0.f;
-	mutable bool bReadBehindExact = false;
 	/** ReadingTag() of the reading the held directions were taken with (at the press). */
 	FString HeldTag;
 

@@ -6,11 +6,12 @@ terrible at trunk-to-branch transitions". Their run was before the exact screen-
 
 ## Summary
 
-The switch, `bJunctionSteer` (off by default), measured on `main` with P6 and P3's push off (the final A/B below):
-**time over 45 deg at junctions 116.9 s to 72.2 s (-38 %), over 90 deg 66.0 s to 38.9 s (-41 %)**, 32 of 96 junction
-walks better by more than 0.25 s and 9 worse (each by under 1.1 s), and the 28 open-bark walks exactly the same (the
-steer never acted on them). An earlier session with the shipped defaults (P3's push on, noisier, `JunctionTest-final.log`,
-144 walks a variant) agrees:
+The switch, `bJunctionSteer` (off by default), with the Codex review's fixes, measured on `main` with P3's push off
+(round 2 below): **time over 45 deg at junctions 117.3 s to 74.2 s (-37 %), over 90 deg 65.8 s to 40.3 s (-39 %)**, 33 of
+96 junction walks better by more than 0.25 s and 8 worse (each by 1.1 s at most), and the 28 open-bark walks the same
+(the steer never acts on them). Before the fixes (the final A/B below) it was -38 % and -41 %. The low-camera trial for
+finding 1 failed its measure and is dropped; finding 1 stays known. An earlier session with the shipped defaults (P3's
+push on, noisier, `JunctionTest-final.log`, 144 walks a variant) agrees:
 
 | | junction walks (96) | open-bark walks (28) |
 |---|---|---|
@@ -226,6 +227,63 @@ the steer, which only helps after the crossing).
 
 
 
+## Round 2 (28 Nov): the Codex review's fixes, the low-camera trial, the input view's labels
+
+Measured on `main` of 27 Nov 22:58 (24d414c, P8 merged), P3's push off, 96 junction and 28 open-bark walks a variant,
+all starts matched (`Saved/Logs/JunctionTest-r2A.log` for 30 and 58 cm, `JunctionTest-r2B.log` for 122 and 195 cm).
+
+**The steer after the Codex review's fixes.** A ride, grip, cut, fall or teleport now resets the junction bookkeeping
+(a ride across a junction no longer counts as a walking crossing, a correction no longer resumes after a grip); for the
+same junction it re-arms only well away from where it fired (a crotch without a fillet or a gust's push back over the
+seam no longer fires it twice); a crossing at another junction restarts the follow with its own reading; the follow
+stops on a third branch (a twig); roots are left out; the basis turns as one rotation about the normal (a mirrored
+reading can no longer collapse a diagonal); the share closed is exponential in time with the trust inside the rate and
+the last tick clamped (frame-rate independent); a sweep puts its switches back when it ends. The window counts sim time,
+like the movement it corrects: below 10 fps both run slow together, so the window still covers the same ground.
+
+| | over 45 deg | over 90 deg | walks better / worse by over 0.25 s | open bark |
+|---|---|---|---|---|
+| `base` | 117.3 s | 65.8 s | | 3.25 s |
+| `bJunctionSteer` after the fixes | **74.2 s (-37 %)** | **40.3 s (-39 %)** | 33 / 8 | 3.24 s; the same |
+| (before the fixes, final A/B above) | 72.2 s (-38 %) | 38.9 s (-41 %) | 32 / 9 | the same |
+
+The 8 worse walks, base then steer: r120 above cam3 1.25 to 2.35 s, r120 oblique cam3 0 to 1.26, r120 off cam2 0.34 to
+1.19, r30 below cam3 0.41 to 1.42, r60 oblique cam0 0.65 to 1.13, r60 oblique cam3 0.11 to 1.11, r60 offflank cam1 0.53
+to 1.15, r60 side cam3 1.34 to 1.67 (each 1.1 s more at most; three of them, all with the camera at the side, by more
+than a second).
+
+**The low-camera trial (finding 1): failed its measure, dropped.** As briefed: in the views where the exact mapping
+gives up, read W and D from the camera's forward and right projected onto the bark (fully at 8 deg or less above the
+bark and when seen through the wood, easing out by 15), read at the press and held. Because "away along the surface"
+shows as down on screen when the camera is below the bark's plane, a second variant used the exact reading there
+instead (`bLowCamBehindExact`).
+
+| | worst walks of finding 1 within 45 deg at the press | open bark, camera above the band | walks worse by over 1 s | junctions over 45 deg |
+|---|---|---|---|---|
+| projection as designed | 1 of 5 | 27 of 27 the same | 6 | 126.0 s (+7 %) |
+| projection, exact below the bark | 2 of 5 | 27 of 27 the same | 3 | 119.1 s (+2 %) |
+
+Press angle, base to projection (to projection with the exact reading below): r120 offflank cam0, camera 1 deg above
+the bark: 154 to 37 deg (37), over 45 deg 4.98 to 2.24 s (1.72): fixed. r60 offflank cam0, 2 deg below: 165 to 164
+(164). r60 off cam0, 6 deg below: 141 to 180 (1, fixed by the exact reading). r30 below cam2, 3 deg below: 93 to 139
+(140). r30 above cam0, 5 deg below: 99 to 175 (174). Two reasons, both visible in the walks: below the bark's plane the
+projection's "up" is down on screen, and where the bark's plane is steep in the view (a limb's flank seen by a level
+camera, even 8 deg above it) "away along the surface" runs toward the vanishing point, sideways on screen, so the
+projection turned a 33 deg press into 179 (r30 side cam2). It is removed from the code; finding 1 stays known.
+
+**The input view's labels** now say which reading their paths come from when it is not the exact mapping (`W (old
+rule)`; the held reading while the stick is held), and a line gives the live reading in words; the title no longer
+says "exact (trial)" whatever is in charge. The W path was already where the ant goes (it is drawn from the same
+reading); the labels now also say why. Shots (input view on):
+
+- r60 off cam0, the camera 10 deg below the bark at 0.4 s: off, the labels read "W (old rule)" with A and D swapped and
+  the line says "a press now reads: old rule (bark edge-on or seen through the wood)", `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-7-r60-off-cam0-off-labels-0.4s.png`;
+  with the projection (removed since), "W (low-cam)", `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-7-r60-off-cam0-lowcam-0.4s.png`. The stick is down; in
+  both, the S label sits above the ant, as the ant then goes.
+- r120 offflank cam0 at 2.0 s, the one walk the projection fixed: off `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-8-r120-offflank-cam0-off-2.0s.png`, with
+  the projection `C:\Users\Haylee\.t3\worktrees\AntTreeGame\t3-3c6facc0-44ccc4fc28efcdcc\Saved\RefShots\p8\p8-8-r120-offflank-cam0-lowcam-2.0s.png` ("W (low-cam)" up-left of the ant, where the stick
+  points).
+
 ## Method
 
 **Harness.** `Leaf.JunctionTest`, `Leaf.JunctionSweep` and `Leaf.JunctionList` (`Source/AntTreeGame/Debug/JunctionCommands.cpp`,
@@ -307,22 +365,21 @@ in charge.
    that tree's limb of the nearest radius.
 4. Judge: through a junction, does the ant keep going the way the stick points on screen, without jerks? And is
    anything on plain bark (the trunk away from limbs, the middle of a limb) different? It should not be.
-5. Also try, as a separate question, `Leaf.Tune move bExactBehind True` on a limb's flank or underside with the camera
-   behind and low, and lowering `ExactMinFit` / `ExactFullFit` (for example 0.2 / 0.35): that is where the worst walks
-   start reversed (see questions).
+5. Not worth a trial: the worst walks (a limb's flank or underside with the camera behind and low) start reversed with
+   or without the steer, and neither `bExactBehind` nor the low-camera projection fixed them (see round 2 and the
+   questions). The input view's labels show it when it happens: `W (old rule)`.
 
 ## Questions for the overseer and the owner
 
 1. **`bJunctionSteer` default.** Recommendation: on (without the gate), if the owner finds it right by hand. It
    changes nothing away from junctions and cuts time over 45 deg at junctions by 38 % and over 90 deg by 41 %; the brief
    keeps it off until the owner has played it.
-2. **The reversed press in grazing views along limbs** (finding 1, the three worst walks; it also happens away from
-   junctions). It comes from the exact mapping's hand-over to the old rule when the bark is seen at a grazing angle or
-   through the wood, which the owner approved on 15 Nov for orbits round twigs. Making the exact mapping reach further
-   (`bExactBehind`, lower `ExactMinFit`/`ExactFullFit`) changes open bark, so it is the owner's call. `bExactBehind` alone
-   measured no net gain (115.9 against 112.6 s at junctions, 14 walks better, 13 worse), because most of these walks are
-   grazing, not behind. Recommendation: a short design pass on the fallback in grazing views (for example reading the
-   stick against the branch on screen only for the sideways part, keeping W/S exact), not a tuning tweak this weekend.
+2. **The reversed press in grazing views along limbs** (finding 1, the worst walks; it also happens away from junctions).
+   Known, not fixed. `bExactBehind` gained nothing, and the low-camera projection (round 2) fixed one of the five worst
+   walks but made six others worse by more than a second; both are measured above. What these walks share is a camera
+   behind the ant and just below or level with the bark's plane, where no reading of the stick on screen is both stable
+   and screen-literal. Recommendation: leave it for this jam; if it comes up in play, the camera (keeping a few degrees
+   above the bark the ant stands on) is the lever, not the stick's mapping.
 3. **Into a limb's underside with the camera ahead** (finding 3) stays at 2.6 to 2.9 s with the steer (from 2.9 to
    3.0 s; the worst angle drops from 180 to 97 and 151 deg): after the crossing the live reading is itself poor there
    (seen through the limb). Recommendation: leave it; the camera ahead of

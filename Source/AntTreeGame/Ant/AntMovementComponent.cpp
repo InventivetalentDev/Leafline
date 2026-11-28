@@ -28,18 +28,6 @@ namespace
 		return Len <= MaxDelta || Len < UE_SMALL_NUMBER ? Target : Current + Delta * (MaxDelta / Len);
 	}
 
-	/** Turn From toward To about the normal N by Alpha (0..1) of the angle between them on the bark (both projected onto
-	 *  the tangent plane first), so the turn stays in the plane and never passes through zero. */
-	FVector TurnInPlane(const FVector& From, const FVector& To, const FVector& N, double Alpha)
-	{
-		const FVector A = (From - N * FVector::DotProduct(From, N)).GetSafeNormal();
-		const FVector B = (To - N * FVector::DotProduct(To, N)).GetSafeNormal();
-		if (A.IsNearlyZero()) return B;
-		if (B.IsNearlyZero()) return A;
-		const double Ang = FMath::Atan2(FVector::DotProduct(FVector::CrossProduct(A, B), N), FVector::DotProduct(A, B));
-		return FQuat(N, Ang * FMath::Clamp(Alpha, 0.0, 1.0)).RotateVector(A).GetSafeNormal();
-	}
-
 	FVector AnyPerpendicular(const FVector& N)
 	{
 		const FVector Ref = FMath::Abs(N.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector;
@@ -365,12 +353,7 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 		FVector EF, ER, LF, LR;
 		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER, Mode == 2);
 		const float W = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
-		if (Mode < 0)
-		{
-			ReadFit = Fit;
-			ReadLowCam = 0.f;
-			bReadBehindExact = false;
-		}
+		if (Mode < 0) ReadFit = Fit;
 		if (W >= 1.f)
 		{
 			OutFwd = EF;
@@ -392,8 +375,6 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 				if (OutRight.IsNearlyZero()) OutRight = W >= 0.5f ? ER : LR;
 			}
 		}
-		// The low-camera trial post-processes the live reading only (not the comparisons of Leaf.ScreenDirLog).
-		if (Mode < 0 && Tuning.bLowCamProject) ApplyLowCamProjection(N, Axis, OutFwd, OutRight);
 		return;
 	}
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
@@ -469,43 +450,6 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 	OutRight = R.GetSafeNormal();
 }
 
-void UAntMovementComponent::ApplyLowCamProjection(const FVector& N, const FVector& Axis, FVector& InOutFwd, FVector& InOutRight) const
-{
-	// How high the camera is above the bark's plane at the ant (deg); below 0 it sees the ant through the wood.
-	const FVector ToCam = (bHasCamPos ? FVector(CamPos - Pos) : -CamForward).GetSafeNormal();
-	const float Elev = (float)FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(FVector::DotProduct(ToCam, N), -1.0, 1.0)));
-	ReadElevation = Elev;
-	const float Wp = Elev < 0.f ? 1.f : 1.f - FMath::SmoothStep(Tuning.LowCamFullDeg, FMath::Max(Tuning.LowCamEndDeg, Tuning.LowCamFullDeg + 0.1f), Elev);
-	ReadLowCam = Wp;
-	if (Wp <= 0.f) return;
-	// The camera's forward and right on the bark: W away from the camera along the surface, D its right.
-	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
-	FVector TF = ProjectOnPlane(CamForward, N).GetSafeNormal();
-	if (TF.IsNearlyZero()) return; // looking straight at the bark: not a low camera (cannot happen inside the band)
-	FVector TR = ProjectOnPlane(CamRightV, N);
-	if (TR.SizeSquared() < 0.04)
-	{
-		// The bark is edge-on and rolled (its plane shows as a line across the view): right is the bark's sideways.
-		TR = FVector::CrossProduct(N, TF);
-		if (FVector::DotProduct(TR, CamRightV) < 0.0) TR = -TR;
-	}
-	TR.Normalize();
-	if (Elev < 0.f && Tuning.bLowCamBehindExact)
-	{
-		// Below the bark's plane "away" shows as down on screen; the screen-literal reading there is the exact one.
-		FVector BF, BR;
-		const float BFit = MakeExactScreenBasis(N, Axis, BF, BR, true);
-		if (BFit >= Tuning.LowCamBehindMinFit)
-		{
-			TF = BF;
-			TR = BR;
-			bReadBehindExact = true;
-		}
-	}
-	InOutFwd = TurnInPlane(InOutFwd, TF, N, Wp);
-	InOutRight = TurnInPlane(InOutRight, TR, N, Wp);
-}
-
 FString UAntMovementComponent::DescribeReading() const
 {
 	if (!Tuning.bExactScreenDir) return TEXT("old rule (bExactScreenDir off)");
@@ -514,18 +458,12 @@ FString UAntMovementComponent::DescribeReading() const
 	if (W >= 1.f) Out = FString::Printf(TEXT("exact (fit %.2f)"), ReadFit);
 	else if (W <= 0.f) Out = ReadFit <= 0.f ? FString(TEXT("old rule (bark edge-on or seen through the wood)")) : FString::Printf(TEXT("old rule (fit %.2f, grazing view)"), ReadFit);
 	else Out = FString::Printf(TEXT("exact %d%% / old rule %d%% (fit %.2f)"), FMath::RoundToInt(W * 100.f), 100 - FMath::RoundToInt(W * 100.f), ReadFit);
-	if (Tuning.bLowCamProject && ReadLowCam > 0.f)
-	{
-		Out += FString::Printf(TEXT(", then %d%% %s (camera %.0f deg %s the bark)"), FMath::RoundToInt(ReadLowCam * 100.f),
-			bReadBehindExact ? TEXT("exact through the wood") : TEXT("camera projection"), FMath::Abs(ReadElevation), ReadElevation < 0.f ? TEXT("below") : TEXT("above"));
-	}
 	return Out;
 }
 
 FString UAntMovementComponent::ReadingTag() const
 {
 	if (!Tuning.bExactScreenDir) return FString();
-	if (Tuning.bLowCamProject && ReadLowCam >= 0.5f) return bReadBehindExact ? TEXT(" (through wood)") : TEXT(" (low-cam)");
 	const float W = ReadFit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), ReadFit);
 	return W < 0.5f ? FString(TEXT(" (old rule)")) : FString();
 }
@@ -800,7 +738,7 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 		if (BranchBlend >= 0.99f) { Rule = FString::Printf(TEXT("screen direction, branch: %s"), Snap); RuleColor = FColor::Orange; }
 		else if (BranchBlend > 0.01f) { Rule = FString::Printf(TEXT("screen direction, %d%% branch (%s)"), FMath::RoundToInt(BranchBlend * 100.f), Snap); RuleColor = FColor::Yellow; }
 		else { Rule = TEXT("screen direction, free"); }
-		if (Tuning.bExactScreenDir) Rule += TEXT(", exact (trial)");
+		if (Tuning.bExactScreenDir) Rule += TEXT(", exact mapping");
 	}
 	else if (bWantsMove && !bWheel && ThinBlend > 0.01f) { Rule = TEXT("thin-branch rules (gentle stick)"); RuleColor = FColor::Magenta; }
 	else if (BranchBlend >= 0.99f) { Rule = TEXT("steering wheel"); RuleColor = FColor::Orange; }
