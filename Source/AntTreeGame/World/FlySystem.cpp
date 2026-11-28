@@ -10,6 +10,7 @@
 #include "World/ExposureOverlay.h"
 #include "Containers/Ticker.h"
 #include "Colony/LineSystem.h"
+#include "Colony/TrailNetwork.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Game/Upgrades.h"
 #include "Audio/LeaflineAudioSubsystem.h"
@@ -138,6 +139,8 @@ void AFlySystem::StartDay()
 	bWasHidden = false;
 	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = QuickPasses = 0;
 	bSummaryLogged = false;
+	bEarlyDone = false;
+	bHintSeen = false;
 	if (IsActiveToday() && SwarmsToday > 0 && GFlyHintSessionDay < 0) GFlyHintSessionDay = Day;
 	bHintDay = IsActiveToday() && GFlyHintSessionDay == Day;
 	if (bFlyDay)
@@ -172,6 +175,8 @@ bool AFlySystem::IsHiddenByWind() const
 bool AFlySystem::ShouldShowHint() const
 {
 	if (!IsActiveToday() || !(bFirstFlyDay || bHintDay)) return false;
+	// O2b: only once a swarm has been on screen nearby or close to the controlled ant (UpdateHintSeen).
+	if (Tuning.bEarlySwarm && !bHintSeen) return false;
 	for (const FSwarm& S : Swarms)
 	{
 		if (S.State == ESwarmState::Present) return true;
@@ -208,6 +213,35 @@ int32 AFlySystem::NearestRoutePoint(const TArray<FTrailPoint>& R, const FVector&
 	return Best;
 }
 
+void AFlySystem::UpdateHintSeen()
+{
+	if (bHintSeen || !Tuning.bEarlySwarm || !IsActiveToday() || !(bFirstFlyDay || bHintDay) || !InSimPhase() || IsHiddenByWind() && !Tuning.bClingInGust) return;
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	if (!Ant || !Ant->GetAntMovement() || !PC->PlayerCameraManager) return;
+	const FVector P = Ant->GetAntMovement()->GetSurfacePosition();
+	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+	int32 SizeX = 0, SizeY = 0;
+	PC->GetViewportSize(SizeX, SizeY);
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		const FSwarm& S = Swarms[i];
+		if (S.State != ESwarmState::Present || S.VisAlpha < 0.5f) continue;
+		const FVector C = S.VisCenter;
+		const double Near = FVector::Dist(P, C);
+		FVector2D Scr;
+		const bool bOnScreen = FVector::Dist(Cam, C) <= Tuning.HintSeeDistance && PC->ProjectWorldLocationToScreen(C, Scr) &&
+			Scr.X >= 0.0 && Scr.Y >= 0.0 && Scr.X <= SizeX && Scr.Y <= SizeY;
+		if (Near <= Tuning.HintNearDistance || bOnScreen)
+		{
+			bHintSeen = true;
+			UE_LOG(LogLeafline, Log, TEXT("Flies hint shown (day %d): swarm %d %s, %.0f m from the controlled ant"), Day, i,
+				bOnScreen ? TEXT("on screen") : TEXT("near"), Near / 100.0);
+			return;
+		}
+	}
+}
+
 void AFlySystem::UpdateRowTracking()
 {
 	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
@@ -221,10 +255,11 @@ void AFlySystem::UpdateRowTracking()
 	const FVector P = Ant->GetAntMovement()->GetSurfacePosition();
 	for (const FSwarm& S : Swarms)
 	{
-		if (S.State != ESwarmState::Present || !Lines->GetLines().IsValidIndex(S.Line)) continue;
+		const TArray<FTrailPoint>* Route = S.State == ESwarmState::Present ? SwarmRoute(S) : nullptr;
+		if (!Route) continue;
 		double D = 0.0;
-		const int32 k = NearestRoutePoint(Lines->GetLines()[S.Line].Route, P, D);
-		FRowTrack& T = RowTrack.FindOrAdd(S.Line);
+		const int32 k = NearestRoutePoint(*Route, P, D);
+		FRowTrack& T = RowTrack.FindOrAdd(S.bOld ? -1000 - (int32)(&S - Swarms.GetData()) : S.Line);
 		// Moved two route points or more along it: that is the way it is going; jitter in place is not.
 		if (k != INDEX_NONE && D < 300.0)
 		{
@@ -249,11 +284,13 @@ void AFlySystem::GetRows(const AAntPawn* Ant, TArray<FFlyRow>& Out) const
 	const bool bDown = AreSwarmsDown();
 	for (const FSwarm& S : Swarms)
 	{
-		if (S.State != ESwarmState::Present || !Lines->GetLines().IsValidIndex(S.Line)) continue;
-		const FColonyLine& L = Lines->GetLines()[S.Line];
+		const TArray<FTrailPoint>* RouteP = S.State == ESwarmState::Present ? SwarmRoute(S) : nullptr;
+		if (!RouteP) continue;
+		struct { const TArray<FTrailPoint>& Route; } L{ *RouteP };
 		FFlyRow Row;
 		Row.Line = S.Line;
-		Row.Number = L.Number;
+		Row.bOld = S.bOld;
+		Row.Number = S.bOld ? 0 : Lines->GetLines()[S.Line].Number;
 		Row.bDown = bDown;
 		Row.Pos = S.Center + S.CenterN * Tuning.HoverHeight;
 		Row.Dist = FVector::Dist(P, Row.Pos);
@@ -262,7 +299,7 @@ void AFlySystem::GetRows(const AAntPawn* Ant, TArray<FFlyRow>& Out) const
 		if (k != INDEX_NONE && D <= Reach)
 		{
 			Row.bOnTrail = true;
-			const FRowTrack* T = RowTrack.Find(S.Line);
+			const FRowTrack* T = RowTrack.Find(S.bOld ? -1000 - (int32)(&S - Swarms.GetData()) : S.Line);
 			// Not moved along it yet: a laden ant heads home (toward the nest), an empty one out (toward the patch).
 			const int32 Sign = T && T->Sign != 0 ? T->Sign : (Ant->IsCarrying() ? -1 : 1);
 			const bool bTowardPatch = k < S.From; // the stretch lies on the patch side of the ant
@@ -311,7 +348,7 @@ FString AFlySystem::GetRowText(const FFlyRow& Row)
 	}
 	else
 	{
-		T = FString::Printf(TEXT("Flies on the %s trail, %s"), GetTrailColourName(Row.Number),
+		T = FString::Printf(TEXT("Flies on %s, %s"), Row.bOld ? TEXT("yesterday's trail") : *FString::Printf(TEXT("the %s trail"), GetTrailColourName(Row.Number)),
 			Row.Height > 0 ? TEXT("above you") : (Row.Height < 0 ? TEXT("below you") : TEXT("at your height")));
 	}
 	if (Row.bDown) T += TEXT(", down in the gust");
@@ -327,7 +364,7 @@ bool AFlySystem::GetPointerTarget(const AAntPawn* Ant, FVector& OutPos, float& O
 	for (const FSwarm& S : Swarms)
 	{
 		if (S.State != ESwarmState::Present) continue;
-		if (!S.bFixed && !(Lines && Lines->GetLines().IsValidIndex(S.Line))) continue;
+		if (!S.bFixed && !SwarmRoute(S)) continue;
 		const FVector C = S.Center + S.CenterN * Tuning.HoverHeight;
 		const double D = FVector::Dist(P, C);
 		if (D < Best)
@@ -621,11 +658,66 @@ int32 AFlySystem::BusiestLiveLine(int32 SkipSlot) const
 void AFlySystem::Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why)
 {
 	if (!Swarms.IsValidIndex(Slot) || !Lines || !Lines->GetLines().IsValidIndex(Pick.Line)) return;
-	const FColonyLine& L = Lines->GetLines()[Pick.Line];
+	PlaceOnRoute(Slot, Lines->GetLines()[Pick.Line].Route, Pick, INDEX_NONE, Why);
+}
+
+const TArray<FTrailPoint>* AFlySystem::SwarmRoute(const FSwarm& S) const
+{
+	if (S.bOld) return &S.OldRoute;
+	return Lines && Lines->GetLines().IsValidIndex(S.Line) ? &Lines->GetLines()[S.Line].Route : nullptr;
+}
+
+void AFlySystem::PlaceWaitingOnOld(const TCHAR* Why)
+{
+	if (!Tuning.bEarlySwarm || !IsActiveToday() || !Director || !Director->GetTrails()) return;
+	const ATrailNetwork* Trails = Director->GetTrails();
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		if (Swarms[i].State != ESwarmState::Waiting) continue;
+		FStretchPick Best;
+		int32 BestPath = INDEX_NONE;
+		for (int32 p = 0; p < Trails->NumPaths(); ++p)
+		{
+			if (!Trails->IsYesterdayPath(p) || Trails->GetPoints(p).Num() < 2) continue;
+			FStretchPick P;
+			if (FindStretchWithFallback(Trails->GetPoints(p), i, P) && (BestPath == INDEX_NONE || P.Exposure < Best.Exposure))
+			{
+				Best = P;
+				BestPath = p;
+			}
+		}
+		if (BestPath != INDEX_NONE) PlaceOnRoute(i, Trails->GetPoints(BestPath), Best, BestPath, Why);
+		else UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch on yesterday's trails (%s; %d of them)"), i, Why, Trails->NumYesterdayPaths());
+	}
+}
+
+void AFlySystem::TryMoveOld(const TCHAR* Why)
+{
+	if (!Tuning.bEarlySwarm) return;
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		if (Swarms[i].State != ESwarmState::Present || !Swarms[i].bOld) continue;
+		FStretchPick P;
+		if (FindStretch(INDEX_NONE, i, true, P)) Place(i, P, Why);
+	}
+}
+
+void AFlySystem::PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, const FStretchPick& Pick, int32 OldPath, const TCHAR* Why)
+{
+	if (!Swarms.IsValidIndex(Slot) || Route.Num() < 2) return;
+	const TArray<FTrailPoint> RouteCopy = Route; // Route may be this swarm's own OldRoute
+	const TArray<FTrailPoint>& R = RouteCopy;
 	FSwarm& S = Swarms[Slot];
+	// Moving from a place in sight (O2b): the look flies over instead of starting afresh.
+	S.bMoved = Tuning.bEarlySwarm && S.State == ESwarmState::Present && !S.bFixed;
+	S.MoveFrom = S.Center + S.CenterN * Tuning.HoverHeight;
 	S.State = ESwarmState::Present;
 	S.bFixed = false;
-	S.Line = Pick.Line;
+	S.bOld = OldPath != INDEX_NONE;
+	S.Line = S.bOld ? INDEX_NONE : Pick.Line;
+	if (S.bOld) S.OldRoute = R;
+	else S.OldRoute.Reset();
+	struct FL { const TArray<FTrailPoint>& Route; int32 Number; } L{ R, S.bOld ? 0 : (Lines && Lines->GetLines().IsValidIndex(Pick.Line) ? Lines->GetLines()[Pick.Line].Number : 0) };
 	S.From = FMath::Clamp(FMath::Min(Pick.From, Pick.To), 0, L.Route.Num() - 1);
 	S.To = FMath::Clamp(FMath::Max(Pick.From, Pick.To), 0, L.Route.Num() - 1);
 	S.Exposure = Pick.Exposure;
@@ -655,9 +747,10 @@ void AFlySystem::Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why)
 	for (int32 k = 1; k <= Mid; ++k) FromNest += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
 	double RouteLen = FromNest;
 	for (int32 k = Mid + 1; k < L.Route.Num(); ++k) RouteLen += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
-	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on Trail %d (%s), %.1f m along it from the nest (%.1f m from the patch) at %s, exposure %.2f (route points %d..%d)%s"),
-		Slot, L.Number, Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
-		Pick.bFallback ? TEXT(", fallback: a short trail, the stretch farthest from the patch") : TEXT(""));
+	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on %s (%s), %.1f m along it from the nest (%.1f m from the patch) at %s, exposure %.2f (route points %d..%d)%s%s"),
+		Slot, S.bOld ? *FString::Printf(TEXT("yesterday's trail %d"), OldPath) : *FString::Printf(TEXT("Trail %d"), L.Number), Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
+		Pick.bFallback ? TEXT(", fallback: a short trail, the stretch farthest from the patch") : TEXT(""),
+		S.bMoved ? *FString::Printf(TEXT(", flying over from %s"), *S.MoveFrom.ToCompactString()) : TEXT(""));
 }
 
 void AFlySystem::TryPlaceWaiting(const TCHAR* Why, bool bQuiet)
@@ -694,6 +787,7 @@ void AFlySystem::ReForm(int32 Slot, const TCHAR* Why)
 	else
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d (%s) finds no live trail with a sheltered stretch; it waits for the next shift"), Slot, Why);
+		PlaceWaitingOnOld(Why);
 	}
 }
 
@@ -733,6 +827,9 @@ void AFlySystem::Clear(int32 Slot)
 	S.State = ESwarmState::Waiting;
 	S.Line = INDEX_NONE;
 	S.bFixed = false;
+	S.bOld = false;
+	S.bMoved = false;
+	S.OldRoute.Reset();
 	S.Pts.Reset();
 	S.Normals.Reset();
 }
@@ -972,9 +1069,9 @@ void AFlySystem::DebugGoto(int32 Slot, float Metres, bool bAim)
 	}
 	const FSwarm& S = Swarms[Slot];
 	FVector P = S.Pts[0], Facing = S.Pts.Num() > 1 ? S.Pts[1] - S.Pts[0] : FVector::UpVector;
-	if (Lines && Lines->GetLines().IsValidIndex(S.Line))
+	if (const TArray<FTrailPoint>* RouteP = SwarmRoute(S))
 	{
-		const TArray<FTrailPoint>& R = Lines->GetLines()[S.Line].Route;
+		const TArray<FTrailPoint>& R = *RouteP;
 		if (Metres < 0.f)
 		{
 			// O2: negative, on the patch side of the stretch, facing home down the trail (the own-ant prompt's test).
@@ -1190,7 +1287,17 @@ void AFlySystem::Advance(float Dt)
 	{
 		LastShifts = Shifts;
 		// Also in the harvest: AutoPlay's scouts lay their lines in one frame and the harvest starts in the same frame.
-		if (IsActiveToday()) TryPlaceWaiting(TEXT("a shift starts"));
+		if (IsActiveToday())
+		{
+			TryMoveOld(TEXT("a shift starts"));
+			TryPlaceWaiting(TEXT("a shift starts"));
+		}
+	}
+	// O2b: from the start of a fly day a swarm is out, on yesterday's trails, before any line is live.
+	if (Tuning.bEarlySwarm && !bEarlyDone && IsActiveToday() && bShift)
+	{
+		bEarlyDone = true;
+		PlaceWaitingOnOld(TEXT("the day starts"));
 	}
 	// A new trail is a chance too (the last scout's trail can be the only one with a sheltered stretch, and the harvest
 	// starts with no further shift).
@@ -1202,7 +1309,11 @@ void AFlySystem::Advance(float Dt)
 			for (int32 k = FMath::Max(LastLineCount, 0); k < NumLines; ++k) LogLineCheck(k);
 		}
 		LastLineCount = NumLines;
-		if (IsActiveToday() && NumLines > 0) TryPlaceWaiting(TEXT("a trail is laid"));
+		if (IsActiveToday() && NumLines > 0)
+		{
+			TryMoveOld(TEXT("a trail is laid"));
+			TryPlaceWaiting(TEXT("a trail is laid"));
+		}
 	}
 	// A stretch was passed over for a scout walking home towards it: look again every 2 s until it has passed (quietly).
 	if (bPromptBlocked && Clock >= NextBlockedRetry)
@@ -1210,8 +1321,12 @@ void AFlySystem::Advance(float Dt)
 		bPromptBlocked = false;
 		NextBlockedRetry = Clock + 2.0;
 		bool bWaiting = false;
-		for (const FSwarm& S : Swarms) bWaiting |= S.State == ESwarmState::Waiting;
-		if (bWaiting && IsActiveToday()) TryPlaceWaiting(TEXT("a scout has passed"), true);
+		for (const FSwarm& S : Swarms) bWaiting |= S.State == ESwarmState::Waiting || (S.State == ESwarmState::Present && S.bOld);
+		if (bWaiting && IsActiveToday())
+		{
+			TryMoveOld(TEXT("a scout has passed"));
+			TryPlaceWaiting(TEXT("a scout has passed"), true);
+		}
 	}
 	// Scatters the frame latched (LatchScatter), taken here so the fixed steps decide; also just as a gust warning starts.
 	for (int32 i = 0; i < Swarms.Num(); ++i)
@@ -1230,7 +1345,7 @@ void AFlySystem::Advance(float Dt)
 			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d re-forms at %s (test swarm)"), i, *S.Center.ToCompactString());
 		}
 		else if (S.State == ESwarmState::Scattered && Clock + 1e-6 >= S.Until) ReForm(i, TEXT("re-forms after scattering"));
-		else if (S.State == ESwarmState::Present && !S.bFixed && !IsLineBusy(S.Line))
+		else if (S.State == ESwarmState::Present && !S.bFixed && !S.bOld && !IsLineBusy(S.Line))
 		{
 			ReForm(i, TEXT("its trail ran dry"));
 		}
@@ -1371,6 +1486,7 @@ void AFlySystem::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	LatchScatter();
 	UpdateRowTracking();
+	UpdateHintSeen();
 	UpdateVisual(DeltaTime);
 }
 
@@ -1466,8 +1582,18 @@ void AFlySystem::UpdateVisual(float Dt)
 	{
 		FSwarm& S = Swarms[si];
 		const bool bPlaced = S.State == ESwarmState::Present;
-		if (S.VisSerial != S.Serial && bPlaced)
+		if (S.VisSerial != S.Serial && bPlaced && S.bMoved && S.Specks.Num() > 0 && S.VisAlpha > 0.1f && S.VisScatter < 0.f)
 		{
+			// O2b: moved to a live line from a place in sight: the same specks fly over along the bark (below).
+			S.VisSerial = S.Serial;
+			S.bMoved = false;
+			S.VisFlightT = 0.f;
+			S.VisFlightFrom = S.VisCenter;
+		}
+		else if (S.VisSerial != S.Serial && bPlaced)
+		{
+			S.bMoved = false;
+			S.VisFlightT = 1.f;
 			// A new place: a fresh ball of specks.
 			S.VisSerial = S.Serial;
 			S.VisScatterSerial = S.ScatterSerial;
@@ -1532,6 +1658,20 @@ void AFlySystem::UpdateVisual(float Dt)
 		const float Rate = Target > S.VisAlpha ? 3.f / FMath::Max(Tuning.FadeInSeconds, 0.05f) : 3.f / FMath::Max(Tuning.FadeOutSeconds, 0.05f);
 		S.VisAlpha = S.VisScatter >= 0.f ? Ease(S.VisAlpha, 0.f, 2.5f, Dt) : Ease(S.VisAlpha, Target, Rate, Dt);
 		S.VisCenter = EaseV(S.VisCenter, CenterTarget, 2.5f, Dt);
+		if (S.VisFlightT < 1.f && bPlaced)
+		{
+			// The flight: from where the ball was to the new stretch, over the bark (projected) with a lift in the middle.
+			S.VisFlightT = FMath::Min(1.f, S.VisFlightT + Dt / FMath::Max(Tuning.FlightSeconds, 0.2f));
+			const float Tf = S.VisFlightT * S.VisFlightT * (3.f - 2.f * S.VisFlightT);
+			FVector Fp = FMath::Lerp(S.VisFlightFrom, S.Center + S.CenterN * Tuning.HoverHeight, (double)Tf);
+			FVector Fn = S.CenterN;
+			if (Tree && Tree->GetField().Project(Fp, Fn, Tuning.HoverHeight + 100.f * FMath::Sin(PI * Tf)))
+			{
+				S.VisN = Fn.GetSafeNormal();
+			}
+			S.VisCenter = Fp;
+			if (S.VisFlightT >= 1.f) S.VisN = S.CenterN;
+		}
 
 		// Drift toward a laden ant inside the swarm (the nearest one).
 		float ChaseW = 0.f;

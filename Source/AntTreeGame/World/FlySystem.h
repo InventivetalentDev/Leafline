@@ -33,6 +33,17 @@ struct FFliesTuning
 	/** O2: in a gust the swarm stays in sight, down on the bark of its stretch (harmless, as before), its hum faint and
 	 *  lower; the trail row ("down in the gust") and the wind map's patch stay. Off: it sinks out of sight (N3). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bClingInGust = true;
+	/** O2b (overseer, 28 Nov): a swarm is out from the start of a fly day, on the least exposed stretch of yesterday's
+	 *  trails; when a line goes live it flies over to it at once (FlightSeconds); the hint waits until a swarm is on
+	 *  screen within HintSeeDistance or within HintNearDistance of the controlled ant. Off: swarms settle only on live
+	 *  lines, at a shift start or when a line is laid, and the hint shows as soon as one is out (N3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bEarlySwarm = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float FlightSeconds = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float HintNearDistance = 1000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float HintSeeDistance = 3000.f;
+	/** Tests only (Leaf.AutoPlay buy): AutoPlay buys Guards when it is the cheapest row (overseer, 28 Nov: Sunday's run
+	 *  reports the economy both ways). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bAutoPlayBuysGuards = true;
 	/** One tree per stage: flies from the colony's first day on this tree (0 the first tree; 1 the second). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstFlyStage = 1;
 	/** One tree off (a new tree every day): flies from this day. */
@@ -144,6 +155,7 @@ struct FFlyRow
 	float Metres = 0.f;        // on the trail, ahead: along the trail to the swarm's near end
 	int32 Height = 0;          // off the trail: 1 above, 0 at your height, -1 below
 	bool bDown = false;        // clinging in a gust (bClingInGust)
+	bool bOld = false;         // on one of yesterday's trails (O2b; Number 0)
 	double Dist = 0.0;         // straight-line distance from the ant (rows nearest first)
 	FVector Pos = FVector::ZeroVector; // the swarm's middle, hovering
 };
@@ -279,6 +291,14 @@ private:
 		struct FSpeck { FVector Pos = FVector::ZeroVector; FVector Vel = FVector::ZeroVector; FVector Phase = FVector::ZeroVector; FVector Freq = FVector::OneVector; float Wing = 0.f; float WingHz = 0.f; FVector Out = FVector::ZeroVector;
 			FVector Spot = FVector::ZeroVector; FVector SpotN = FVector::UpVector; float Along = 0.5f; float Across = 0.f; int32 SpotSerial = -1; };
 		float VisDown = 0.f;           // bClingInGust: 0 flying, 1 down on the bark (eased)
+		// O2b: on one of yesterday's trails (no line; OldRoute is that trail's points, nest first).
+		bool bOld = false;
+		TArray<FTrailPoint> OldRoute;
+		// O2b: moved from a present place (sim, Place): the look flies over from MoveFrom instead of starting afresh.
+		bool bMoved = false;
+		FVector MoveFrom = FVector::ZeroVector;
+		float VisFlightT = 1.f;        // 0..1 along the flight (visible)
+		FVector VisFlightFrom = FVector::ZeroVector;
 		TArray<FSpeck> Specks;
 		TWeakObjectPtr<ULeaflineAudioLoop> Hum;
 	};
@@ -313,6 +333,18 @@ private:
 	/** The live line with the most recruits on it (more pieces left, then the lower number, on ties). */
 	int32 BusiestLiveLine(int32 SkipSlot) const;
 	void Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why);
+	/** O2b: the stretch on a route (a line's, or one of yesterday's trails with OldPath >= 0). */
+	void PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, const FStretchPick& Pick, int32 OldPath, const TCHAR* Why);
+	/** O2b: waiting slots take the least exposed stretch of yesterday's trails (none on a new tree). */
+	void PlaceWaitingOnOld(const TCHAR* Why);
+	/** O2b: swarms on yesterday's trails move to a live line's stretch when one qualifies. */
+	void TryMoveOld(const TCHAR* Why);
+	/** The route a swarm sits on (its line's or its old trail's); null for a test swarm. */
+	const TArray<FTrailPoint>* SwarmRoute(const FSwarm& S) const;
+	/** O2b: display; the hint waits until a swarm has been seen (UpdateHintSeen). */
+	void UpdateHintSeen();
+	bool bHintSeen = false;
+	bool bEarlyDone = false;
 	/** Waiting slots try to find a stretch (start of a shift, or a re-form). */
 	void TryPlaceWaiting(const TCHAR* Why, bool bQuiet = false);
 	void ReForm(int32 Slot, const TCHAR* Why);

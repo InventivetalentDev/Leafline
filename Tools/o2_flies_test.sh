@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # O2 tests (owner feedback 28 Nov: flies from day 4; a gust pins them to the bark, in sight).
-# Usage: Tools/o2_flies_test.sh <days|cling|prompt> [label]
+# Usage: Tools/o2_flies_test.sh <days|cling|prompt|early> [label]
 #   days    the schedule: day 3 no flies; day 4 on tree 1 one swarm, the first fly day (hint shot); bFliesFromDay off,
 #           day 4 again: no flies (tree 1; they come from tree 2); back on, one tree off, day 4: flies; one tree on,
 #           day 6 after two moves (tree 3): two swarms.
@@ -95,6 +95,28 @@ cling)
 		B=$((B + 7))
 	done
 	T=$((B + 3))
+	;;
+early)
+	# O2b: day 3 played by AutoPlay (its trails are yesterday's on day 4); day 4: a swarm is out on yesterday's trails
+	# from the start; the controlled ant is put 6 m before it (shot; the hint shows when it is in sight); the scout lays
+	# a line and the swarm flies over to it (shots during the flight). EXTRA="Leaf.Tune flies bEarlySwarm False": N3.
+	CMDS="$FRESH,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Cues 0,Leaf.StartDay 3"
+	add 2 "Leaf.AutoPlay 1 3 skip"
+	add 45 "Leaf.Confirm"
+	add 48 "Leaf.Confirm"
+	add 51 "Leaf.Confirm"
+	add 55 "Leaf.FliesInfo"
+	shot 56 "early-daystart"
+	add 57 "Leaf.FliesGoto 6 0 aim"
+	shot 61 "early-oldtrail"
+	add 62 "Leaf.FliesInfo"
+	add 63 "Leaf.TestLines 1 0.6 climb 7"
+	add 63.5 "Leaf.FliesGoto 6 0 aim"
+	shot 64.5 "early-flight1"
+	shot 66 "early-flight2"
+	shot 69 "early-arrived"
+	add 70 "Leaf.FliesInfo"
+	T=75
 	;;
 prompt)
 	CMDS="$FRESH,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Cues 0,Leaf.StartDay 4"
