@@ -180,6 +180,21 @@ struct FCleanCutTuning
 	 *  the mark". A clean-cut vein tick on the mark gives way to it (the mark then is a longer bar). No sim change.
 	 *  Leaf.Tune cut bCutSafeMark 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutSafeMark = true;
+	/** O7 follow-up (overseer, 28 Nov): a cut button pressed while the leaf was not yet in reach, and held, starts the cut
+	 *  when a leaf comes into reach, if the press was at most HeldIntoReachSeconds ago and the ant is walking (not riding a
+	 *  trail). Off: a cut starts only on a press in reach, as before. Leaf.Tune cut bCutHeldIntoReach 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutHeldIntoReach = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HeldIntoReachSeconds = 1.f;
+	/** O7 follow-up: a refused cut press while a leaf is the target (in reach, or nearly: within NearReachFactor x the reach)
+	 *  shakes that leaf's outline and plays a soft tick (cut_refused); nothing when no leaf is near. Leaf.Tune cut
+	 *  bCutRefusedFeedback 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutRefusedFeedback = true;
+	/** O7 follow-up: the target outline tells in reach from not yet: pulsing only when a press would start a cut, a steady
+	 *  faint outline on the nearest leaf within NearReachFactor x the reach. Off: the pulsing outline in reach only, as
+	 *  before. Leaf.Tune cut bCutTargetOutline 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutTargetOutline = true;
+	/** "Nearly in reach": a leaf within this many times the cut reach (FCutTuning::Reach) of the mouth. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float NearReachFactor = 2.f;
 };
 
 /** Day structure numbers. */

@@ -1480,13 +1480,37 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 
 void ALeaflineHUD::DrawLeafTarget(const AAntPawn* Ant, float Scale)
 {
+	if (Ant->IsCutting() || Ant->IsCarrying()) return;
+	const ADayDirector* D = ADayDirector::Get(this);
+	// O7 follow-up: a refused press shakes the target's outline sideways for 0.35 s, fading (bCutRefusedFeedback).
+	int32 ShakeLeaf = INDEX_NONE;
+	const float ShakeT = Ant->GetRefusedShake(ShakeLeaf);
+	const FVector2D Shake = ShakeT >= 0.f ? FVector2D(5.f * Scale * (1.f - ShakeT) * FMath::Sin(ShakeT * 2.f * PI * 5.f), 0.f) : FVector2D::ZeroVector;
+	if (ShakeT >= 0.f)
+	{
+		static IConsoleVariable* FrameLog = IConsoleManager::Get().FindConsoleVariable(TEXT("Leaf.FrameLog"));
+		if (FrameLog && FrameLog->GetInt() != 0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Target outline shake: leaf %d, %.2f through, offset %.1f px"), ShakeLeaf, ShakeT, Shake.X);
+		}
+	}
 	const int32 Index = Ant->GetLeafInReach();
-	if (Index == INDEX_NONE || Ant->IsCutting() || Ant->IsCarrying()) return;
-	const float Pulse = 0.65f + 0.35f * FMath::Sin(GetWorld() ? GetWorld()->GetRealTimeSeconds() * 5.f : 0.f);
-	DrawLeafOutline(Index, FLinearColor(1.f, 0.88f, 0.45f, Pulse), 2.f * Scale);
+	if (Index != INDEX_NONE)
+	{
+		// In reach and a press would start a cut: the pulsing outline.
+		const float Pulse = 0.65f + 0.35f * FMath::Sin(GetWorld() ? GetWorld()->GetRealTimeSeconds() * 5.f : 0.f);
+		DrawLeafOutline(Index, FLinearColor(1.f, 0.88f, 0.45f, Pulse), 2.f * Scale, ShakeLeaf == Index ? Shake : FVector2D::ZeroVector);
+		return;
+	}
+	// O7 follow-up (bCutTargetOutline): the target nearly in reach, not yet: a steady faint outline.
+	const int32 Near = Ant->GetLeafNearReach();
+	if (Near != INDEX_NONE && (!D || D->CleanCut.bCutTargetOutline))
+	{
+		DrawLeafOutline(Near, FLinearColor(1.f, 0.88f, 0.45f, 0.3f), 1.25f * Scale, ShakeLeaf == Near ? Shake : FVector2D::ZeroVector);
+	}
 }
 
-bool ALeaflineHUD::DrawLeafOutline(int32 Index, const FLinearColor& Color, float Thickness)
+bool ALeaflineHUD::DrawLeafOutline(int32 Index, const FLinearColor& Color, float Thickness, const FVector2D& Offset)
 {
 	const ATreeActor* Tree = ATreeActor::Get(this);
 	const APlayerController* PC = GetOwningPlayerController();
@@ -1507,7 +1531,7 @@ bool ALeaflineHUD::DrawLeafOutline(int32 Index, const FLinearColor& Color, float
 			const FVector W = L.Point(Along, Across) + L.Normal * 0.5f;
 			if (FVector::DotProduct(W - CamPos, CamFwd) < 10.0) return false; // part of the blade is behind the camera
 			const FVector S = Canvas->Project(W);
-			Screen.Add(FVector2D(S.X, S.Y));
+			Screen.Add(FVector2D(S.X, S.Y) + Offset);
 		}
 	}
 	for (int32 i = 0; i < Screen.Num(); ++i)

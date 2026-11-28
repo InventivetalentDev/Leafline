@@ -16,6 +16,7 @@ The in-game volumes are set in `FWindTuning` (`Source/AntTreeGame/World/WindSyst
 | `cut_loop.wav` | Mandible sawing on leaf | 1500 ms | loop | -10.0 | -21.6 | match 'rasping sawing through a leaf' z +2.6 (was +1.0; plausible, rank #5/322); nearest 'a snare roll' z +3.3 |
 | `cut_done.wav` | Fragment tears free | 600 ms | one-shot | -9.0 | -30.3 | WEAK: match 'paper tearing' z +1.6 (was -0.3; still no match); nearest 'crisp hi-hats' z +4.2 |
 | `cut_clean.wav` | Clean cut confirmation | 240 ms | one-shot | -9.0 | n/a (short) | unchecked |
+| `cut_refused.wav` | A cut press that does nothing yet (O7 follow-up: the leaf is targeted or nearly in reach but not in reach, or the ant cannot cut); with the target outline's shake; volume 0.6 | 70 ms | one-shot | -22.0 | n/a (short); RMS -38.9 dBFS | describe: 'a wooden block hit' strong z +3.4, 'a snare hit' +3.2, 'a chat message pop' +3.0; production 'a square wave chiptune blip' +3.3; attack 0 ms, decay 41 ms, brightness 1.0 kHz. With the in-game volumes RMS -43.3 dB against the cut loop's -33.0 (RMS -27.0 at 0.5): about 10 dB under it |
 | `pickup.wav` | Soft confirmation on lift | 500 ms | one-shot | -13.0 | -25.7 | not matched |
 | `send_home.wav` | Warm 3-note cue G4-E5-C6 | 900 ms | one-shot | -11.0 | -20.8 | not matched |
 | `shift_whoosh.wav` | Camera glide to next ant | 1000 ms | one-shot | -10.0 | -19.5 | match 'whoosh': strong, z +3.3 |

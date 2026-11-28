@@ -233,6 +233,11 @@ public:
 	float GetCutSize() const { return CutSize; }
 	float GetCutCap() const { return CutCap; }
 	int32 GetLeafInReach() const { return LeafInReach; }
+	/** O7 follow-up: the nearest leaf nearly in reach (FCleanCutTuning::NearReachFactor) while none is in reach, walking and
+	 *  not carrying; INDEX_NONE otherwise. */
+	int32 GetLeafNearReach() const { return LeafNearReach; }
+	/** O7 follow-up: the leaf whose outline shakes after a refused press, and how far through the shake (0..1; < 0: none). */
+	float GetRefusedShake(int32& OutLeaf) const;
 	/** The leaf being cut, or INDEX_NONE. */
 	int32 GetCuttingLeaf() const { return CuttingLeaf; }
 	void GetCutVeinWindows(FCutVeinWindows& Out) const;
@@ -434,6 +439,11 @@ private:
 	const TCHAR* CutEndWhy = nullptr;
 	double CutStartTime = 0.0;
 	bool bCutPressRefused = false;
+	/** O7 follow-up: the last cut press (real time), the nearly-in-reach leaf, and the refused press's shake. */
+	double CutPressTime = -1.0;
+	int32 LeafNearReach = INDEX_NONE;
+	int32 RefusedLeaf = INDEX_NONE;
+	double RefusedAt = -1.0;
 	bool bFollowHeld = false;
 	bool bGripHeld = false;
 	float WindCheckTimer = 0.f;

@@ -189,6 +189,15 @@ def cut_clean():
     place(y, tip, 0.031)
     return norm(fade(y, 0.0005, 0.027), -9.0)
 
+def cut_refused():
+    """A cut press that does nothing yet (the leaf not quite in reach): a soft, dry, low tick, well under the cut sound.
+    A short damped knock (two partials) with a tiny papery click on top; 70 ms."""
+    r = rng_for("cut_refused"); n = N(0.07); t = tarr(n)
+    knock = np.sin(TAU * 560 * t) * np.exp(-t / 0.011) + 0.45 * np.sin(TAU * 1310 * t + 0.4) * np.exp(-t / 0.005)
+    click = 0.5 * band(noise(n, r), 1800, 6000, 2) * np.exp(-t / 0.0022)
+    y = (knock + click) * np.minimum(t / 0.0006, 1)
+    return norm(fade(y, 0.0004, 0.02), -22.0)
+
 # ---------- tonal one-shots ----------
 def pickup():
     n = N(0.5); y = np.zeros(n)
@@ -424,7 +433,7 @@ def main():
     write("wind_calm_loop", wind_calm()); write("wind_gust_loop", wind_gust())
     write("gust_warning", gust_warning()); write("leaves_rustle_loop", leaves_rustle())
     for i in range(1, 7): write(f"step_{i:02d}", step(i))
-    for fn in (cut_loop, cut_done, cut_clean, pickup, send_home, shift_whoosh, deposit, blown_off, grip, stamina_low,
+    for fn in (cut_loop, cut_done, cut_clean, cut_refused, pickup, send_home, shift_whoosh, deposit, blown_off, grip, stamina_low,
                ui_move, ui_confirm, ui_deny, upgrade, milestone, day_end):
         write(fn.__name__, fn())
     write("ambient_pad_loop", pad())
