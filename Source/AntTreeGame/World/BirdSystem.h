@@ -207,6 +207,43 @@ struct FBirdTuning
 	 *  nearest whole puffball with its distance (on the puffball itself when it is on screen), and "Puffball 14 m" in the
 	 *  bird's row of the wind panel. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballPointer = true;
+	/** Game Off N2b, the puff shot (Leaf.Tune bird bPuffShot): a puffball is ammunition. The controlled ant with no piece
+	 *  picks one up with the cut button and carries it overhead (weightless); holding the cut button aims (a dotted arc
+	 *  and a landing ring, time slowed to PuffAimSlowdown), letting go fires it on a ballistic arc (PuffLaunchSpeed,
+	 *  PuffGravity, PuffAimLift above the camera's forward). It bursts at the bird's body (within PuffHitRadius), on
+	 *  wood, the ground or its range end (PuffRange, PuffMaxSeconds). A hit startles the bird: a dive ends, it stays away
+	 *  PuffAwaySeconds (twice that in the dive's last CommitSeconds), no swoop used. Swarms within PuffFlyRadius scatter.
+	 *  Replaces the walk-in burst and "gone for the day"; off: the old N2 rule. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffShot = true;
+	/** cm/s; with PuffGravity a 45 degree shot from flat lands 35 m out, about 31 m at the circling bird's height (4 m up): the circle sits 21 to 44 m from the ant (pushed out from the crown), so only its near pass is in reach. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffLaunchSpeed = 1850.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffGravity = 980.f;
+	/** Degrees the launch tilts up from the camera's forward (the follow camera looks down at the ant). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimLift = 12.f;
+	/** The range end: horizontal cm from the launch, or flight seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffRange = 4000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffMaxSeconds = 4.f;
+	/** The burst reaches the bird's body within this (cm; the bird is drawn 4 m wide). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffHitRadius = 300.f;
+	/** Sim seconds the startled bird stays away (twice in the dive's last CommitSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAwaySeconds = 90.f;
+	/** Time dilation while aiming (1: none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimSlowdown = 0.6f;
+	/** The landing ring snaps onto the bird when the arc passes within this (display only). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffSnapRadius = 150.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffFlyRadius = 400.f;
+	/** The proximity pointer shows only within this of the controlled ant (and while the bird circles or dives). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffPointerRange = 3000.f;
+	/** The follow camera's boom while aiming (1: no pull-out). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimBoomScale = 1.35f;
+	/** The carried pod: its foot this far over the ant's back (cm), drawn at PodScale of the puffball it was. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodCarryHeight = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodScale = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float LaunchVolume = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float AlarmVolume = 0.95f;
+	/** Tests only (the last-second shot): a dive never breaks off on its re-check of the way in, so it always reaches its
+	 *  pass. Off in play. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bTestNoBreakOff = false;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -396,12 +433,12 @@ public:
 	bool LeftAfterPuffball() const { return bGoneForDay; }
 	int32 NumPuffballs() const { return Puffballs.Num(); }
 	/** Changes whenever today's puffballs change (grown, cleared, one burst): the wind map rebuilds its rings. */
-	int32 GetPuffballVersion() const { return PuffSetSerial * 4096 + PuffBurstSerial; }
+	int32 GetPuffballVersion() const { return (PuffSetSerial * 64 + (PodSerial & 63)) * 4096 + PuffBurstSerial; }
 	/** The wind map's ring round puffball Index (inner and outer edge, laid on the bark when it grew); false for a burst one
 	 *  or an invalid index. */
 	bool GetPuffballRing(int32 Index, const TArray<FVector>*& OutInner, const TArray<FVector>*& OutOuter, FVector& OutNormal) const;
 	/** The day-start hint ("Puffballs are out on the uncut boughs..."): whole puffballs today and the bird not gone yet. */
-	bool ShouldShowPuffballHint() const { return ArePuffballsOn() && Puffballs.Num() > PuffballsBurst && !bGoneForDay; }
+	bool ShouldShowPuffballHint() const { return ArePuffballsOn() && NumWhole() > 0 && !bGoneForDay; }
 	/** Leaf.Puffballs grow: grow today's puffballs again by the day's rule (bForce: also without the level or a bird day). */
 	void DebugGrowPuffballs(bool bForce);
 	/** Leaf.PuffballBurst: burst puffball Index at the next fixed step, as if the controlled ant had (state tests). */
@@ -419,6 +456,66 @@ public:
 	/** O3: the nearest whole puffball to From (its top, where the motes leave); false if none. */
 	bool GetNearestWholePuffball(const FVector& From, FVector& OutTop, float& OutDistance) const;
 	bool ArePuffballsNearWork() const { return Tuning.bPuffballNearWork; }
+
+	// The puff shot (Game Off N2b; World/BirdPuffShot.cpp).
+	bool IsPuffShotOn() const { return ArePuffballsOn() && Tuning.bPuffShot; }
+	/** The ant holding today's pod (any ant: the player may shift away and back), or null. */
+	AAntPawn* GetPodCarrier() const { return PodIndex != INDEX_NONE ? PodCarrier.Get() : nullptr; }
+	bool HasPod(const AAntPawn* Ant) const { return Ant && PodCarrier.Get() == Ant && PodIndex != INDEX_NONE; }
+	/** The puffball the cut button would pick up for this ant now (no piece, not cutting, nobody holding a pod), or
+	 *  INDEX_NONE. */
+	int32 GetPickInReach(const AAntPawn* Ant) const;
+	/** The cut button beside a whole puffball with no piece: picked up at the next fixed step. */
+	bool RequestPick(AAntPawn* Ant);
+	/** G with a pod: put down where the ant stands (next fixed step). */
+	bool RequestDropPod(AAntPawn* Ant);
+	/** Releasing the aim: the pod leaves along Dir (a unit vector) at the next fixed step. */
+	bool RequestFire(AAntPawn* Ant, const FVector& Dir);
+	/** The launch direction for a camera forward (tilted up by PuffAimLift); DebugAimDir instead while it is set. */
+	FVector AimDirFor(const FVector& CameraForward) const;
+	/** Tests (Leaf.PodAim bird): the aim a tracking player would hold, set every frame of the hold; the HUD's arc and the
+	 *  release read it in place of the camera (the follow camera does not hold a set direction). Cleared by the shot. */
+	FVector DebugAimDir = FVector::ZeroVector;
+	/** Where the pod leaves the ant (over its back). */
+	FVector PodLaunchPos(const AAntPawn* Ant) const;
+	/** How a shot ends. */
+	enum class EPodEnd : uint8 { Bird, Wood, Ground, Range };
+	/** The flight the sim would fly from Start with velocity Vel, in its fixed steps, against the bird where it is drawn
+	 *  now (it does not lead the bird): points along it, the end, the bark normal there and why. bOutSnap: the arc
+	 *  passes within PuffSnapRadius of the bird (the ring snaps onto it). */
+	EPodEnd PredictShot(const FVector& Start, const FVector& Vel, TArray<FVector>* OutPoints, FVector& OutEnd, FVector& OutNormal, bool& bOutSnap) const;
+	/** A launch direction from Ant that reaches the bird (bLead: where it will be when the pod gets there; else where it
+	 *  is drawn now), on the low arc; false if out of reach. */
+	bool SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutDir, float* OutTime = nullptr) const;
+	/** During a dive: sim seconds since the call and the dive's length (tests time the last-second shot). */
+	bool GetDiveClock(float& OutElapsed, float& OutWarn) const
+	{
+		if (!IsDiving()) return false;
+		OutElapsed = (float)StateTime;
+		OutWarn = DiveWarn;
+		return true;
+	}
+	/** The low-arc launch direction from From to Target; false if out of reach. */
+	bool SolveShotAt(const FVector& From, const FVector& To, FVector& OutDir, float* OutTime = nullptr) const;
+	/** The ant holds a pod and an arc from it reaches the bird now without wood in the way (the prompt's "Fire at it"). */
+	bool HasClearShot(const AAntPawn* Ant) const;
+	/** Display: the controller aims (time slowed, camera eased out, arc drawn). */
+	void SetAiming(AAntPawn* Ant, bool bAim);
+	bool IsAiming(const AAntPawn* Ant) const { return bAimingNow && Ant && AimAnt.Get() == Ant; }
+	/** The follow camera's boom multiplier for this ant (eased; 1 when not aiming). */
+	float GetAimBoomScale(const AAntPawn* Ant, float Dt);
+	/** Times the bird was scared off today, a counter that bumps at each scare (the HUD's message), and whether the last
+	 *  one came in a dive's last CommitSeconds. */
+	int32 GetScaredCount() const { return ScaredCount; }
+	int32 GetScareSerial() const { return ScareSerial; }
+	bool WasLastScareLate() const { return bLastScareLate; }
+	/** The bird is away after a puff shot (until it circles again). */
+	bool IsScaredAway() const { return bActiveToday && bScaredAway; }
+	/** The bird's drawn body while it is out (circling or diving, drawn). */
+	bool GetBirdBody(FVector& OutPos) const;
+	bool IsPodFlying() const { return bPodFlying; }
+	/** Leaf.PodInfo. */
+	void LogPod() const;
 
 	static ABirdSystem* Get(const UObject* WorldContext);
 
@@ -512,6 +609,8 @@ private:
 		float VisBurst = -1.f;                  // visible: seconds since its burst was shown; < 0 whole
 		float BaseDist = -1.f;                  // O3: cm along the branch from where it leaves its parent (< 0 unknown)
 		float TrailDist = -1.f;                 // O3: cm to the nearest trail bark when it grew (< 0 no trail)
+		bool bCarried = false;                  // N2b: an ant holds it (not drawn on the bark)
+		bool bFired = false;                    // N2b: fired and spent (nothing left on the bark)
 	};
 	struct FSpore
 	{
@@ -545,6 +644,25 @@ private:
 	void LogPuffballSides() const;
 	/** The top of puffball P (its pore). */
 	FVector PuffTop(const FPuffball& P) const;
+	/** Whole on the bark: not burst, carried or fired. */
+	static bool IsWhole(const FPuffball& P) { return !P.bBurst && !P.bCarried && !P.bFired; }
+	int32 NumWhole() const;
+	/** The puffball's mesh (foot at P.Pos, along its axis) appended to the arrays (BuildPuffballMesh and the pod). */
+	void AppendPuffballShape(const FPuffball& P, float Collapse, TArray<FVector>& V, TArray<int32>& Tri, TArray<FVector>& Nrm, TArray<FLinearColor>& Col) const;
+	/** A cloud of spores out of Pore along Ax (the visible burst; SporeRand seeded with StreamSeed). */
+	void SpawnSporeCloud(const FVector& Pore, const FVector& Ax, float Scale, int32 StreamSeed);
+	// N2b (World/BirdPuffShot.cpp).
+	void AdvancePuffShot(float Dt);
+	void PutPodDown(const FVector& Pos, const FVector& Normal, const FVector& Along, const TCHAR* Why);
+	void BurstPod(const FVector& At, EPodEnd Why);
+	void ScareBird();
+	void ResetPuffShot();
+	void UpdatePodVisual(float Dt);
+	FVector PredictBirdPos(float Ahead) const;
+	/** One fixed step of a pod's flight from P0 to P1 (T s in, launched at Start): does it end, how, where, the bark's
+	 *  normal there. Shared by the flight and the aim's preview so both end alike. */
+	bool PodStepEnds(const FVector& P0, const FVector& P1, float T, const FVector& Start, bool bHaveBird, const FVector& BirdAt,
+		EPodEnd& OutWhy, FVector& OutAt, FVector& OutNormal) const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UStaticMeshComponent> BirdMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BirdMID;
@@ -554,6 +672,8 @@ private:
 	/** Puffballs: every puffball in one section (one draw call), and the spore cloud's soft quads. */
 	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UProceduralMeshComponent> PuffballMesh;
 	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UProceduralMeshComponent> SporeMesh;
+	/** N2b: the carried or flying pod (one puffball shape in local space, moved each frame). */
+	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UProceduralMeshComponent> PodMesh;
 	UPROPERTY() TObjectPtr<UMaterialInterface> PuffballMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInterface> SporeMaterial;
 	UPROPERTY(Transient) TObjectPtr<ATreeActor> Tree;
@@ -589,6 +709,8 @@ private:
 	int32 TargetBait = INDEX_NONE;
 	FVector TargetLastPos = FVector::ZeroVector;
 	FVector TargetLastNormal = FVector::UpVector;
+	/** N2b (aim help for the test shots): the dive target's velocity over the last fixed steps (cm/s, eased). */
+	FVector TargetVel = FVector::ZeroVector;
 	TArray<FBirdBait> Baits;
 	bool bHasCallSound = false;
 	bool bHasPassSound = false;
@@ -664,6 +786,43 @@ private:
 	/** O3: no trail at dawn, so one more puffball grows near today's first line once it is laid. */
 	bool bLatePuffballDue = false;
 	int32 MoteQuadCap = 0;
+
+	// Puff shot (sim).
+	TWeakObjectPtr<AAntPawn> PodCarrier;
+	int32 PodIndex = INDEX_NONE;
+	FVector PodCarrierPos = FVector::ZeroVector;     // its last bark position while not falling (where a lost pod is left)
+	FVector PodCarrierNormal = FVector::UpVector;
+	FVector PodCarrierAlong = FVector::ForwardVector;
+	TWeakObjectPtr<AAntPawn> PickRequestBy;
+	int32 PickRequest = INDEX_NONE;
+	TWeakObjectPtr<AAntPawn> DropPodRequestBy;
+	TWeakObjectPtr<AAntPawn> FireRequestBy;
+	FVector FireRequestDir = FVector::ZeroVector;
+	bool bPodFlying = false;
+	FVector PodPos = FVector::ZeroVector, PodVel = FVector::ZeroVector, PodStart = FVector::ZeroVector;
+	float PodTime = 0.f;
+	float PodClosest = -1.f;                         // the flight's nearest approach to the bird (log)
+	int32 ShotsFired = 0;
+	int32 ScaredCount = 0;
+	int32 ScareSerial = 0;
+	bool bLastScareLate = false;
+	bool bScaredAway = false;
+	float SimStepDt = 1.f / 120.f;
+	/** Bumped when the pod is picked, put down or fired (the bark mesh and the pod's mesh follow), and at each pod burst. */
+	int32 PodSerial = 0;
+	int32 PodBurstSerial = 0;
+	FVector PodBurstPos = FVector::ZeroVector;
+	// Puff shot (visible).
+	int32 VisPodSerial = 0;
+	int32 VisPodMeshSerial = -1;
+	bool bVisPodWasFlying = false;
+	int32 VisPodBurstSerial = 0;
+	int32 VisScareSerial = 0;
+	float VisShake = -1.f;
+	bool bAimingNow = false;
+	TWeakObjectPtr<AAntPawn> AimAnt;
+	float AimBoomEase = 0.f;
+	float SavedDilation = 1.f;
 
 	// Visible bird (real time).
 	bool bVisShown = false;

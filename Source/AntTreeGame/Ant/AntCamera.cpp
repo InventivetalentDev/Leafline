@@ -389,7 +389,9 @@ void AAntCamera::Tick(float DeltaTime)
 	// A trail ride at speed pulls the boom back a little (RideBoomScale at the top speed).
 	RideBoomEase = FMath::FInterpTo(RideBoomEase, M->GetRideBoost(), (float)Dt, M->IsRampedRide() ? Tuning.RideBoomRate : 6.f);
 	const double BoomLen = Tuning.BoomLength * (1.0 + (NudgeBird ? FMath::Max(NudgeBird->Tuning.NudgeBoomScale - 1.f, 0.f) : 0.f) * NudgeW)
-		* (1.0 + (Tuning.RideBoomScale - 1.0) * RideBoomEase);
+		* (1.0 + (Tuning.RideBoomScale - 1.0) * RideBoomEase)
+		// N2b: aiming a puffball eases the boom out a little, so the arc shows past the ant (back on release).
+		* (NudgeBird ? NudgeBird->GetAimBoomScale(Target.Get(), (float)Dt) : 1.f);
 	double Want = BoomLen;
 	float& OccludedTime = SpareFloat;
 	bool bThickOcclusion = false;

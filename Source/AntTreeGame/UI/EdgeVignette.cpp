@@ -400,7 +400,7 @@ namespace
 			GState.BandAtEnd = FMath::SmoothStep(0.f, 1.f, GState.DiveTime / WarnSeconds);
 			GState.AfterTime = 0.f;
 			// A puffball burst (N2) ended the dive: the bird left, so the wing shadow stops sweeping (the band fades as usual).
-			if (Bird && Bird->IsGoneForDay() && GState.SweepTime < SweepSeconds)
+			if (Bird && (Bird->IsGoneForDay() || Bird->IsScaredAway()) && GState.SweepTime < SweepSeconds)
 			{
 				GState.SweepTime = SweepSeconds;
 				UE_LOG(LogLeafline, Log, TEXT("Vignette: the dive ended by a puffball; the wing shadow stops"));

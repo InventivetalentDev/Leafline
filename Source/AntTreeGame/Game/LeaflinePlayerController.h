@@ -148,6 +148,8 @@ private:
 	bool bSwallowConfirm = false;
 	/** Game Off N2: the cut button burst a puffball; it starts no cut until it is let go. */
 	bool bSwallowPuffballCut = false;
+	/** N2b, the puff shot: the cut button is held to aim the puffball the controlled ant carries (fires on release). */
+	bool bPodAiming = false;
 	/** O7: the cut button as last given to the ant, and as the engine last had it (for the press and release log). */
 	bool bCutOut = false;
 	bool bCutEnginePrev = false;

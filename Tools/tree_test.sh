@@ -19,6 +19,8 @@
 #              grip at the call on every other dive at it
 #   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
 #              that day, as a careful player does, instead of a random size
+#   auto20safepuff auto20safe with the Puffballs level given free from day 1 and the puff shot on (N2b): AutoPlay never
+#              picks or fires one, so it should match auto20safe exactly
 #   auto20notbig auto20safe with AutoPlay's notbigcut: the largest piece under ratio 1 (the old arc's not too big; R1's
 #              "safe in any gust"), whatever the trail: auto20route minus this is what routing is worth
 #   auto20r1   auto20 with the route-aware cut arc on (R1, Leaf.Tune cut bRouteRisk 1): the same random sizes, each scout's
@@ -52,6 +54,7 @@ case "$SCEN" in
 	strip)     CMDS="$FRESH,Leaf.Delay 3 Leaf.TreeReport before,Leaf.Delay 4 Leaf.Strip 40,Leaf.Delay 5 Leaf.TreeReport stripped,Leaf.Delay 7 Leaf.Move,Leaf.Delay 10 Leaf.TreeReport moved"; T=${2:-30} ;;
 	auto20)    CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
 	auto20safe) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report safecut quit"; T=${2:-2400} ;;
+	auto20safepuff) CMDS="$FRESH,Leaf.Tune bird bPuffball True,Leaf.Tune bird bPuffShot True,Leaf.Puffballs 1,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report safecut quit"; T=${2:-2400} ;;
 	auto20notbig) CMDS="$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report notbigcut quit"; T=${2:-2400} ;;
 	auto20r1)  CMDS="Leaf.Tune cut bRouteRisk 1,$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report quit"; T=${2:-2400} ;;
 	auto20route) CMDS="Leaf.Tune cut bRouteRisk 1,$FRESH,Leaf.Delay 2 Leaf.AutoPlay 20 3 skip buy reload report routecut quit"; T=${2:-2400} ;;

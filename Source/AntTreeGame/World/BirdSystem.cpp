@@ -96,6 +96,14 @@ ABirdSystem::ABirdSystem()
 	SporeMesh->SetCastShadow(false);
 	SporeMesh->bUseAsyncCooking = false;
 	SporeMesh->SetAbsolute(true, true, true);
+	PodMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Pod"));
+	PodMesh->SetupAttachment(RootComponent);
+	PodMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PodMesh->SetGenerateOverlapEvents(false);
+	PodMesh->SetCastShadow(true);
+	PodMesh->bUseAsyncCooking = false;
+	PodMesh->SetAbsolute(true, true, true);
+	PodMesh->SetVisibility(false);
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> PuffMat(TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SporeMat(TEXT("/Game/Leafline/Materials/M_Exposure.M_Exposure"));
 	if (PuffMat.Succeeded()) PuffballMaterial = PuffMat.Object;
@@ -207,6 +215,9 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	bDaySummaryLogged = false;
 	bGoneForDay = false;
 	GoneFrom = EBirdState::Off;
+	bScaredAway = false;
+	ScaredCount = 0;
+	ResetPuffShot();
 	// Its own stream: the wind's gusts come out the same with the bird on and off.
 	Rand.Initialize((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 7919 + 4111)) & 0x7fffffff));
 
@@ -294,6 +305,7 @@ void ABirdSystem::EnterCircling(bool bFromAway)
 	State = EBirdState::Circling;
 	StateTime = 0.0;
 	bLoggedNoTarget = false;
+	bScaredAway = false;
 	const float J = FMath::Clamp(Tuning.SwoopJitter, 0.f, 0.9f);
 	NextLook = FMath::Max(Tuning.SwoopInterval, 1.f) * Rand.FRandRange(1.f - J, 1.f + J);
 	UE_LOG(LogLeafline, Log, TEXT("Bird: circling%s, looks for a target in %.1f s (%d swoops left today)"),
@@ -315,6 +327,9 @@ void ABirdSystem::Advance(float Dt)
 	if (bDiveRequested || DropRequest.IsValid()) ConsumeRequests(Ph == EDayPhase::Shift);
 	// Puffballs (N2): a burst this step sends the bird off before its own step below.
 	if (Puffballs.Num() > 0 || BurstRequest != INDEX_NONE) AdvancePuffballs();
+	// N2b, the puff shot: picks, drops and the flying pod; a hit this step startles the bird before its own step below.
+	SimStepDt = Dt;
+	if (PodIndex != INDEX_NONE || bPodFlying || PickRequest != INDEX_NONE || FireRequestBy.IsValid() || DropPodRequestBy.IsValid()) AdvancePuffShot(Dt);
 	if (!bActiveToday || State == EBirdState::Off) return;
 	if (Ph != EDayPhase::Shift)
 	{
@@ -365,13 +380,15 @@ void ABirdSystem::Advance(float Dt)
 			{
 				if (const UAntMovementComponent* M = A->GetAntMovement())
 				{
-					TargetLastPos = M->GetSurfacePosition();
+					const FVector Now = M->GetSurfacePosition();
+					if (Dt > 0.f && DiveSteps > 0) TargetVel = FMath::Lerp(TargetVel, (Now - TargetLastPos) / Dt, 0.1f);
+					TargetLastPos = Now;
 					TargetLastNormal = M->GetSurfaceNormal();
 				}
 			}
 		}
 		// The way in is checked again as the target moves (20 times a second): wood in it, and the bird breaks off.
-		if ((DiveSteps++ % 6) == 5)
+		if ((DiveSteps++ % 6) == 5 && !Tuning.bTestNoBreakOff)
 		{
 			// bCoverAtPass: the whole cover test against the bark where the target is now (it may have gone round to the
 			// underside); off, only the old corridor from its pass point.
@@ -520,6 +537,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 		++(HasHuntArea() && IsInHuntArea(TargetLastPos) ? DivesInArea : DivesOutside);
 	}
 	DiveSteps = 0;
+	TargetVel = FVector::ZeroVector;
 	ChooseApproach();
 	++DiveSerial;
 	OnTargetPicked.Broadcast(this, Ant, DiveWarn);
@@ -748,6 +766,7 @@ void ABirdSystem::GoOff(const TCHAR* Why)
 			Tuning.bHuntOldLines ? *FString::Printf(TEXT("; dives at ants in its area %d, elsewhere %d (%d boughs watched, %d from yesterday's lines)"),
 				DivesInArea, DivesOutside, HuntBoughs.Num(), NumYesterdayBoughs) : TEXT(""),
 			bGoneForDay ? *FString::Printf(TEXT("; left for the day after a puffball burst (it was %s)"), *UEnum::GetDisplayValueAsText(GoneFrom).ToString())
+			: IsPuffShotOn() && Puffballs.Num() > 0 ? *FString::Printf(TEXT("; %d puffballs grew, %d fired, scared off %d times"), Puffballs.Num(), ShotsFired, ScaredCount)
 			: Puffballs.Num() > 0 ? *FString::Printf(TEXT("; %d puffballs grew, none burst"), Puffballs.Num()) : TEXT(""));
 	}
 }
@@ -1843,7 +1862,7 @@ float ABirdSystem::GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLoo
 	}
 	// On while the dive targets this ant and until the visible pass is over (its exit); off for any other dive.
 	// A puffball burst (N2) ends it too: the bird has gone for the day, also during the exit after a pass.
-	const bool bOurDive = Ant && NudgeAnt.Get() == Ant && (IsDivingAt(Ant) || (VisMode == VisExit && State == EBirdState::Away && !bGoneForDay));
+	const bool bOurDive = Ant && NudgeAnt.Get() == Ant && (IsDivingAt(Ant) || (VisMode == VisExit && State == EBirdState::Away && !bGoneForDay && !bScaredAway));
 	if (bPlayerLook && NudgeWeight > 0.f) bNudgeCancelled = true;
 	const float Want = (bOurDive && !bNudgeCancelled && bVisShown && Tuning.bBird) ? FMath::Clamp(Tuning.NudgeMax, 0.f, 1.f) : 0.f;
 	const float Rate = Want > NudgeWeight ? FMath::Max(Tuning.NudgeMax, 0.01f) / FMath::Max(Tuning.NudgeIn, 0.05f)
@@ -2009,6 +2028,22 @@ void ABirdSystem::UpdateVisual(float Dt)
 	}
 	VisRot = FQuat::Slerp(VisRot, Want, 1.f - FMath::Exp(-Dt * (FlareW > 0.f ? 14.f : 5.f)));
 	VisRot.Normalize();
+	// N2b: startled by a puff shot, it shakes (a quick roll and pitch wobble that dies away) as it flies off.
+	if (ScareSerial != VisScareSerial)
+	{
+		VisScareSerial = ScareSerial;
+		VisShake = bVisShown ? 0.f : -1.f;
+		FlapAmount = 1.f;
+	}
+	FQuat ShakeRot = FQuat::Identity;
+	if (VisShake >= 0.f)
+	{
+		VisShake += Dt;
+		const float K = FMath::Max(1.f - VisShake / 0.9f, 0.f);
+		ShakeRot = FQuat(FVector::ForwardVector, FMath::DegreesToRadians(28.f * K * FMath::Sin(VisShake * 2.f * PI * 7.f)))
+			* FQuat(FVector::RightVector, FMath::DegreesToRadians(12.f * K * FMath::Sin(VisShake * 2.f * PI * 5.f + 1.f)));
+		if (K <= 0.f) VisShake = -1.f;
+	}
 
 	// Wing beats only where the wings have room: never a downstroke into the bark.
 	const float Room = float(Tree->GetField().DistanceMT(VisPos));
@@ -2054,6 +2089,52 @@ void ABirdSystem::UpdateVisual(float Dt)
 		}
 	}
 	// SM_Bird's origin is the middle of its shoulder line, roughly its centre of mass: the position is that point.
-	BirdMesh->SetWorldLocationAndRotation(VisPos, VisRot);
+	BirdMesh->SetWorldLocationAndRotation(VisPos, VisRot * ShakeRot);
 	SetVisible(true);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// N2b, the puff shot: where the drawn bird is (the hit test reads the bird where the player sees it)
+
+bool ABirdSystem::GetBirdBody(FVector& OutPos) const
+{
+	if (!bActiveToday || !bVisShown || !(State == EBirdState::Circling || State == EBirdState::Diving)) return false;
+	if (!(VisMode == VisCircle || VisMode == VisDive)) return false;
+	OutPos = VisPos;
+	return true;
+}
+
+FVector ABirdSystem::PredictBirdPos(float Ahead) const
+{
+	if (State == EBirdState::Diving && VisMode == VisDive)
+	{
+		// The pass point moves with a walking target: the curve's end shifts with it, more the nearer the pass.
+		float S = 0.f;
+		const FVector P = DiveCurveAt(StateTime + Ahead, nullptr, &S);
+		const float Ahead2 = FMath::Min(Ahead, float(DiveWarn - StateTime));
+		return P + TargetVel * FMath::Max(Ahead2, 0.f) * S * S;
+	}
+	if (State == EBirdState::Circling && VisMode == VisCircle)
+	{
+		// Replay the drawn bird's own glide (UpdateVisual's circle: it chases a point gliding round the circle, its velocity
+		// eased toward it), at 60 steps a second, without the circle's re-centring.
+		FVector P = VisPos, V = VisVel;
+		float A = CircleAngle, T = VisModeTime;
+		const float R = FMath::Max(CircleR, 1.f);
+		const int32 Steps = FMath::Clamp(FMath::CeilToInt(Ahead * 60.f), 0, 600);
+		const float Dt = Steps > 0 ? Ahead / Steps : 0.f;
+		for (int32 k = 0; k < Steps; ++k)
+		{
+			A += CircleSign * Tuning.GlideSpeed / R * Dt;
+			T += Dt;
+			const FVector Goal = CircleCenter + FVector(FMath::Cos(A), FMath::Sin(A), 0.f) * R + FVector(0.f, 0.f, 150.f * FMath::Sin(T * 0.5f));
+			const FVector ToGoal = Goal - P;
+			const float D = ToGoal.Size();
+			const FVector WantVel = D > 1.f ? ToGoal / D * FMath::Min(Tuning.GlideSpeed * 2.f, Tuning.GlideSpeed * 0.8f + D * 0.8f) : FVector::ZeroVector;
+			V = FMath::VInterpTo(V, WantVel, Dt, 2.f);
+			P += V * Dt;
+		}
+		return P;
+	}
+	return VisPos;
 }

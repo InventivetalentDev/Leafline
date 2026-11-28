@@ -161,6 +161,12 @@ void ABirdSystem::PublishPuffballs() const
 	GAvoidWorld = GetWorld();
 	for (const FPuffball& P : Puffballs)
 	{
+		// N2b: one an ant holds, or one fired, is not on the bark. Kept as a far-off entry so indices stay the same.
+		if (P.bCarried || P.bFired)
+		{
+			GAvoid.Add({ FVector(0, 0, -1e7), FVector::UpVector, 0.f });
+			continue;
+		}
 		// A burst one stays on the bark as a flattened husk; the ants keep going round it.
 		GAvoid.Add({ P.Pos, P.Normal, P.Diameter * (P.bBurst ? 0.54f : 0.5f) + Tuning.PuffballWalkRound });
 	}
@@ -598,8 +604,27 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 bool ABirdSystem::ShouldPointToPuffball() const
 {
 	if (!ArePuffballsOn() || !Tuning.bPuffballPointer || !bActiveToday || bGoneForDay || !InShift()) return false;
+	if (IsPuffShotOn())
+	{
+		// N2b (owner: the icon from the ground was weird): only while the bird is out and a whole puffball is within
+		// PuffPointerRange of the controlled ant; the motes are the far cue.
+		if (!(State == EBirdState::Circling || State == EBirdState::Diving)) return false;
+		const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+		const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+		if (!Mine || !Mine->GetAntMovement() || HasPod(Mine)) return false;
+		FVector Top;
+		float Dist = 0.f;
+		return GetNearestWholePuffball(Mine->GetAntMovement()->GetSurfacePosition(), Top, Dist) && Dist <= Tuning.PuffPointerRange;
+	}
 	if (!(State == EBirdState::Circling || State == EBirdState::Diving || (State == EBirdState::Away && SwoopsLeft > 0))) return false;
-	return Puffballs.Num() > PuffballsBurst;
+	return NumWhole() > 0;
+}
+
+int32 ABirdSystem::NumWhole() const
+{
+	int32 N = 0;
+	for (const FPuffball& P : Puffballs) N += IsWhole(P) ? 1 : 0;
+	return N;
 }
 
 FVector ABirdSystem::PuffTop(const FPuffball& P) const
@@ -612,7 +637,7 @@ bool ABirdSystem::GetNearestWholePuffball(const FVector& From, FVector& OutTop, 
 	double BestD = TNumericLimits<double>::Max();
 	for (const FPuffball& P : Puffballs)
 	{
-		if (P.bBurst) continue;
+		if (!IsWhole(P)) continue;
 		const double D = FVector::DistSquared(From, P.Pos);
 		if (D < BestD)
 		{
@@ -656,7 +681,7 @@ int32 ABirdSystem::GetPuffballInReach(const AAntPawn* Ant) const
 	double BestD = FMath::Square((double)Tuning.PuffballReach);
 	for (int32 i = 0; i < Puffballs.Num(); ++i)
 	{
-		if (Puffballs[i].bBurst) continue;
+		if (!IsWhole(Puffballs[i])) continue;
 		const double D = FVector::DistSquared(At, Puffballs[i].Pos);
 		if (D <= BestD && IsSameSide(At, AtN, i, true))
 		{
@@ -743,6 +768,7 @@ void ABirdSystem::AdvancePuffballs()
 		if (Puffballs.Num() > 0)
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Puffballs: switched off; today's %d puffballs are gone"), Puffballs.Num());
+			ResetPuffShot();
 			Puffballs.Reset();
 			++PuffSetSerial;
 			PublishPuffballs();
@@ -796,7 +822,7 @@ void ABirdSystem::AdvancePuffballs()
 		{
 			UE_LOG(LogLeafline, Warning, TEXT("Puffball: a burst is taken only during a shift"));
 		}
-		else if (!Puffballs.IsValidIndex(Index) || Puffballs[Index].bBurst)
+		else if (!Puffballs.IsValidIndex(Index) || !IsWhole(Puffballs[Index]))
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Puffball: no whole puffball %d to burst"), Index);
 		}
@@ -812,6 +838,12 @@ void ABirdSystem::AdvancePuffballs()
 		}
 	}
 	if (!bShift) return;
+	// N2b: with the puff shot a puffball is picked up, never burst by walking into it.
+	if (IsPuffShotOn())
+	{
+		LastContactAnt = nullptr;
+		return;
+	}
 	// Walking into one bursts it. The controlled ant moves on the frame tick, so several fixed steps can see the same
 	// position and a ride (up to 11 m/s, about 37 cm a frame at 30 fps) can jump past a puffball between two looks: the
 	// test is against the path moved since the last check (a jump over 3 m, a teleport, counts as a fresh start).
@@ -830,7 +862,7 @@ void ABirdSystem::AdvancePuffballs()
 	for (int32 i = 0; i < Puffballs.Num(); ++i)
 	{
 		const FPuffball& P = Puffballs[i];
-		if (P.bBurst) continue;
+		if (!IsWhole(P)) continue;
 		const float Reach = P.Diameter * 0.5f + Tuning.PuffballContact;
 		if (FMath::PointDistToSegmentSquared(P.Pos, From, At) < FMath::Square(Reach) && IsSameSide(At, AtN, i, false))
 		{
@@ -887,7 +919,7 @@ void ABirdSystem::LeaveForDay(int32 Puffball)
 
 bool ABirdSystem::GetPuffballRing(int32 Index, const TArray<FVector>*& OutInner, const TArray<FVector>*& OutOuter, FVector& OutNormal) const
 {
-	if (!Puffballs.IsValidIndex(Index) || Puffballs[Index].bBurst || Puffballs[Index].RingIn.Num() == 0) return false;
+	if (!Puffballs.IsValidIndex(Index) || !IsWhole(Puffballs[Index]) || Puffballs[Index].RingIn.Num() == 0) return false;
 	OutInner = &Puffballs[Index].RingIn;
 	OutOuter = &Puffballs[Index].RingOut;
 	OutNormal = Puffballs[Index].Normal;
@@ -919,12 +951,92 @@ void ABirdSystem::LogPuffballs() const
 		const FPuffball& P = Puffballs[i];
 		UE_LOG(LogLeafline, Log, TEXT("  puffball %d: bough %d at %s, %.1f cm, normal z %.2f, exposure %.2f, %s, %.1f m from the controlled ant"),
 			i, P.Bough, *P.Pos.ToCompactString(), P.Diameter, P.Normal.Z, Wind ? Wind->GetExposure(P.Pos, P.Normal) : 0.f,
-			P.bBurst ? TEXT("burst") : TEXT("whole"), Mine ? FVector::Dist(At, P.Pos) / 100.0 : -1.0);
+			P.bBurst ? TEXT("burst") : P.bCarried ? TEXT("carried") : P.bFired ? TEXT("fired") : TEXT("whole"), Mine ? FVector::Dist(At, P.Pos) / 100.0 : -1.0);
 	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Visible: the puffballs (one section), the spore cloud and the pop
+
+void ABirdSystem::AppendPuffballShape(const FPuffball& P, float Collapse, TArray<FVector>& V, TArray<int32>& Tri, TArray<FVector>& Nrm, TArray<FLinearColor>& Col) const
+{
+	constexpr int32 Segs = 18;
+	struct FRing { float R; float H; float Pore; float Top; };
+	TArray<FRing, TInlineAllocator<24>> Rings;
+	// Collapse after a burst (0 whole .. 1 spent): the cap sinks and wrinkles, the pore opens, the colour browns.
+	const float K = Collapse;
+	const float Dia = P.Diameter;
+	const float Rad = Dia * 0.5f * (1.f + 0.08f * K);
+	const float Foot = FMath::Max(Tuning.PuffballFoot, 0.f) * Dia;
+	const float A = 0.5f * FMath::Max(Tuning.PuffballSquash, 0.2f) * Dia * (1.f - 0.5f * K); // the body's half height
+	const float Hc = Foot + A;
+	const float Top = Hc + A;
+	// The profile, foot to pore (radius, height along the axis, pore share, top share).
+	Rings.Reset();
+	Rings.Add({ 0.46f * Rad, -1.5f, 0.f, 0.f });  // sunk a little into the bark
+	Rings.Add({ 0.42f * Rad, 0.f, 0.f, 0.f });
+	Rings.Add({ 0.35f * Rad, Foot * 0.6f, 0.f, 0.f });
+	const float Th0 = FMath::Asin(0.4f), Th1 = PI - 0.32f;
+	constexpr int32 Body = 11;
+	for (int32 k = 0; k <= Body; ++k)
+	{
+		const float Th = FMath::Lerp(Th0, Th1, float(k) / Body);
+		const float H = Hc - A * FMath::Cos(Th);
+		Rings.Add({ Rad * FMath::Sin(Th), H, 0.f, FMath::Clamp((H - Hc) / A, 0.f, 1.f) });
+	}
+	const float Lip = FMath::Lerp(0.16f, 0.30f, K) * Rad;
+	Rings.Add({ Lip, Top - 0.02f * A, 0.25f, 1.f });
+	Rings.Add({ Lip * 0.62f, Top - 0.12f * A, 1.f, 1.f });
+	Rings.Add({ Lip * 0.42f, Top - 0.38f * A, 1.f, 1.f });
+	Rings.Add({ 0.f, Top - 0.42f * A, 1.f, 1.f });
+	const int32 NR = Rings.Num();
+	const FVector Ax = PuffAxis(P.Normal);
+	FVector X = (P.Along - Ax * FVector::DotProduct(P.Along, Ax)).GetSafeNormal();
+	if (X.IsNearlyZero()) X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
+	const FVector Y = FVector::CrossProduct(Ax, X);
+	const int32 Base = V.Num();
+	for (int32 r = 0; r < NR; ++r)
+	{
+		// The profile's slope gives the normal in the profile plane: (radial, axial), on the side the triangles face
+		// (outward on the body, up over the lip, toward the axis down in the pore).
+		const FRing& Ra = Rings[FMath::Max(r - 1, 0)];
+		const FRing& Rb = Rings[FMath::Min(r + 1, NR - 1)];
+		FVector2D Prof(Rb.H - Ra.H, -(Rb.R - Ra.R));
+		Prof.Normalize();
+		const bool bBody = r >= 3 && r < 3 + Body + 1;
+		for (int32 s = 0; s < Segs; ++s)
+		{
+			const float Phi = 2.f * PI * s / Segs;
+			const FVector Dir = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
+			// Not a perfect circle: a gentle lobing per puffball, and wrinkles once spent.
+			float Wob = 1.f;
+			if (bBody)
+			{
+				const float Sin = FMath::Sin(PI * (r - 3) / Body);
+				Wob += Sin * (0.035f * FMath::Sin(3.f * Phi + 6.f * P.Look) + 0.02f * FMath::Sin(5.f * Phi + 11.f * P.Look));
+				Wob -= K * Rings[r].Top * 0.10f * FMath::Abs(FMath::Sin(4.f * Phi + 9.f * P.Look));
+			}
+			V.Add(P.Pos + Dir * (Rings[r].R * Wob) + Ax * Rings[r].H);
+			Nrm.Add((Dir * Prof.X + Ax * Prof.Y).GetSafeNormal());
+			const float Sp = Speckle(r, s, P.Look);
+			FLinearColor C = r < 3 ? Tuning.PuffballColor * 0.82f : FMath::Lerp(Tuning.PuffballColor, Tuning.PuffballTopColor, FMath::Square(Rings[r].Top));
+			C = C * (0.94f + 0.12f * Sp);
+			C = FMath::Lerp(C, Tuning.PuffballPoreColor, Rings[r].Pore);
+			C = FMath::Lerp(C, Tuning.PuffballSpentColor, K * (1.f - Rings[r].Pore));
+			C.A = 1.f;
+			Col.Add(C);
+		}
+	}
+	for (int32 r = 0; r + 1 < NR; ++r)
+	{
+		for (int32 s = 0; s < Segs; ++s)
+		{
+			const int32 A0 = Base + r * Segs + s, A1 = Base + r * Segs + (s + 1) % Segs;
+			const int32 B0 = A0 + Segs, B1 = A1 + Segs;
+			Tri.Append({ A0, B0, A1, A1, B0, B1 });
+		}
+	}
+}
 
 void ABirdSystem::BuildPuffballMesh()
 {
@@ -935,92 +1047,41 @@ void ABirdSystem::BuildPuffballMesh()
 		PuffballMesh->SetVisibility(false);
 		return;
 	}
-	constexpr int32 Segs = 18;
 	TArray<FVector> V;
 	TArray<int32> Tri;
 	TArray<FVector> Nrm;
 	TArray<FLinearColor> Col;
-	struct FRing { float R; float H; float Pore; float Top; };
-	TArray<FRing> Rings;
 	for (const FPuffball& P : Puffballs)
 	{
+		// N2b: one an ant holds (drawn on the ant) or one fired leaves nothing on the bark.
+		if (P.bCarried || P.bFired) continue;
 		// Collapse after a burst (0 whole .. 1 spent): the cap sinks and wrinkles, the pore opens, the colour browns.
-		const float K = P.bBurst ? FMath::SmoothStep(0.f, 0.35f, FMath::Max(P.VisBurst, 0.f)) : 0.f;
-		const float Dia = P.Diameter;
-		const float Rad = Dia * 0.5f * (1.f + 0.08f * K);
-		const float Foot = FMath::Max(Tuning.PuffballFoot, 0.f) * Dia;
-		const float A = 0.5f * FMath::Max(Tuning.PuffballSquash, 0.2f) * Dia * (1.f - 0.5f * K); // the body's half height
-		const float Hc = Foot + A;
-		const float Top = Hc + A;
-		// The profile, foot to pore (radius, height along the axis, pore share, top share).
-		Rings.Reset();
-		Rings.Add({ 0.46f * Rad, -1.5f, 0.f, 0.f });  // sunk a little into the bark
-		Rings.Add({ 0.42f * Rad, 0.f, 0.f, 0.f });
-		Rings.Add({ 0.35f * Rad, Foot * 0.6f, 0.f, 0.f });
-		const float Th0 = FMath::Asin(0.4f), Th1 = PI - 0.32f;
-		constexpr int32 Body = 11;
-		for (int32 k = 0; k <= Body; ++k)
-		{
-			const float Th = FMath::Lerp(Th0, Th1, float(k) / Body);
-			const float H = Hc - A * FMath::Cos(Th);
-			Rings.Add({ Rad * FMath::Sin(Th), H, 0.f, FMath::Clamp((H - Hc) / A, 0.f, 1.f) });
-		}
-		const float Lip = FMath::Lerp(0.16f, 0.30f, K) * Rad;
-		Rings.Add({ Lip, Top - 0.02f * A, 0.25f, 1.f });
-		Rings.Add({ Lip * 0.62f, Top - 0.12f * A, 1.f, 1.f });
-		Rings.Add({ Lip * 0.42f, Top - 0.38f * A, 1.f, 1.f });
-		Rings.Add({ 0.f, Top - 0.42f * A, 1.f, 1.f });
-		const int32 NR = Rings.Num();
-		const FVector Ax = PuffAxis(P.Normal);
-		FVector X = (P.Along - Ax * FVector::DotProduct(P.Along, Ax)).GetSafeNormal();
-		if (X.IsNearlyZero()) X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
-		const FVector Y = FVector::CrossProduct(Ax, X);
-		const int32 Base = V.Num();
-		for (int32 r = 0; r < NR; ++r)
-		{
-			// The profile's slope gives the normal in the profile plane: (radial, axial), on the side the triangles face
-			// (outward on the body, up over the lip, toward the axis down in the pore).
-			const FRing& Ra = Rings[FMath::Max(r - 1, 0)];
-			const FRing& Rb = Rings[FMath::Min(r + 1, NR - 1)];
-			FVector2D Prof(Rb.H - Ra.H, -(Rb.R - Ra.R));
-			Prof.Normalize();
-			const bool bBody = r >= 3 && r < 3 + Body + 1;
-			for (int32 s = 0; s < Segs; ++s)
-			{
-				const float Phi = 2.f * PI * s / Segs;
-				const FVector Dir = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
-				// Not a perfect circle: a gentle lobing per puffball, and wrinkles once spent.
-				float Wob = 1.f;
-				if (bBody)
-				{
-					const float Sin = FMath::Sin(PI * (r - 3) / Body);
-					Wob += Sin * (0.035f * FMath::Sin(3.f * Phi + 6.f * P.Look) + 0.02f * FMath::Sin(5.f * Phi + 11.f * P.Look));
-					Wob -= K * Rings[r].Top * 0.10f * FMath::Abs(FMath::Sin(4.f * Phi + 9.f * P.Look));
-				}
-				V.Add(P.Pos + Dir * (Rings[r].R * Wob) + Ax * Rings[r].H);
-				Nrm.Add((Dir * Prof.X + Ax * Prof.Y).GetSafeNormal());
-				const float Sp = Speckle(r, s, P.Look);
-				FLinearColor C = r < 3 ? Tuning.PuffballColor * 0.82f : FMath::Lerp(Tuning.PuffballColor, Tuning.PuffballTopColor, FMath::Square(Rings[r].Top));
-				C = C * (0.94f + 0.12f * Sp);
-				C = FMath::Lerp(C, Tuning.PuffballPoreColor, Rings[r].Pore);
-				C = FMath::Lerp(C, Tuning.PuffballSpentColor, K * (1.f - Rings[r].Pore));
-				C.A = 1.f;
-				Col.Add(C);
-			}
-		}
-		for (int32 r = 0; r + 1 < NR; ++r)
-		{
-			for (int32 s = 0; s < Segs; ++s)
-			{
-				const int32 A0 = Base + r * Segs + s, A1 = Base + r * Segs + (s + 1) % Segs;
-				const int32 B0 = A0 + Segs, B1 = A1 + Segs;
-				Tri.Append({ A0, B0, A1, A1, B0, B1 });
-			}
-		}
+		AppendPuffballShape(P, P.bBurst ? FMath::SmoothStep(0.f, 0.35f, FMath::Max(P.VisBurst, 0.f)) : 0.f, V, Tri, Nrm, Col);
 	}
 	PuffballMesh->CreateMeshSection_LinearColor(0, V, Tri, Nrm, {}, {}, {}, {}, Col, {}, false, false);
 	if (PuffballMaterial) PuffballMesh->SetMaterial(0, PuffballMaterial);
 	PuffballMesh->SetVisibility(true);
+}
+
+void ABirdSystem::SpawnSporeCloud(const FVector& Pore, const FVector& Ax, float Scale, int32 StreamSeed)
+{
+	SporeRand.Initialize(StreamSeed);
+	const FVector X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
+	const FVector Y = FVector::CrossProduct(Ax, X);
+	for (int32 i = 0; i < FMath::Max(Tuning.SporePuffs, 0); ++i)
+	{
+		FSpore& S = Spores.AddDefaulted_GetRef();
+		const float Phi = SporeRand.FRandRange(0.f, 2.f * PI);
+		const FVector Side = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
+		S.Pos = Pore + Side * SporeRand.FRandRange(0.f, 2.f) * Scale;
+		// A jet up out of the pore, spreading; the slow ones hang back and make the cloud's body.
+		S.Vel = Ax * SporeRand.FRandRange(40.f, 150.f) * Scale + Side * SporeRand.FRandRange(5.f, 45.f) * Scale;
+		S.Life = FMath::Max(Tuning.SporeSeconds, 0.5f) * SporeRand.FRandRange(0.55f, 1.f);
+		S.Size0 = SporeRand.FRandRange(2.f, 4.f) * Scale;
+		S.Size1 = SporeRand.FRandRange(16.f, 36.f) * Scale;
+		S.Shade = SporeRand.FRandRange(0.8f, 1.25f);
+		S.Alpha = SporeRand.FRandRange(0.7f, 1.f);
+	}
 }
 
 void ABirdSystem::UpdatePuffballVisual(float Dt)
@@ -1030,6 +1091,7 @@ void ABirdSystem::UpdatePuffballVisual(float Dt)
 	{
 		VisPuffSetSerial = PuffSetSerial;
 		VisPuffBurstSerial = PuffBurstSerial;
+		VisPodMeshSerial = -1;
 		Spores.Reset();
 	}
 	if (PuffBurstSerial != VisPuffBurstSerial)
@@ -1045,25 +1107,8 @@ void ABirdSystem::UpdatePuffballVisual(float Dt)
 			const FVector Pore = P.Pos + Ax * (P.Diameter * (FMath::Max(Tuning.PuffballFoot, 0.f) + FMath::Max(Tuning.PuffballSquash, 0.2f)));
 			static const bool bHavePop = FPaths::FileExists(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Leafline/AudioRaw/puffball_pop.wavraw")));
 			LeafSound::PlayAt(this, bHavePop ? TEXT("puffball_pop") : TEXT("pickup"), Pore, Tuning.PopVolume);
-			SporeRand.Initialize(int32(P.Look * 100000.f) + Day * 31);
-			const FVector X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
-			const FVector Y = FVector::CrossProduct(Ax, X);
 			// The cloud grows with the puffball, a little less than in proportion (it was tuned on 12 cm ones).
-			const float Scale = FMath::Sqrt(P.Diameter / 12.f);
-			for (int32 i = 0; i < FMath::Max(Tuning.SporePuffs, 0); ++i)
-			{
-				FSpore& S = Spores.AddDefaulted_GetRef();
-				const float Phi = SporeRand.FRandRange(0.f, 2.f * PI);
-				const FVector Side = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
-				S.Pos = Pore + Side * SporeRand.FRandRange(0.f, 2.f) * Scale;
-				// A jet up out of the pore, spreading; the slow ones hang back and make the cloud's body.
-				S.Vel = Ax * SporeRand.FRandRange(40.f, 150.f) * Scale + Side * SporeRand.FRandRange(5.f, 45.f) * Scale;
-				S.Life = FMath::Max(Tuning.SporeSeconds, 0.5f) * SporeRand.FRandRange(0.55f, 1.f);
-				S.Size0 = SporeRand.FRandRange(2.f, 4.f) * Scale;
-				S.Size1 = SporeRand.FRandRange(16.f, 36.f) * Scale;
-				S.Shade = SporeRand.FRandRange(0.8f, 1.25f);
-				S.Alpha = SporeRand.FRandRange(0.7f, 1.f);
-			}
+			SpawnSporeCloud(Pore, Ax, FMath::Sqrt(P.Diameter / 12.f), int32(P.Look * 100000.f) + Day * 31);
 		}
 	}
 	for (FPuffball& P : Puffballs)
@@ -1073,7 +1118,14 @@ void ABirdSystem::UpdatePuffballVisual(float Dt)
 		P.VisBurst += Dt;
 		bRebuild |= bCollapsing;
 	}
+	// N2b: picked up, put down or fired: the bark mesh follows (the spores stay).
+	if (PodSerial != VisPodSerial)
+	{
+		VisPodSerial = PodSerial;
+		bRebuild = true;
+	}
 	if (bRebuild) BuildPuffballMesh();
+	UpdatePodVisual(Dt);
 	UpdateSpores(Dt);
 	UpdateMotes();
 }
@@ -1082,7 +1134,7 @@ void ABirdSystem::UpdateMotes()
 {
 	if (!SporeMesh) return;
 	int32 Whole = 0;
-	for (const FPuffball& P : Puffballs) Whole += P.bBurst ? 0 : 1;
+	for (const FPuffball& P : Puffballs) Whole += IsWhole(P) ? 1 : 0;
 	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 	const int32 Per = FMath::Clamp(Tuning.MoteCount, 0, 64);
 	if (!Tuning.bPuffballMotes || !ArePuffballsOn() || Whole == 0 || Per == 0 || !PC || !PC->PlayerCameraManager)
@@ -1118,7 +1170,7 @@ void ABirdSystem::UpdateMotes()
 	for (const FPuffball& P : Puffballs)
 	{
 		const FVector Top = PuffTop(P);
-		const float Fade = P.bBurst ? 0.f : 1.f - FMath::SmoothStep(Tuning.MoteFull, Far, (float)FVector::Dist(Top, Cam));
+		const float Fade = !IsWhole(P) ? 0.f : 1.f - FMath::SmoothStep(Tuning.MoteFull, Far, (float)FVector::Dist(Top, Cam));
 		for (int32 i = 0; i < Per; ++i)
 		{
 			// Per mote: its own pace, height and sway (a fixed hash, no stream), staggered round the cycle.

@@ -84,6 +84,8 @@ private:
 	 *  target when it is on screen; Slot stacks several pointers on one edge (0 first). */
 	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr, bool bForceEdge = false);
 	void DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
+	/** N2b, the puff shot (UI/PuffAim.cpp): while the controlled ant aims a puffball, the dotted arc and the landing ring. */
+	void DrawPuffAim(const AAntPawn* Ant, float Scale);
 	/** U1 (FDayTuning::bNestPointer): the nest icon at the edge on the way home (UI/PuffballPointer.cpp). */
 	void DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
