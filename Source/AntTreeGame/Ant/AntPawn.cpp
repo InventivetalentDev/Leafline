@@ -658,6 +658,34 @@ void AAntPawn::SetWorker(int32 Index, int32 Path)
 	PathIndex = Path;
 	LastRecordPos = GetActorLocation();
 	LastRecordNormal = Movement ? Movement->GetSurfaceNormal() : FVector::UpVector;
+	// R1 (re-review medium): a new walk (a takeover copies the way home into one) never reuses the last cut's judgement.
+	RouteCache.Reset();
+	bCutSpot = false;
+}
+
+void AAntPawn::RecordCutSpot(int32 Leaf)
+{
+	bCutSpot = true;
+	CutSpotPos = Movement->GetSurfacePosition();
+	CutSpotNormal = Movement->GetSurfaceNormal();
+	CutSpotBranch = Movement->GetCurrentBranch();
+	if (CutSpotBranch == INDEX_NONE)
+	{
+		if (const ATreeActor* Tree = GetTree(); Tree && Leaf >= 0 && Leaf < Tree->GetLeaves().Num()) CutSpotBranch = Tree->GetLeaves().Get(Leaf).Branch;
+	}
+	// Short routes: the spot goes into the walk now (it went in at the bite before), so the arc's route and the line's are
+	// built on the same walk.
+	const ADayDirector* Director = GetDirector();
+	if (PathIndex != INDEX_NONE && Director && Director->AreShortLinesOn())
+	{
+		if (ATrailNetwork* Trails = GetTrails(); Trails && PathIndex < Trails->NumPaths())
+		{
+			const TArray<FTrailPoint>& Walk = Trails->GetPoints(PathIndex);
+			if (Walk.Num() == 0 || !Walk.Last().Pos.Equals(CutSpotPos, 0.01)) Trails->AddPoint(PathIndex, CutSpotPos, CutSpotNormal);
+			LastRecordPos = CutSpotPos;
+			LastRecordNormal = CutSpotNormal;
+		}
+	}
 }
 
 namespace
@@ -906,6 +934,7 @@ void AAntPawn::UpdateCutting(float Dt)
 			CutSize = 0.f;
 			CutCap = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
 			Movement->SetState(EAntState::Cutting);
+			if (!bRecruit) RecordCutSpot(CuttingLeaf);
 			CutLoop = LeafSound::Loop(this, TEXT("cut_loop"), 0.5f);
 			UE_LOG(LogLeafline, Log, TEXT("%s: cutting leaf %d (size cap %.2f)"), *GetName(), CuttingLeaf, CutCap);
 		}
@@ -1009,6 +1038,8 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 			bClean = Windows.ContainsByPredicate([Size](const FCutVeinWindow& Window) { return Window.Contains(Size); });
 		}
 	}
+	// R1: the cut's spot (AutoPlay's and the debug cuts have no cut phase: recorded now).
+	if (!bRecruit && !bCutSpot) RecordCutSpot(Leaf);
 	// R1: how the cut arc judges this piece on the trail home and the leaves, before the bite changes the leaf (scouts).
 	CutJudgement = RouteRisk::FJudgement();
 	// The player's cut keeps to the frame budget (the label may still be provisional, which is what the player saw);
@@ -1034,17 +1065,23 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	LastCut.Normal = Movement->GetSurfaceNormal();
 	LastCut.Size = Size;
 	LastCut.Richness = CarriedRichness;
-	// Short routes: the cut's own spot goes into this scout's walk, so its line starts on the walk at the cut (never a
-	// chord from a sample on a neighbouring twig).
-	if (!bRecruit && PathIndex != INDEX_NONE && Director && Director->AreShortLinesOn())
+	LastCut.Path = INDEX_NONE;
+	LastCut.WalkPoints = -1;
+	// R1 (re-review high 3): a scout's cut is recorded at its spot, which is already the walk's last point (short routes:
+	// the line starts on the walk at the cut, never a chord from a sample on a neighbouring twig), so the arc's preview, the
+	// walk home and the line are built from one spot on one walk.
+	if (!bRecruit && bCutSpot)
 	{
-		if (ATrailNetwork* Trails = GetTrails())
+		LastCut.Pos = CutSpotPos;
+		LastCut.Normal = CutSpotNormal;
+		LastCut.Branch = CutSpotBranch;
+		if (const ATrailNetwork* Trails = GetTrails(); Trails && PathIndex != INDEX_NONE && PathIndex < Trails->NumPaths())
 		{
-			Trails->AddPoint(PathIndex, LastCut.Pos, LastCut.Normal);
-			LastRecordPos = LastCut.Pos;
-			LastRecordNormal = LastCut.Normal;
+			LastCut.Path = PathIndex;
+			LastCut.WalkPoints = Trails->GetPoints(PathIndex).Num();
 		}
 	}
+	bCutSpot = false;
 	if (!bRecruit && bClean)
 	{
 		LeafSound::Play(this, TEXT("cut_clean"), 0.7f);
@@ -1131,6 +1168,7 @@ void AAntPawn::FinishCut()
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: cut cancelled at size %.2f"), *GetName(), CutSize);
 	}
+	bCutSpot = false;
 	CuttingLeaf = INDEX_NONE;
 	CutSize = 0.f;
 	bAutoCut = false;
@@ -1690,6 +1728,7 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 		CutSize = 0.f;
 		bAutoCut = false;
 	}
+	bCutSpot = false;
 	const bool bHadPiece = IsCarrying();
 	ClearFragment();
 	bGustSeen = false;
@@ -1915,6 +1954,7 @@ void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVecto
 	if (IsRouteRiskOn())
 	{
 		const ADayDirector* RD = ADayDirector::Get(this);
+		if (RD) RouteRisk::SetJunctions(RD->CleanCut.bRouteRiskJunctions);
 		if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree(), RD ? RD->CleanCut.RouteCorridor : 3.f);
 	}
 }
@@ -1923,7 +1963,14 @@ void AAntPawn::StartReturn()
 {
 	ATrailNetwork* Trails = GetTrails();
 	if (!Trails || PathIndex == INDEX_NONE) return;
-	Trails->AddPoint(PathIndex, Movement->GetSurfacePosition(), Movement->GetSurfaceNormal());
+	// R1 (re-review high 3): sent home straight from its cut (its walk has not grown since), it walks home the route its line
+	// is built and judged on: from the recorded cut spot, the walk's last point. A scout walked on after its cut starts from
+	// where it stands (the label does not promise that walk).
+	const bool bFromCut = LastCut.IsValid() && LastCut.Path == PathIndex && PathIndex < Trails->NumPaths() &&
+		LastCut.WalkPoints == Trails->GetPoints(PathIndex).Num();
+	const FVector HomeFrom = bFromCut ? LastCut.Pos : Movement->GetSurfacePosition();
+	const FVector HomeNormal = bFromCut ? LastCut.Normal : Movement->GetSurfaceNormal();
+	if (!bFromCut) Trails->AddPoint(PathIndex, HomeFrom, HomeNormal);
 	// Not a strict replay of this worker's walk: start from the nearby scent line point nearest the nest (any path)
 	// and skip the loops, so an ant sent home halfway down the tree goes down, not back up first.
 	TArray<FTrailPoint> Route;
@@ -1938,14 +1985,14 @@ void AAntPawn::StartReturn()
 		Rules.Reach = Dir->Tuning.ShortcutReach;
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
 		FShortRouteStats S;
-		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
+		Trails->BuildShortRoute(HomeFrom, HomeNormal, PathIndex, *Tree, Rules, Route, &S);
 		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (built in %.1f ms; search %.1f ms: steps found in %.1f, tested in %.1f; %d rounds: %d tested, %d known before, %d laid, %d refused%s%s%s)"), *GetName(),
 			S.Length / 100.0, S.Ms, S.SearchMs, S.GraphMs, S.TestMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
 			S.bOutOfTime ? TEXT(", out of time") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{
-		Trails->BuildReturnRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Route);
+		Trails->BuildReturnRoute(HomeFrom, HomeNormal, PathIndex, 100.f, CanCross, Route);
 	}
 	const TArray<FTrailPoint>& Own = Trails->GetPoints(PathIndex);
 	auto Length = [](const TArray<FTrailPoint>& Pts)
@@ -1958,8 +2005,8 @@ void AAntPawn::StartReturn()
 	const double OwnLength = Length(Own);
 	if (Route.Num() < 2) Route = Own;
 	Movement->StartFollow(Route, Route.Num() - 1, -1, EAntState::Returning);
-	UE_LOG(LogLeafline, Log, TEXT("%s: returning along %d route points, %.0f cm (its own path: %d points, %.0f cm)"),
-		*GetName(), Route.Num(), Length(Route), OwnPoints, OwnLength);
+	UE_LOG(LogLeafline, Log, TEXT("%s: returning along %d route points, %.0f cm (its own path: %d points, %.0f cm), from %s"),
+		*GetName(), Route.Num(), Length(Route), OwnPoints, OwnLength, bFromCut ? TEXT("its cut spot, as its line") : TEXT("where it stands"));
 }
 
 void AAntPawn::SetFragment(float Size01)

@@ -111,6 +111,8 @@ struct FColonyLine
 	uint8 LineLabel = 0;
 	uint8 ArcLabel = 0;
 	bool bWorseAtCommit = false;
+	/** The committed label is not the one the arc showed (better or worse): counted by the tests, which want none. */
+	bool bDiffersAtCommit = false;
 
 	bool IsLive() const { return PatchRemaining > 0; }
 	/** 0 (stripped) .. 1 (untouched): drives the trail brightness and the HUD bar. */
@@ -200,6 +202,20 @@ public:
 
 	// Read-outs for the HUD, recap and camera.
 	const TArray<FColonyLine>& GetLines() const { return Lines; }
+	/** Leaf.RouteAfterAll (shots and checks): marks the newest line in flight (of Worker, or of anyone for INDEX_NONE) as
+	 *  committed worse than its arc showed. */
+	bool DebugMarkWorse(int32 Worker)
+	{
+		for (int32 i = Lines.Num() - 1; i >= 0; --i)
+		{
+			if ((Worker == INDEX_NONE || Lines[i].Worker == Worker) && Lines[i].bScoutPieceInFlight)
+			{
+				Lines[i].bWorseAtCommit = Lines[i].bDiffersAtCommit = true;
+				return true;
+			}
+		}
+		return false;
+	}
 	/** Line Number's colour (1-based, from Tuning.LineColors, repeating); for HUD text, Lighten mixes it toward white. */
 	FLinearColor GetLineColor(int32 Number, float Lighten = 0.f) const;
 	/** The colour the next line laid today will have (the patch read-out before a scout commits). */

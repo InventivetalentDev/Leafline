@@ -41,6 +41,7 @@ for log in "$@"; do
 		c = $0; sub(/.* committed: label /, "", c); clab[cur SUBSEP n] = c + 0
 		r = $0; sub(/.*\), route ratio /, "", r); chk[cur SUBSEP n] = r + 0
 		if ($0 ~ /WORSE THAN THE ARC SHOWED/) above[cur SUBSEP n] = 1
+		if ($0 ~ /WORSE THAN THE ARC SHOWED|DIFFERS FROM THE ARC/) differs[cur SUBSEP n] = 1
 		next
 	}
 	/^Route risk monitor: / { nmon++; next }
@@ -63,13 +64,14 @@ for log in "$@"; do
 				A = (k in lab) ? lab[k] : 0
 				L = (ln in clab) ? clab[ln] : A
 				h = home[ln] + 0; x = lost[ln] + 0
-				note = (above[ln] ? "WORSE " : "") ((L == 1 || L == 2) && x > 0 ? "LOST ON A SAFE LABEL" : "")
+				note = (above[ln] ? "WORSE " : (differs[ln] ? "DIFFERS " : "")) ((L == 1 || L == 2) && x > 0 ? "LOST ON A SAFE LABEL" : "")
 				printf "%-4d %-4d %-3d %-5.2f %-6.3f %-6.3f %-6.3f %-7.3f %-5d %-5d %4d/%-4d %-5s %-6.3f %s\n", d, n, w, size[k], arc[k], tmax[k], lmax[k], rr[k], A, L, h, x, sblown[k] ? "lost" : "-", chk[ln], note
 				nlines[L]++; nh[L] += h; nx[L] += x; if (sblown[k]) ns[L]++
 				if (L > dl) dl = L
 				if (arc[k] >= 1) big = 1
 				if ((L == 1 || L == 2) && x > 0) nsafelost += x
 				if (above[ln]) nabove++
+				if (differs[ln]) ndiffers++
 			}
 			if (dl > 0) { ndays[dl]++; dayx[dl] += 0 }
 			# days whose size is "too big" on the old arc (R >= 1 on the first line: AutoPlay cuts one size a day)
@@ -79,6 +81,6 @@ for log in "$@"; do
 		print ""
 		for (L = 1; L <= 3; L++) printf "label %d: %d lines, recruit pieces home %d, lost to the wind %d; scout pieces blown off %d; days (worst line) %d\n", L, nlines[L], nh[L], nx[L], ns[L], ndays[L]
 		printf "days with R >= 1 (old arc: too big): %d; by the day'"'"'s route label: 1 %d, 2 %d, 3 %d\n", bigdays, bigby[1], bigby[2], bigby[3]
-		printf "commits: %d lines worse than the arc showed; pieces lost on lines committed as 1 or 2: %d; monitor warnings: gust %d, corridor %d\n", nabove, nsafelost, nmon, ncorr
+		printf "commits: %d lines differ from the arc (%d worse, the after-all line); pieces lost on lines committed as 1 or 2: %d; monitor warnings: gust %d, corridor %d\n", ndiffers, nabove, nsafelost, nmon, ncorr
 	}'
 done

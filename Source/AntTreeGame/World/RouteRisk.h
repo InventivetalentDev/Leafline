@@ -58,6 +58,36 @@ namespace RouteRisk
 	/** Points judged since the last call that could not be projected onto the bark (counted as fully exposed), for the log. */
 	int32 TakeStandFailures();
 
+	/** The junction rule's switch (FCleanCutTuning::bRouteRiskJunctions), set from the director's tuning before judging. */
+	void SetJunctions(bool bOn);
+	bool AreJunctionsOn();
+	/** Points judged inside a junction zone since the last call, and how many of them the band cannot reach (the log). */
+	void TakeJunctionCounts(int32& OutZone, int32& OutLee);
+
+	/**
+	 * The junction rule (re-review high 2, overseer, 28 Nov). Where branches meet, the bark a follower reaches is a blend of
+	 * the branches' surfaces that the corridor's samples cannot bound, so inside a junction zone a point counts as fully
+	 * exposed (1.0). A junction zone: the fillet zones the tree knows (FTreeBranch::FilletCenter, FilletOuter) plus the
+	 * corridor, and anywhere the field blends two surfaces (two branches, or a branch and the ground, within their blend
+	 * radius of the union, plus twice the corridor). The one exception: the wind band cannot reach that side of any surface
+	 * blended there. Each such surface's own normal at the point, widened by what the corridor can reach of it (the radial
+	 * directions within the corridor, its taper and bend), faces at most 0.5 for every direction of the band, and so does any
+	 * blend of them: the field's smooth minimum's gradient is a positive combination of its surfaces' gradients (and, in a
+	 * fillet's easing shell, of the outward direction from the junction's centre, which then counts too). Facing is then the
+	 * highest of those (at most 0.5). No proof near a knot dent or the nest mound.
+	 */
+	struct FJunctionInfo
+	{
+		bool bZone = false;
+		bool bFilletZone = false;
+		bool bLee = false;
+		float Facing = 1.f;
+		int32 Surfaces = 0;
+	};
+	FJunctionInfo JunctionAt(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& P, float Corridor);
+	/** Leaf.RouteRiskCheck's diagnosis: the junction rule's surfaces at P (stood on), and every branch near Probe. */
+	FString DescribeJunction(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& P, const FVector& N, float Corridor, const FVector& Probe);
+
 	/** The label's exposure at P (bark normal N): the worst facing over the band and the corridor's normals. */
 	FPoint Exposure(const AWindSystem& Wind, const ATreeActor* Tree, const FVector& P, const FVector& N, float Corridor);
 	/** The highest exposure where the bark turns from NA to NB between two judged points, every 10 degrees of the turn. */
@@ -73,6 +103,11 @@ namespace RouteRisk
 	 *  fresh. OutWorst: the point's index; OutE: each point's value (with the step from the point before). */
 	float RouteMax(const AWindSystem& Wind, const ATreeActor* Tree, const TArray<FTrailPoint>& Route, int32 First, int32 Last,
 		float Corridor, int32* OutWorst = nullptr, TArray<float>* OutE = nullptr);
+
+	/** A recruit's walk to a leaf as the line joins it (ALineSystem::Depart): the approach, and the steps from the route's end
+	 *  to its first and second points. The arc and the committed line both judge leaves with this, from the same route end. */
+	float ApproachValue(const AWindSystem& Wind, const ATreeActor* Tree, float Corridor, const FTrailPoint& RouteEnd,
+		const TArray<FTrailPoint>& Approach, int32* OutWorst = nullptr);
 
 	/**
 	 * One trail's exposure, point by point, as it is laid: PointE[i] the point, SegE[i] the step from point i-1 (the turn
@@ -99,6 +134,7 @@ namespace RouteRisk
 		int32 KnotCount = -1;
 		TWeakObjectPtr<const ATreeActor> Tree;
 		float Corridor = -1.f;
+		int32 Junctions = -1;
 		int32 Num() const { return E.Num(); }
 		void Update(const TArray<FTrailPoint>& Points, const AWindSystem& Wind, const ATreeActor* Tree, float Corridor);
 	};
@@ -163,6 +199,8 @@ namespace RouteRisk
 			int32 Num = 0;
 			FVector FirstPos = FVector::ZeroVector;
 			FVector LastPos = FVector::ZeroVector;
+			/** The route end the walk was joined from (Max includes the join). */
+			FVector RouteEnd = FVector(1e30);
 		};
 		TWeakObjectPtr<const ATreeActor> Tree;
 		FVector From = FVector(1e30);
@@ -170,6 +208,12 @@ namespace RouteRisk
 		float Yaw = -1000.f;
 		int32 TreeShape = INDEX_NONE;
 		float Corridor = -1.f;
+		/** The rest of the key (re-review medium): the wind's wander, the junction rule, the scout's own path and its last point
+		 *  (a takeover swaps in a new path that can have the same length at the same spot). */
+		float Wander = -1.f;
+		int32 Junctions = -1;
+		int32 OwnPath = INDEX_NONE;
+		FVector OwnLast = FVector(1e30);
 		/** The last route build's time (ms) in the arc's first frame, and its parts: P2's search (BuildShortRoute, the whole
 		 *  call), and the scout's walk's points not judged yet (none in play, where they are judged as laid; AutoPlay and
 		 *  the test walks lay a walk at once). */

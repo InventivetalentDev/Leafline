@@ -319,6 +319,18 @@ void ULeaflineGameInstance::MarkRidePromptSeen()
 	UE_LOG(LogLeafline, Log, TEXT("Large ride prompt shown (once per save; written at day end)"));
 }
 
+bool ULeaflineGameInstance::HasSeenAmberHint() const
+{
+	return !Colony || Colony->bAmberHintSeen;
+}
+
+void ULeaflineGameInstance::MarkAmberHintSeen()
+{
+	if (!Colony || Colony->bAmberHintSeen) return;
+	Colony->bAmberHintSeen = true;
+	UE_LOG(LogLeafline, Log, TEXT("Amber hint shown (once per save; written at day end)"));
+}
+
 void ULeaflineGameInstance::ApplyUpgradesToAnt(AAntPawn* Ant)
 {
 	if (!IsValid(Ant) || !IsValid(Ant->GetAntMovement())) return;

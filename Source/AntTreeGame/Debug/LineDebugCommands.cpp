@@ -1,5 +1,6 @@
 // Console commands for the line: recruits, patches, the harvest, and the unattended tests in docs/briefs/the-line.md.
 #include "AntTreeGame.h"
+#include "Algo/Reverse.h"
 #include "Debug/LeafDebug.h"
 #include "Ant/AntPawn.h"
 #include "Ant/AntMovementComponent.h"
@@ -732,6 +733,7 @@ namespace
 			}
 			const FTreeField& F = Tree->GetField();
 			const float Corridor = D->CleanCut.RouteCorridor;
+			RouteRisk::SetJunctions(D->CleanCut.bRouteRiskJunctions);
 			const float Wander = Wind->Tuning.DirectionWanderDeg;
 			const double T0 = FPlatformTime::Seconds();
 			// (1) The shelter gap: the band every 0.1 degree, the real exposure without knots.
@@ -776,6 +778,7 @@ namespace
 			int32 Points2 = 0, Samples2 = 0, StepSamples2 = 0;
 			double Worst2 = -1.0;
 			FVector Worst2At = FVector::ZeroVector;
+			int32 Worst2Point = INDEX_NONE;
 			for (int32 i = 0; i < Walk.Num(); ++i)
 			{
 				const FVector P = Walk[i].Pos, N = Walk[i].Normal.GetSafeNormal();
@@ -793,6 +796,7 @@ namespace
 					{
 						Worst2 = Excess;
 						Worst2At = Q;
+						Worst2Point = i;
 					}
 				}
 				++Points2;
@@ -819,15 +823,286 @@ namespace
 						{
 							Worst2 = Excess;
 							Worst2At = Q;
+							Worst2Point = -(i + 2); // the step from point i
 						}
 					}
 				}
 			}
 			const bool bPass1 = Worst1 <= 1e-4, bPass2 = Worst2 <= 1e-4;
+			if (!bPass2 && Worst2Point != INDEX_NONE)
+			{
+				const int32 Pi = Worst2Point >= 0 ? Worst2Point : -(Worst2Point + 2);
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskCheck (2) worst at walk point %d%s: %s"), Pi, Worst2Point >= 0 ? TEXT("") : TEXT(" (its step to the next)"),
+					*RouteRisk::DescribeJunction(*Wind, *Tree, Walk[Pi].Pos, Walk[Pi].Normal, Corridor, Worst2At));
+			}
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskCheck (1) shelter gap: leaf %d, %d walk points, %d sheltered by the old five rays, %d of them open between its rays; worst real exposure minus the bound %.4f at %s: %s"),
 				Leaf, Points1, Sheltered, Gaps, Worst1, *Worst1At.ToCompactString(), bPass1 ? TEXT("PASS") : TEXT("FAIL"));
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskCheck (2) corridor %.0f cm: %d walk points, %d bark points within it round the points and %d round the steps between them; worst facing minus the bound %.4f at %s: %s (%.0f ms)"),
 				Corridor, Points2, Samples2, StepSamples2, Worst2, *Worst2At.ToCompactString(), bPass2 ? TEXT("PASS") : TEXT("FAIL"), (FPlatformTime::Seconds() - T0) * 1000.0);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdRouteForkCheck(
+		TEXT("Leaf.RouteForkCheck"),
+		TEXT("Leaf.RouteForkCheck [forks per size] [seed]: R1's scripted fork set (re-review high 2). For limbs, boughs and twigs (three sizes), the forks most on the windward side (the child leaving its parent toward the wind) and as many on the lee side; across each, routes from the parent onto the child on three sides of it. Each route is judged as the label judges it (the junction rule on, and off to compare), and a follower walks it as UAntMovementComponent::TickFollowStep does (toward the moving target, projected onto the bark, keeping its last normal when a projection fails; three start offsets, two speeds, two frame steps). The strict monitor's test: the follower's worst facing over the whole wind band never above the route's judged maximum where that is under 1 (a piece could read 1 or 2 there). Logs each route and PASS or FAIL."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const int32 PerSize = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 20) : 4;
+			const int32 Seed = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			const AWindSystem* Wind = AWindSystem::Get(World);
+			if (!D || !Tree || !Wind)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteForkCheck: needs a running day"));
+				return;
+			}
+			const double T0 = FPlatformTime::Seconds();
+			const FTreeField& F = Tree->GetField();
+			const FTreeSkeleton& S = Tree->GetSkeleton();
+			const float Corridor = D->CleanCut.RouteCorridor;
+			const bool bJunctionsWas = D->CleanCut.bRouteRiskJunctions;
+			const double Ride = 1.5;
+			const FVector Upwind = -FRotator(0.f, Wind->GetBaseYaw(), 0.f).Vector();
+			FRandomStream Rand(Seed);
+			auto Nearest = [](const FTreeBranch& B, const FVector& P, int32& OutSeg, double& OutT)
+			{
+				double Best = TNumericLimits<double>::Max();
+				FVector Q = B.Samples[0];
+				OutSeg = 0;
+				OutT = 0.0;
+				for (int32 k = 0; k + 1 < B.Samples.Num(); ++k)
+				{
+					const FVector A = B.Samples[k], AB = B.Samples[k + 1] - A;
+					const double L2 = AB.SizeSquared();
+					const double T = L2 > UE_DOUBLE_SMALL_NUMBER ? FMath::Clamp(FVector::DotProduct(P - A, AB) / L2, 0.0, 1.0) : 0.0;
+					const FVector X = A + AB * T;
+					const double D2 = FVector::DistSquared(P, X);
+					if (D2 < Best)
+					{
+						Best = D2;
+						Q = X;
+						OutSeg = k;
+						OutT = T;
+					}
+				}
+				return Q;
+			};
+			auto RadiusAt = [](const FTreeBranch& B, int32 Seg, double T) { return FMath::Lerp((double)B.SampleRadius[Seg], (double)B.SampleRadius[FMath::Min(Seg + 1, B.SampleRadius.Num() - 1)], T); };
+			auto Stand = [&F, Ride](FVector P, FTrailPoint& Out)
+			{
+				FVector N;
+				if (!F.Project(P, N, Ride)) return false;
+				Out = { P, N };
+				return true;
+			};
+			auto StepTo = [](const FVector& From, const FVector& To, double MaxD)
+			{
+				const FVector Dl = To - From;
+				const double L = Dl.Size();
+				return L <= MaxD || L < 1e-6 ? To : From + Dl * (MaxD / L);
+			};
+			int32 Routes = 0, Amber = 0, Fails = 0, OldFails = 0, Sims = 0;
+			for (const int32 Level : { 1, 2, 3 })
+			{
+				struct FFork { int32 Branch; FVector J; FVector U; double Score; };
+				TArray<FFork> Forks;
+				for (int32 c = 0; c < S.Branches.Num(); ++c)
+				{
+					const FTreeBranch& B = S.Branches[c];
+					if (B.Level != Level || B.bStub || B.Samples.Num() < 4 || !S.Branches.IsValidIndex(B.Parent) || B.Parent == c) continue;
+					const FTreeBranch& Par = S.Branches[B.Parent];
+					if (Par.Samples.Num() < 2) continue;
+					// Where the child's axis leaves the parent: the fillet centre, or the first sample outside the parent's surface.
+					FVector J = B.FilletCenter;
+					if (B.FilletK <= 0.f)
+					{
+						J = B.Samples.Last();
+						for (int32 i = 1; i < B.Samples.Num(); ++i)
+						{
+							if (F.BranchDistance(B.Parent, B.Samples[i]) >= 0.0)
+							{
+								J = B.Samples[i];
+								break;
+							}
+						}
+					}
+					int32 Sg; double Tt;
+					const FVector Qp = Nearest(Par, J, Sg, Tt);
+					const FVector U = (J - Qp).GetSafeNormal();
+					if (U.IsNearlyZero()) continue;
+					const double H = FVector2D(U.X, U.Y).Size();
+					const double Score = H > 0.2 ? FVector::DotProduct(FVector(U.X, U.Y, 0.0).GetSafeNormal(), Upwind) : 0.0;
+					Forks.Add({ c, J, U, Score });
+				}
+				Forks.Sort([](const FFork& A, const FFork& B) { return A.Score > B.Score; });
+				TArray<FFork> Chosen;
+				for (int32 i = 0; i < FMath::Min(PerSize, Forks.Num()); ++i) Chosen.Add(Forks[i]);
+				for (int32 i = 0; i < FMath::Min(PerSize, Forks.Num() - PerSize); ++i) Chosen.Add(Forks[Forks.Num() - 1 - i]);
+				for (const FFork& Fk : Chosen)
+				{
+					const FTreeBranch& B = S.Branches[Fk.Branch];
+					const FTreeBranch& Par = S.Branches[B.Parent];
+					int32 SgP; double TP;
+					const FVector Qp = Nearest(Par, Fk.J, SgP, TP);
+					const FVector Tp = (Par.Samples[SgP + 1] - Par.Samples[SgP]).GetSafeNormal();
+					const double Rp = RadiusAt(Par, SgP, TP);
+					int32 SgC; double TC;
+					Nearest(B, Fk.J, SgC, TC);
+					const FVector Tc = (B.Samples[FMath::Min(SgC + 1, B.Samples.Num() - 1)] - B.Samples[SgC]).GetSafeNormal();
+					const double Rc = RadiusAt(B, SgC, TC);
+					for (const double Phi : { -50.0, 0.0, 50.0 })
+					{
+						// A walk up the parent, across the fork and out along the child, on the side Phi degrees round from the
+						// child's: a start well below the fork on the parent, the fork itself, an end well out on the child.
+						const FVector DirP = Fk.U.RotateAngleAxis(Phi, Tp);
+						const FVector Start = Qp - Tp * (2.0 * (Rp + Rc) + 40.0) + DirP * (Rp + 5.0);
+						const FVector UC = (Fk.U - Tc * FVector::DotProduct(Fk.U, Tc)).GetSafeNormal();
+						const FVector DirC = (UC.IsNearlyZero() ? FVector::UpVector : UC).RotateAngleAxis(Phi, Tc);
+						int32 SgE; double TE;
+						const FVector EndAxis = Fk.J + Tc * (3.0 * Rc + 40.0);
+						const FVector EndQ = Nearest(B, EndAxis, SgE, TE);
+						const FVector End = EndQ + DirC * (RadiusAt(B, SgE, TE) + 5.0);
+						const FVector Mid = Fk.J + DirP * 5.0;
+						TArray<FTrailPoint> Route;
+						for (const TPair<FVector, FVector>& Leg : { TPair<FVector, FVector>(Start, Mid), TPair<FVector, FVector>(Mid, End) })
+						{
+							const int32 NS = FMath::Max(2, FMath::CeilToInt(FVector::Dist(Leg.Key, Leg.Value) / 3.0));
+							for (int32 s = 0; s <= NS; ++s)
+							{
+								FTrailPoint Pt;
+								if (!Stand(FMath::Lerp(Leg.Key, Leg.Value, double(s) / NS), Pt)) continue;
+								if (Route.Num() && FVector::DistSquared(Route.Last().Pos, Pt.Pos) < 1.0) continue;
+								Route.Add(Pt);
+							}
+						}
+						if (Route.Num() < 10) continue;
+						++Routes;
+						RouteRisk::SetJunctions(true);
+						int32 ZoneBefore = 0, LeeBefore = 0;
+						RouteRisk::TakeJunctionCounts(ZoneBefore, LeeBefore);
+						const float JudgedOn = RouteRisk::RouteMax(*Wind, Tree, Route, 0, Route.Num() - 1, Corridor);
+						int32 ZonePts = 0, ZoneLee = 0;
+						RouteRisk::TakeJunctionCounts(ZonePts, ZoneLee);
+						RouteRisk::SetJunctions(false);
+						const float JudgedOff = RouteRisk::RouteMax(*Wind, Tree, Route, 0, Route.Num() - 1, Corridor);
+						RouteRisk::SetJunctions(bJunctionsWas);
+						// Followers: the tracking of TickFollowStep, in both directions along the route.
+						float Worst = 0.f;
+						FVector WorstAt = FVector::ZeroVector;
+						int32 ProjFails = 0;
+						for (const int32 Dir : { 1, -1 })
+						{
+							TArray<FTrailPoint> R = Route;
+							if (Dir < 0) Algo::Reverse(R);
+							const FVector Side = FVector::CrossProduct(R[0].Normal, (R[1].Pos - R[0].Pos).GetSafeNormal()).GetSafeNormal();
+							for (const double Off : { -2.5, 0.0, 2.5 })
+								for (const double Speed : { 90.0, 200.0 })
+									for (const double Dt : { 1.0 / 60.0, 1.0 / 15.0 })
+									{
+										++Sims;
+										FVector Pos = R[0].Pos + Side * Off, N = R[0].Normal;
+										FVector PN;
+										if (F.Project(Pos, PN, Ride)) N = PN;
+										else Pos = R[0].Pos;
+										int32 Idx = 0;
+										double Frac = 0.0;
+										for (int32 Step = 0; Step < 20000; ++Step)
+										{
+											double Rem = Speed * Dt;
+											while (Rem > 0.0 && Idx + 1 < R.Num())
+											{
+												const double SegLen = FMath::Max(FVector::Dist(R[Idx].Pos, R[Idx + 1].Pos), 0.01);
+												const double Left = SegLen * (1.0 - Frac);
+												if (Rem < Left) { Frac += Rem / SegLen; Rem = 0.0; }
+												else { Rem -= Left; ++Idx; Frac = 0.0; }
+											}
+											const FVector Target = Idx + 1 < R.Num() ? FMath::Lerp(R[Idx].Pos, R[Idx + 1].Pos, Frac) : R.Last().Pos;
+											const FVector Prev = Pos;
+											Pos = StepTo(Pos, Target, Speed * 2.0 * Dt + 1.0);
+											FVector NN;
+											if (F.Project(Pos, NN, Ride)) N = NN;
+											else
+											{
+												++ProjFails;
+												Pos = Prev;
+											}
+											const float Fc = RouteRisk::BandFacing(*Wind, N);
+											if (Fc > Worst)
+											{
+												Worst = Fc;
+												WorstAt = Pos;
+											}
+											if (Idx + 1 >= R.Num() && FVector::Dist(Pos, R.Last().Pos) < 2.0) break;
+										}
+									}
+						}
+						const bool bAmberable = JudgedOn < 1.f - 1e-4f;
+						const bool bFail = bAmberable && Worst > JudgedOn + 0.002f;
+						const bool bOldFail = JudgedOff < 1.f - 1e-4f && Worst > JudgedOff + 0.002f;
+						Amber += bAmberable ? 1 : 0;
+						Fails += bFail ? 1 : 0;
+						OldFails += bOldFail ? 1 : 0;
+						UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteForkCheck: %s %d (base radius %.1f cm) off branch %d, %s side (score %.2f), %+.0f degrees round: %d points (%d in junction zones, %d of them out of the band's reach); judged %.3f (junction rule off: %.3f); followers' worst facing %.3f at %s (%d projection fails): %s%s"),
+							Level == 1 ? TEXT("limb") : Level == 2 ? TEXT("bough") : TEXT("twig"), Fk.Branch, B.SampleRadius.Num() ? B.SampleRadius[0] : 0.f, B.Parent,
+							Fk.Score >= 0.0 ? TEXT("windward") : TEXT("lee"), Fk.Score, Phi, Route.Num(), ZonePts, ZoneLee, JudgedOn, JudgedOff, Worst,
+							*WorstAt.ToCompactString(), ProjFails, bFail ? TEXT("FAIL (a label 1 or 2 piece could meet more)") : (bAmberable ? TEXT("pass") : TEXT("pass (red for any piece too big for open bark)")),
+							bOldFail ? TEXT("; the corridor alone would have failed here") : TEXT(""));
+					}
+				}
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteForkCheck: %d routes across forks (limbs, boughs, twigs), %d followers walked; %d routes could read 1 or 2, %d of them with a follower meeting more: %s; without the junction rule %d routes would have failed (%.0f ms)"),
+				Routes, Sims, Amber, Fails, Fails == 0 && Routes > 0 ? TEXT("PASS") : TEXT("FAIL"), OldFails, (FPlatformTime::Seconds() - T0) * 1000.0);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdRouteRiskPartial(
+		TEXT("Leaf.RouteRiskPartial"),
+		TEXT("Leaf.RouteRiskPartial [size]: R1's crash case (re-review high, 28 Nov). The controlled scout's arc is judged from nothing with a budget so small that each call judges one more route point, at a size (default 1, the largest) whose route ratio goes over 1 early: the provisional judgements that already prove the piece too big tint from the points judged so far only (before the fix they read past them). Logs how many did; PASS if some did and the whole route was judged."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+			AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!Ant || !Tree)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteRiskPartial: needs a controlled scout"));
+				return;
+			}
+			int32 Leaf = Ant->GetCuttingLeaf();
+			if (Leaf == INDEX_NONE) Leaf = Tree->FindLeafNear(Ant->GetActorLocation(), 40.f);
+			if (Leaf == INDEX_NONE)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.RouteRiskPartial: no leaf at the scout"));
+				return;
+			}
+			const float Size = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 1.f;
+			Ant->ResetRouteJudgement();
+			int32 Calls = 0, Proven = 0, MaxStretches = 0;
+			for (; Calls < 50000; ++Calls)
+			{
+				const RouteRisk::FJudgement J = Ant->JudgeRoute(Leaf, Size, false, false, 1e-6);
+				if (J.bProvisional && J.Label == RouteRisk::ELabel::TooBig && J.TrailMax * J.Ratio >= 1.f)
+				{
+					++Proven;
+					MaxStretches = FMath::Max(MaxStretches, J.TintStretches.Num());
+				}
+				const RouteRisk::FCutCache& C = Ant->GetRouteCache();
+				if (C.Route.Num() >= 2 && C.RouteDone >= C.Route.Num()) break;
+			}
+			const RouteRisk::FCutCache& C = Ant->GetRouteCache();
+			const bool bAll = C.Route.Num() >= 2 && C.RouteDone >= C.Route.Num();
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteRiskPartial: leaf %d size %.2f: %d calls judged the %d route points one by one; %d provisional judgements already proved the piece too big and tinted from the points judged so far (up to %d stretches): %s"),
+				Leaf, Size, Calls + 1, C.Route.Num(), Proven, MaxStretches, Proven > 0 && bAll ? TEXT("PASS") : TEXT("FAIL (the case did not run)"));
+			Ant->ResetRouteJudgement();
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdRouteAfterAll(
+		TEXT("Leaf.RouteAfterAll"),
+		TEXT("Leaf.RouteAfterAll: R1 shots and checks. Marks the newest line whose scout is still carrying its piece home as committed worse than its arc showed, so the send-home line shows \"Trail N: too big for this trail after all\" in the view the player has."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ALineSystem* LS = ALineSystem::Get(World);
+			const bool bOk = LS && LS->DebugMarkWorse(INDEX_NONE);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteAfterAll: %s"), bOk ? TEXT("the newest line in flight marked worse at commit") : TEXT("no line in flight"));
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRouteView(
