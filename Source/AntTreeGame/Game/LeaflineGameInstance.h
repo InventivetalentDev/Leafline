@@ -102,6 +102,9 @@ public:
 	 *  day's haul is never saved early. */
 	bool HasSeenRidePrompt() const;
 	void MarkRidePromptSeen();
+	/** The large "{Cycle}: shift to another ant" prompt (FDayTuning::bShiftHints), once per save like the ride prompt. */
+	bool HasSeenShiftPrompt() const;
+	void MarkShiftPromptSeen();
 	/** R1's amber hint (once per save), written like the ride prompt's flag. */
 	bool HasSeenAmberHint() const;
 	void MarkAmberHintSeen();

@@ -391,6 +391,27 @@ namespace
 		if (bShort) return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
 		return Band == 1 ? TEXT("watching the branches below you") : Band == 2 ? TEXT("watching the branches around you") : TEXT("watching the branches above you");
 	}
+
+	/** O4: whether the shift tag beside the worker pips showed last frame (its changes are logged). */
+	bool GShiftTagShown = false;
+	/** O4: the large shift prompt (once per save): the ant it shows for, and until when (real seconds). */
+	TWeakObjectPtr<const AAntPawn> GShiftBigAnt;
+	float GShiftBigUntil = -1.f;
+}
+
+void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y, float Scale)
+{
+	// The cycle key's icon and "shift", in its own small tag right of the day panel, while the key would switch ants.
+	const bool bShow = D && D->Tuning.bShiftHints && D->CanCycleWorker();
+	if (bShow != GShiftTagShown)
+	{
+		GShiftTagShown = bShow;
+		UE_LOG(LogLeafline, Log, TEXT("Shift icon %s beside the worker pips"), bShow ? TEXT("shown") : TEXT("hidden"));
+	}
+	if (!bShow) return;
+	const FString Text = TEXT("{Cycle} shift");
+	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
+	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
 }
 
 bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
@@ -976,6 +997,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		}
 		DrawTextAt(FString::Printf(TEXT("%d %s"), i + 1, Label), PX + Pip + 6.f * Scale, PY, C, SecondaryText(Scale), Font);
 	}
+	DrawShiftTag(D, X + W, PY, Scale);
 	if (const AAntPawn* Ant = Cast<AAntPawn>(GetOwningPawn())) DrawCarry(Ant, Scale);
 	// Wind gauge, top right.
 	if (const AWindSystem* Wind = D->GetWind())
@@ -1511,6 +1533,30 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
 		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
+		// O4: the large shift prompt, once per save, the first time the cycle key would switch ants with this ant walking or
+		// riding away from the nest (the nest is the ride prompt's moment); 7 s, or until the player shifts.
+		bool bShiftBig = false;
+		if (D && M && D->Tuning.bShiftHints)
+		{
+			const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+			if (GShiftBigAnt.IsValid() && (GShiftBigAnt.Get() != Ant || Now > GShiftBigUntil || !D->CanCycleWorker()))
+			{
+				GShiftBigAnt.Reset();
+				UE_LOG(LogLeafline, Log, TEXT("Large shift prompt ended"));
+			}
+			if (!GShiftBigAnt.IsValid() && !BigRideAnt.IsValid() && (S == EAntState::Walking || S == EAntState::Riding)
+				&& !Ant->IsCutting() && !D->IsNearNest(M->GetSurfacePosition()) && D->CanCycleWorker())
+			{
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (GI && !GI->HasSeenShiftPrompt())
+				{
+					GI->MarkShiftPromptSeen();
+					GShiftBigAnt = Ant;
+					GShiftBigUntil = Now + 7.f;
+				}
+			}
+			bShiftBig = GShiftBigAnt.Get() == Ant;
+		}
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
 			: Pestered != INDEX_NONE
@@ -1523,7 +1569,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
 		else if (Pestered != INDEX_NONE)
 			Prompt = FString::Printf(TEXT("Flies wait on Worker %d's way home.   {Cycle}: shift to it and walk through them"), Pestered + 1);
-		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
+		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: shift to another ant");
 		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
 		// Only with a piece (carried or being cut) is there something to lose: without one the wind panel's warning is enough.
@@ -1539,11 +1585,16 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
 		else if (S == EAntState::Returning) Prompt = bWatched
 			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
-			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
+			: FString(TEXT("Heading home on the trail.   {Cycle}: shift to another ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		// A puffball within reach (N2): the cut button bursts it, carrying or not.
 		else if (Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
+		else if (bShiftBig)
+		{
+			Prompt = TEXT("{Cycle}: shift to another ant");
+			bBigPrompt = true;
+		}
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -1738,7 +1789,7 @@ void ALeaflineHUD::DrawTitle(const ADayDirector* D, float Scale)
 	const TArray<FString> Controls = {
 		TEXT("{Move} move      {Look} look      {Sprint} sprint"),
 		TEXT("{Cut} cut (hold)      {Send} send home      {Follow} ride a trail (hold)"),
-		TEXT("{Grip} grip in a gust (hold)      {Cycle} switch ant (tap), wind map (hold)"),
+		TEXT("{Grip} grip in a gust (hold)      {Cycle} shift ants (tap), wind map (hold)"),
 		TEXT("{Pause} pause"),
 	};
 	const FString CreditsLine = TEXT("{Back}: credits");
@@ -2105,7 +2156,7 @@ void ALeaflineHUD::DrawControls(float Scale)
 		{ TEXT("{Send}"), TEXT("send home") },
 		{ TEXT("{Follow}"), TEXT("ride a trail (hold)") },
 		{ TEXT("{Grip}"), Bird && Bird->IsBirdOn() ? TEXT("grip in a gust or a bird dive (hold)") : TEXT("grip in a gust (hold)") },
-		{ TEXT("{Cycle}"), TEXT("switch ant (tap), wind map (hold)") },
+		{ TEXT("{Cycle}"), TEXT("shift ants (tap), wind map (hold)") },
 		{ TEXT("{Pause}"), TEXT("pause") },
 	};
 	if (Bird && Bird->IsBaitOn()) Rows.Add({ TEXT("{Drop}"), TEXT("drop your piece for the bird") });
@@ -2425,6 +2476,7 @@ void ALeaflineHUD::DrawDayPanelIcons(const ADayDirector* D, float Scale)
 		}
 		DrawTextAt(Label, ICX + 0.5f * Icon + 4.f * Scale, PY, C, SecondaryText(Scale), Font);
 	}
+	DrawShiftTag(D, X + W, PY, Scale);
 	if (const AAntPawn* Ant = Cast<AAntPawn>(GetOwningPawn())) DrawCarry(Ant, Scale);
 }
 

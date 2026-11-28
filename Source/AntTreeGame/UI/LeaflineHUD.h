@@ -73,6 +73,8 @@ private:
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */
 	void DrawDayPanelIcons(const ADayDirector* D, float Scale);
 	void DrawColonyIcons(const ADayDirector* D, float Scale);
+	/** O4: the cycle key's icon and "shift" right of the day panel (content right edge PanelRight) while it would switch ants. */
+	void DrawShiftTag(const ADayDirector* D, float PanelRight, float Y, float Scale);
 	/** A white icon from UIRaw (Tools/ui_icons.py) centred at CX, CY, tinted and turned; false if it is missing. */
 	bool DrawIcon(const TCHAR* Name, float CX, float CY, float Size, const FLinearColor& Color, float AngleDeg = 0.f, bool bMirrorHorizontal = false);
 	void DrawCutArc(const AAntPawn* Ant, float Scale);
