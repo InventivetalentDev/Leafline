@@ -241,13 +241,45 @@ bool AFlySystem::FindStretchOnLine(int32 LineIdx, int32 SkipSlot, FStretchPick& 
 {
 	if (!Lines || !Lines->GetLines().IsValidIndex(LineIdx)) return false;
 	FStretchPick P = Out;
-	if (!FindStretchOnRoute(Lines->GetLines()[LineIdx].Route, SkipSlot, P)) return false;
+	if (!FindStretchWithFallback(Lines->GetLines()[LineIdx].Route, SkipSlot, P)) return false;
 	Out = P;
 	Out.Line = LineIdx;
 	return true;
 }
 
-bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot, FStretchPick& Out) const
+bool AFlySystem::FindStretchWithFallback(const TArray<FTrailPoint>& R, int32 SkipSlot, FStretchPick& Out) const
+{
+	if (FindStretchOnRoute(R, SkipSlot, Out))
+	{
+		Out.bFallback = false;
+		return true;
+	}
+	if (Tuning.FallbackMinFromPatch < Tuning.MinFromPatch && FindStretchOnRoute(R, SkipSlot, Out, Tuning.FallbackMinFromPatch, true))
+	{
+		Out.bFallback = true;
+		return true;
+	}
+	return false;
+}
+
+void AFlySystem::LogLineCheck(int32 LineIdx) const
+{
+	if (!Lines || !Lines->GetLines().IsValidIndex(LineIdx) || !Director) return;
+	const FColonyLine& L = Lines->GetLines()[LineIdx];
+	double Len = 0.0;
+	for (int32 k = 1; k < L.Route.Num(); ++k) Len += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
+	FStretchPick P;
+	const bool bAt = FindStretchOnRoute(L.Route, INDEX_NONE, P, Tuning.MinFromPatch, false, true);
+	const bool b12 = FindStretchOnRoute(L.Route, INDEX_NONE, P, 1200.f, false, true);
+	const bool bFb = FindStretchOnRoute(L.Route, INDEX_NONE, P, Tuning.FallbackMinFromPatch, true, true);
+	UE_LOG(LogLeafline, Log, TEXT("Flies: line check: day %d, tree %d, Trail %d, route %.1f m: at %.0f m from the patch %s, at 12 m %s, fallback range (%.0f m) %s -> %s"),
+		Director->GetDay(), Director->GetStage() + 1, L.Number, Len / 100.0, Tuning.MinFromPatch / 100.f, bAt ? TEXT("yes") : TEXT("no"),
+		b12 ? TEXT("yes") : TEXT("no"), Tuning.FallbackMinFromPatch / 100.f, bFb ? TEXT("yes") : TEXT("no"),
+		bAt ? TEXT("normal") : (bFb ? TEXT("fallback") : TEXT("none")));
+}
+
+bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot, FStretchPick& Out, float MinPatch,
+	bool bFarthestFromPatch, bool bRulesOnly) const
 {
 	if (!Wind || !Tree || R.Num() < 2) return false;
 	TArray<double> S;
@@ -255,7 +287,7 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 	S[0] = 0.0;
 	for (int32 k = 1; k < R.Num(); ++k) S[k] = S[k - 1] + FVector::Dist(R[k - 1].Pos, R[k].Pos);
 	const double Len = S.Last();
-	const double Lo = Tuning.MinFromNest, Hi = Len - Tuning.MinFromPatch;
+	const double Lo = Tuning.MinFromNest, Hi = Len - (MinPatch >= 0.f ? MinPatch : Tuning.MinFromPatch);
 	const double Spacing = FMath::Max(Tuning.SampleSpacing, 10.f);
 	const int32 W = FMath::Max(FMath::RoundToInt(Tuning.StretchLength / Spacing), 1);
 	if (Hi - Lo < W * Spacing) return false;
@@ -275,7 +307,7 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 	}
 	const double Apart = Tuning.StretchLength + 2.0 * Tuning.PesterRadius;
 	TArray<FTrailPoint> Horizon;
-	GatherPromptHorizons(Horizon);
+	if (!bRulesOnly) GatherPromptHorizons(Horizon);
 	const double PR2 = FMath::Square((double)Tuning.PesterRadius);
 	bool bFound = false;
 	for (int32 i = 0; i + W < Samples.Num(); ++i)
@@ -291,7 +323,7 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 		if (!bOk) continue;
 		const FVector Mid = R[Samples[i + W / 2].Index].Pos;
 		bool bNear = false;
-		for (int32 s = 0; s < Swarms.Num() && !bNear; ++s)
+		for (int32 s = 0; s < Swarms.Num() && !bNear && !bRulesOnly; ++s)
 		{
 			if (s == SkipSlot || Swarms[s].State != ESwarmState::Present) continue;
 			bNear = FVector::Dist(Swarms[s].Center, Mid) < Apart;
@@ -324,6 +356,8 @@ bool AFlySystem::FindStretchOnRoute(const TArray<FTrailPoint>& R, int32 SkipSlot
 			Out.To = Samples[i + W].Index;
 			Out.Exposure = Mean;
 		}
+		// The fallback: windows run from the nest outward, so the first that qualifies is the one farthest from the patch.
+		if (bFarthestFromPatch) break;
 	}
 	return bFound;
 }
@@ -415,8 +449,11 @@ void AFlySystem::Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why)
 	++Placements;
 	double FromNest = 0.0;
 	for (int32 k = 1; k <= Mid; ++k) FromNest += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
-	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on Trail %d (%s), %.1f m along it from the nest at %s, exposure %.2f (route points %d..%d)"),
-		Slot, L.Number, Why, FromNest / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To);
+	double RouteLen = FromNest;
+	for (int32 k = Mid + 1; k < L.Route.Num(); ++k) RouteLen += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
+	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on Trail %d (%s), %.1f m along it from the nest (%.1f m from the patch) at %s, exposure %.2f (route points %d..%d)%s"),
+		Slot, L.Number, Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
+		Pick.bFallback ? TEXT(", fallback: a short trail, the stretch farthest from the patch") : TEXT(""));
 }
 
 void AFlySystem::TryPlaceWaiting(const TCHAR* Why, bool bQuiet)
@@ -431,8 +468,9 @@ void AFlySystem::TryPlaceWaiting(const TCHAR* Why, bool bQuiet)
 		}
 		else if (Lines && Lines->NumLiveLines() > 0 && !bQuiet)
 		{
-			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch (%s): no live trail with %.0f m of bark under exposure %.2f, %.0f m from the nest and the leaves"),
-				i, Why, Tuning.StretchLength / 100.f, Tuning.MaxExposure, FMath::Min(Tuning.MinFromNest, Tuning.MinFromPatch) / 100.f);
+			UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch (%s): no live trail with %.0f m of bark under exposure %.2f, %.0f m from the nest and %.0f m from the leaves"),
+				i, Why, Tuning.StretchLength / 100.f, Tuning.MaxExposure, Tuning.MinFromNest / 100.f,
+				FMath::Min(Tuning.MinFromPatch, Tuning.FallbackMinFromPatch) / 100.f);
 		}
 	}
 }
@@ -694,7 +732,7 @@ void AFlySystem::DebugRouteTest(float Deg) const
 		++Bands[E < 0.25f ? 0 : (E < 0.6f ? 1 : 2)];
 	}
 	FStretchPick P;
-	const bool bFound = FindStretchOnRoute(Route, INDEX_NONE, P);
+	const bool bFound = FindStretchWithFallback(Route, INDEX_NONE, P);
 	UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesRedTest %.0f deg from windward: a %d-point climb up the trunk (2 to 32 m), exposure every 50 cm min %.2f, max %.2f; sheltered %d, partly %d, exposed %d -> %s"),
 		Deg, Route.Num(), Min, Max, Bands[0], Bands[1], Bands[2],
 		bFound ? *FString::Printf(TEXT("a swarm would settle at %.1f m up (exposure %.2f)"), (Route[(P.From + P.To) / 2].Pos.Z - Base.Z) / 100.0, P.Exposure)
@@ -847,8 +885,8 @@ void AFlySystem::DoRequest()
 			Place(0, P, TEXT("Leaf.FliesNow"));
 			return;
 		}
-		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: Trail %d has no stretch under exposure %.2f, %.0f m from the nest and the leaves: no swarm"),
-			All[LineIdx].Number, Tuning.MaxExposure, Tuning.MinFromNest / 100.f);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.FliesNow: Trail %d has no stretch under exposure %.2f, %.0f m from the nest and %.0f m from the leaves: no swarm"),
+			All[LineIdx].Number, Tuning.MaxExposure, Tuning.MinFromNest / 100.f, FMath::Min(Tuning.MinFromPatch, Tuning.FallbackMinFromPatch) / 100.f);
 		return;
 	}
 	Place(0, P, TEXT("Leaf.FliesNow"));
@@ -921,6 +959,10 @@ void AFlySystem::Advance(float Dt)
 	const int32 NumLines = Lines ? Lines->GetLines().Num() : 0;
 	if (NumLines != LastLineCount)
 	{
+		if (IsActiveToday())
+		{
+			for (int32 k = FMath::Max(LastLineCount, 0); k < NumLines; ++k) LogLineCheck(k);
+		}
 		LastLineCount = NumLines;
 		if (IsActiveToday() && NumLines > 0) TryPlaceWaiting(TEXT("a trail is laid"));
 	}

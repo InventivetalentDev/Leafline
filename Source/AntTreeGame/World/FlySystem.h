@@ -36,9 +36,13 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstDaySwarms = 1;
 	/** Length of route a swarm sits over. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float StretchLength = 300.f;
-	/** A swarm's stretch lies at least this far along the route from the nest, and from the route's end (the patch). */
+	/** A swarm's stretch lies at least this far along the route from the nest, and from the route's end (the patch).
+	 *  15 m from the patch (overseer, 28 Nov): a scout sent home from the patch then gets the shift prompt's full warning. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromNest = 800.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromPatch = 800.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromPatch = 1500.f;
+	/** A line with no stretch MinFromPatch from the patch (a short trail) takes the stretch farthest from the patch that is
+	 *  at least this far from it (and MinFromNest from the nest); only a line with none gets no swarm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float FallbackMinFromPatch = 800.f;
 	/** Exposure is sampled every this far along the route when a stretch is chosen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float SampleSpacing = 50.f;
 	/** A stretch qualifies only if all its samples lie below this exposure (World/ExposureBands.h: 0.6 is the start of
@@ -219,6 +223,7 @@ private:
 		int32 Line = INDEX_NONE;
 		int32 From = 0, To = 0;
 		float Exposure = 1.f;
+		bool bFallback = false; // no stretch MinFromPatch from the patch: the one farthest from it (FallbackMinFromPatch)
 	};
 
 	bool InSimPhase() const;
@@ -227,8 +232,17 @@ private:
 	bool FindStretch(int32 Line, int32 SkipSlot, bool bPreferFreeLines, FStretchPick& Out) const;
 	bool FindStretchOnLine(int32 Line, int32 SkipSlot, FStretchPick& Out) const;
 	/** The stretch rule on any route (nest first): the lowest mean exposure window under MaxExposure, MinFromNest and
-	 *  MinFromPatch from its ends, above MinHeight, away from other swarms. Out.Line is left as it is. */
-	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	 *  MinPatch (default MinFromPatch) from its ends, above MinHeight, away from other swarms and out of a walking scout's
+	 *  warning horizon. bFarthestFromPatch: the qualifying window farthest from the patch instead of the least exposed.
+	 *  bRulesOnly: ignore other swarms and scouts (the line check). Out.Line is left as it is. */
+	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out, float MinPatch = -1.f,
+		bool bFarthestFromPatch = false, bool bRulesOnly = false) const;
+	/** FindStretchOnRoute, and with no stretch MinFromPatch from the patch the fallback (FallbackMinFromPatch, farthest
+	 *  from the patch; Out.bFallback). */
+	bool FindStretchWithFallback(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	/** Logs, for a line laid on a fly day, whether its route has a stretch 15 m (MinFromPatch) and 12 m from the patch,
+	 *  needs the fallback, or has none (Tools/n3_line_check.py counts them). */
+	void LogLineCheck(int32 LineIdx) const;
 	/** A line still in use: pieces left, a recruit out on it (walking out, cutting or coming home), or the scout's piece
 	 *  on its way home. A swarm leaves a line only when this ends ("its trail ran dry"). */
 	bool IsLineBusy(int32 Line) const;
