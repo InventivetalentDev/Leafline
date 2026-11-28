@@ -380,7 +380,9 @@ void ABirdSystem::Advance(float Dt)
 			{
 				if (const UAntMovementComponent* M = A->GetAntMovement())
 				{
-					TargetLastPos = M->GetSurfacePosition();
+					const FVector Now = M->GetSurfacePosition();
+					if (Dt > 0.f && DiveSteps > 0) TargetVel = FMath::Lerp(TargetVel, (Now - TargetLastPos) / Dt, 0.1f);
+					TargetLastPos = Now;
 					TargetLastNormal = M->GetSurfaceNormal();
 				}
 			}
@@ -535,6 +537,7 @@ void ABirdSystem::StartDive(AAntPawn* Ant, int32 BaitIndex)
 		++(HasHuntArea() && IsInHuntArea(TargetLastPos) ? DivesInArea : DivesOutside);
 	}
 	DiveSteps = 0;
+	TargetVel = FVector::ZeroVector;
 	ChooseApproach();
 	++DiveSerial;
 	OnTargetPicked.Broadcast(this, Ant, DiveWarn);
@@ -2103,7 +2106,14 @@ bool ABirdSystem::GetBirdBody(FVector& OutPos) const
 
 FVector ABirdSystem::PredictBirdPos(float Ahead) const
 {
-	if (State == EBirdState::Diving && VisMode == VisDive) return DiveCurveAt(StateTime + Ahead);
+	if (State == EBirdState::Diving && VisMode == VisDive)
+	{
+		// The pass point moves with a walking target: the curve's end shifts with it, more the nearer the pass.
+		float S = 0.f;
+		const FVector P = DiveCurveAt(StateTime + Ahead, nullptr, &S);
+		const float Ahead2 = FMath::Min(Ahead, float(DiveWarn - StateTime));
+		return P + TargetVel * FMath::Max(Ahead2, 0.f) * S * S;
+	}
 	if (State == EBirdState::Circling && VisMode == VisCircle)
 	{
 		// Replay the drawn bird's own glide (UpdateVisual's circle: it chases a point gliding round the circle, its velocity

@@ -703,6 +703,8 @@ private:
 	int32 TargetBait = INDEX_NONE;
 	FVector TargetLastPos = FVector::ZeroVector;
 	FVector TargetLastNormal = FVector::UpVector;
+	/** N2b (aim help for the test shots): the dive target's velocity over the last fixed steps (cm/s, eased). */
+	FVector TargetVel = FVector::ZeroVector;
 	TArray<FBirdBait> Baits;
 	bool bHasCallSound = false;
 	bool bHasPassSound = false;

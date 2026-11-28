@@ -79,6 +79,14 @@ namespace
 			bool bOk = false;
 			const FVector From = B->PodLaunchPos(A);
 			ALineSystem* L = ALineSystem::Get(World);
+			// indive: only once a dive has run 1 s (or, with birdlate, once one has started); until then try again.
+			float DiveElapsed = 0.f, DiveWarn = 0.f;
+			if (Args.Contains(TEXT("indive")) && (!B->GetDiveClock(DiveElapsed, DiveWarn) || (Mode != TEXT("birdlate") && DiveElapsed < 1.f)))
+			{
+				if (L && ++GFireRetries < 240) L->ScheduleAtSim(L->GetSimTime() + 0.1, FString(TEXT("Leaf.PodFire ")) + FString::Join(Args, TEXT(" ")));
+				else UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s indive: no dive came"), *Mode);
+				return;
+			}
 			if (Mode == TEXT("birdlate"))
 			{
 				float T = 0.f, Elapsed = 0.f, Warn = 0.f;
@@ -157,7 +165,7 @@ namespace
 				GWaitMax = 0.f;
 				return;
 			}
-			if (GFireRetries > 0) UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: an arc reaches it after %d tries; the bird was %.1f to %.1f m from the launch meanwhile"), *Mode, 240 - GFireRetries, GWaitMin, GWaitMax);
+			if (GFireRetries > 0 && !Args.Contains(TEXT("indive"))) UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: an arc reaches it after %d tries; the bird was %.1f to %.1f m from the launch meanwhile"), *Mode, 240 - GFireRetries, GWaitMin, GWaitMax);
 			GFireRetries = 0;
 			GWaitMin = 1e9f;
 			GWaitMax = 0.f;
@@ -194,6 +202,18 @@ namespace
 			ADayDirector* D = ADayDirector::Get(World);
 			ATreeActor* Tree = ATreeActor::Get(World);
 			if (!B || !A || !D || !Tree) return;
+			if (Args.Num() > 0 && Args[0] == TEXT("call"))
+			{
+				// The bird is called again every 0.5 sim s (up to 40 times) while it circles and nobody has scared it.
+				const int32 Left = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 40;
+				if (B->GetState() != EBirdState::Circling || B->GetScaredCount() > 0) return;
+				B->DiveNow();
+				if (Left > 1)
+				{
+					if (ALineSystem* L = ALineSystem::Get(World)) L->ScheduleAtSim(L->GetSimTime() + 0.5, FString::Printf(TEXT("Leaf.PodTarget call %d"), Left - 1));
+				}
+				return;
+			}
 			const float Metres = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 6.f;
 			FVector Pos, Normal, Along;
 			if (!B->FindCoverSpot(TEXT("windward"), 0, Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 1, Pos, Normal, Along))
@@ -211,14 +231,81 @@ namespace
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodTarget: no second worker"));
 				return;
 			}
-			Other->GetAntMovement()->TeleportTo(Pos + Normal * 5.f, Along);
-			Other->GiveFragment(0.6f);
+			if (Other->IsCarrying() && Other->GetAntMovement()->GetState() == EAntState::Returning)
+			{
+				// A scout walking home laden (Leaf.TestLines): it stays on its way; the pod holder goes beside it.
+				Pos = Other->GetAntMovement()->GetSurfacePosition();
+				Normal = Other->GetAntMovement()->GetSurfaceNormal();
+				Along = Other->GetActorForwardVector();
+			}
+			else
+			{
+				Other->GetAntMovement()->TeleportTo(Pos + Normal * 5.f, Along);
+				Other->GiveFragment(0.6f);
+			}
 			FVector Q = Pos + Along * (Metres * 100.f) + Normal * 5.f, N;
 			if (!Tree->GetField().Project(Q, N, 5.0)) Q = Pos + Along * (Metres * 100.f) + Normal * 5.f;
 			A->GetAntMovement()->TeleportTo(Q, -Along);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodTarget: worker %d laden at %s; worker %d (holds a pod %d) %.1f m from it; Leaf.BirdNow"), Other->GetWorkerIndex(),
 				*Pos.ToCompactString(), A->GetWorkerIndex(), B->HasPod(A) ? 1 : 0, FVector::Dist(Q, Pos) / 100.0);
-			B->DiveNow();
+			if (ALineSystem* L = ALineSystem::Get(World)) L->ScheduleAtSim(L->GetSimTime() + 0.25, TEXT("Leaf.PodTarget call 40"));
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdPodView(
+		TEXT("Leaf.PodView"),
+		TEXT("Leaf.PodView <n> <metres> [trail|look]: the motes' check (overseer, 28 Nov): put the controlled ant on today's line routes at the point nearest to metres (straight) from puffball n, and turn the follow camera along the route toward the cut (trail, default: a player walking up, not told where to look) or at the puffball (look). Logs the distance and the angle between the view and the puffball."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ABirdSystem* B = ShotBird(World);
+			ALineSystem* L = ALineSystem::Get(World);
+			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+			AAntPawn* A = PC ? PC->GetAnt() : nullptr;
+			if (!B || !L || !A || Args.Num() < 2) return;
+			FVector PPos, PN, PAlong;
+			float Dia = 0.f;
+			bool bBurst = false;
+			if (!B->GetPuffball(FCString::Atoi(*Args[0]), PPos, PN, PAlong, Dia, bBurst))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodView: no puffball %s"), *Args[0]);
+				return;
+			}
+			const float Want = FCString::Atof(*Args[1]) * 100.f;
+			const bool bLook = Args.Num() > 2 && Args[2].ToLower() == TEXT("look");
+			const FTrailPoint* Best = nullptr;
+			const FTrailPoint* Next = nullptr;
+			float BestErr = 1e9f;
+			for (const FColonyLine& Line : L->GetLines())
+			{
+				for (int32 k = 0; k + 1 < Line.Route.Num(); ++k)
+				{
+					const float Err = FMath::Abs(float(FVector::Dist(Line.Route[k].Pos, PPos)) - Want);
+					if (Err < BestErr)
+					{
+						BestErr = Err;
+						Best = &Line.Route[k];
+						Next = &Line.Route[FMath::Min(k + 4, Line.Route.Num() - 1)];
+					}
+				}
+			}
+			if (!Best)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodView: no line routes today (Leaf.TestLines first)"));
+				return;
+			}
+			const FVector Up = (Next->Pos - Best->Pos).GetSafeNormal();
+			A->GetAntMovement()->TeleportTo(Best->Pos + Best->Normal * 3.f, Up);
+			AAntCamera* Cam = PC->GetAntCamera();
+			const FVector Dir = bLook ? (PPos - Best->Pos).GetSafeNormal() : Up;
+			const float Pitch = bLook ? FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Dir.Z, -1.f, 1.f))) : FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Dir.Z, -1.f, 1.f))), -30.f, 30.f);
+			if (Cam)
+			{
+				Cam->SetTarget(A, false);
+				Cam->DebugAimDirection(Dir.GetSafeNormal2D().IsNearlyZero() ? FVector::ForwardVector : Dir.GetSafeNormal2D(), Pitch);
+			}
+			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, (PPos - Best->Pos).GetSafeNormal()), -1.f, 1.f)));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: worker %d on a line route %.1f m from puffball %s (%.0f cm, %s), view %s, %.0f degrees off the puffball"),
+				A->GetWorkerIndex(), FVector::Dist(Best->Pos, PPos) / 100.0, *Args[0], Dia, bBurst ? TEXT("burst") : TEXT("whole"),
+				bLook ? TEXT("at the puffball") : TEXT("along the route toward the cut"), Off);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodInfo(

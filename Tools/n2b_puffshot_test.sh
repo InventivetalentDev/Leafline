@@ -13,7 +13,8 @@
 #   home    pick, send home (Q): the pod stays on the bark.
 #   gust    pick, a full gust (Leaf.Gust 1) on exposed bark: the empty ant with a pod as without.
 #   shift   pick, shift to another ant (Leaf.Cycle) and back: the pod stays with the first ant.
-#   motes   the world cue with the pointer off: the camera 15 and 30 m off each puffball at trail height, HUD on.
+#   motes   the world cue with the pointer off: the ant on a line route 15 and 30 m from each puffball, the camera along
+#           the route (trail) and at the puffball (look), HUD on. MOTES: Leaf.Tune commands for the motes first.
 # Standalone game from this tree's binaries (ROOT, default this tree), save slot N2bTest-<mode>, through the lock
 # (LOCKDIR/LOCKSLOTS: the lock's folder and slots; main lent slot 3).
 # Output: Saved/Logs/N2bTest-<mode>.log, Saved/RefShots/n2b/n2b-<label>-<name>.png.
@@ -53,17 +54,18 @@ circle)
 	T=185
 	;;
 dive|late)
-	# Worker 0 goes out first; the cycle key sends worker 1 out (the pod holder), so worker 0 is the unattended scout.
-	add 2.5 "Leaf.Cycle"
-	PICK 3.5 0
-	add 6 "Leaf.PodTarget 6"
-	shot 6.6 "dive-prompt"
-	if [ "$MODE" = dive ]; then add 7 "Leaf.PodFire bird"; else add 6.2 "Leaf.PodFire birdlate"; fi
-	shot 9 "after"
-	add 12 "Leaf.PodInfo"
-	add 12.2 "Leaf.BirdInfo"
-	add 13 "Leaf.LineInfo"
-	T=20
+	# Worker 0 lays a line on the exposed side and walks home laden (an unattended scout); worker 1 comes out, picks
+	# puffball 0, and is put 6 m from the scout; the bird is called.
+	add 2 "Leaf.TestLines 1 0.4 exposed 7"
+	PICK 4.5 0
+	add 6.5 "Leaf.PodTarget 6"
+	shot 9 "dive-prompt"
+	if [ "$MODE" = dive ]; then add 6.7 "Leaf.PodFire bird indive"; else add 6.7 "Leaf.PodFire birdlate indive"; fi
+	shot 14 "after"
+	add 30 "Leaf.PodInfo"
+	add 30.2 "Leaf.BirdInfo"
+	add 31 "Leaf.LineInfo"
+	T=36
 	;;
 miss)
 	PICK 3 0
@@ -118,14 +120,18 @@ shift)
 	T=14
 	;;
 motes)
-	PRE2="Leaf.Tune bird bPuffballPointer False,"
-	t=3
+	# The world cue with the pointer off (overseer, 28 Nov): two lines laid, the ant on a line route 15 and 30 m from
+	# each puffball, the camera along the route toward the cut (not told where to look), then at the puffball.
+	PRE2="Leaf.Tune bird bPuffballPointer False,Leaf.Tune wind StreakCount 0,Leaf.Cues 0,${MOTES:-}"
+	add 2 "Leaf.TestLines 2 0.4 climb 7"
+	t=5
 	for n in 0 1; do
-		for d in 1500 3000; do
-			add $t "Leaf.PuffballLook $n near $d"; shot $((t + 2)) "p$n-$((d / 100))m"; t=$((t + 3))
+		for d in 15 30; do
+			for v in trail look; do
+				add $t "Leaf.PodView $n $d $v"; shot $((t + 2)) "p$n-${d}m-$v"; t=$((t + 3))
+			done
 		done
 	done
-	add $t "Leaf.PuffballLook off"
 	T=$((t + 3))
 	;;
 *) echo "unknown mode $MODE"; exit 1 ;;
