@@ -386,6 +386,8 @@ Brief: `docs/briefs/gameoff-new-features.md` (N3). `AFlySystem` (`World/FlySyste
   | auto20, flies and Guards (AutoPlay buys Guards 1 after day 7, 2 after day 13, 3 after day 18) | 2129.4 / 1120.9 (-0.5% / -0.6%) | 1 (day 7), 43 guarded pieces passed | after 7 days | 85.6 |
   | auto20hold (hold240, the bird active), PesterSeconds 2, reference 1559.8 / 1148.9 | 1520.6 / 1099.7 (-2.5% / -4.3%; fly days 7-15 -5.4%) | 6 | after 8 days (= reference) | 81.4 against 85.4 (-4.7%) |
 
+  Follow-up round (main 2d4ec05: `bShortLines` off, P8 merged; the review fixes and the prompt's warning horizon): auto20 flies off 2113.7 / 1112.3, flies on 2073.6 / 1073.4 (-1.9% / -3.5%; fly days 7-15 -4.5%; the first fly day 91.2 both, since the line's own scout is no longer met by a swarm settling right in front of it), 6 pieces lost (all scouts'), end card after 7 days both, 0 rescues.
+
   Why the steps: on a given day every recruit carries the line's template size at the same speed, so the time inside a swarm is nearly the same for all of them (about 1.9 s on day 7, Strength bought early); `PesterSeconds` decides all or nothing per line. Late on a tree the calm shrinks to its 4 s floor and the swarm returns 3 s into it, so it is hidden for most passes (in the default auto20: 205 laden passes while hidden, 33 in still air, median 1.57 s inside). Scouts walk home slower than recruits (no 1.5x) and drop more often.
 
 ## Colony, days and saving
