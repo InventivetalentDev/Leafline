@@ -731,6 +731,10 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
+	// Overseer, 28 Nov: "Gust coming" during the warning, "Gust" once it is on (the hint stays due through the gust and
+	// runs its 9 s, so it can last into the easing).
+	const TCHAR* KnotText = bWarn ? TEXT("Gust coming: step into the knot. Nothing can reach an ant in there.")
+		: TEXT("Gust: step into the knot. Nothing can reach an ant in there.");
 	if (D && D->Tuning.bHintQueue)
 	{
 		// The queue: due as a warning starts with a knot within 8 m (whatever else shows), danger, while the warning or the
@@ -762,8 +766,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 			GKnotHintShown = true;
 			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown"));
 		}
-		LeafHudLog::Note(TEXT("knot"), TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."));
-		DrawTextPanel(TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+		LeafHudLog::Note(TEXT("knot"), KnotText);
+		DrawTextPanel(KnotText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 		return true;
 	}
@@ -783,8 +787,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	}
 	bKnotHintWarnSeen = bWarn;
 	if (bBlocked || Now >= KnotHintUntil) return false;
-	LeafHudLog::Note(TEXT("knot"), TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."));
-	DrawTextPanel(TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+	LeafHudLog::Note(TEXT("knot"), KnotText);
+	DrawTextPanel(KnotText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 		SecondaryText(Scale), Scale, 0.75f, 700.f);
 	return true;
 }
