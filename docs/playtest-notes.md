@@ -168,3 +168,12 @@ Controls are camera-relative, but on thin branches two rules override them: inpu
 - [x] nest haze strength: fine (owner, 12 Nov evening: "didn't really notice it")
 - [x] camera inside the trunk: fine for now, but worth looking into; idea: keep the camera out of the main trunk, still dither the wood between camera and ant
   - Done your way: where the camera would sit inside wood thicker than 120 cm radius (trunk, roots, big limbs), it slides out onto the bark (12 cm above it), still looking at the ant. Thinner branches it still passes through, and wood between the camera and the ant still dithers away. Looking up the trunk now shows the ant on the bark with the trunk rising behind it, instead of floating in the air. Camera settings `ThickWoodRadius` (0 turns it off) and `WoodClearance`. In the package of 13 Nov 09:16.
+
+
+
+## v2 feedback
+- [ ] there's no UI to indicate Tab = shift ants
+- [ ] the cut size risk indicator is a bit useless if it only tells you a piece is too big after you've already cut that much
+- [ ] Tab on the end screen should probably switch ants instead of looking at trails only
+- [ ] had one instance where the cutting click got stuck and forced me into a full-size piece
+  - [ ] overall the cutting seems less responsive; i need to retry clicking way more often than before for it to register
