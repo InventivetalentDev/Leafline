@@ -1,0 +1,5 @@
+0|Leaf.Bird 0
+5|Leaf.Tune look bLeafMaterial2 True
+7|Leaf.NewDay 675856
+13|Leaf.Tune look bLeafMaterial2 False
+14|Leaf.QuitAfter 1

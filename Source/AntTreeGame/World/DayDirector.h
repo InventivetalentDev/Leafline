@@ -42,6 +42,9 @@ struct FLookTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") float SunTimeOverride = -1.f;
 	/** L1: the grove's distant trunks and crowns cast shadows like the colony's tree (off: they cast none, as before). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") bool bGroveShadows = false;
+	/** L1 leaf material 2 (docs/briefs/leaf-material-2.md): the leaves, grove crowns and carried pieces use M_Leaf2 (a darker,
+	 *  creased upper face, tone varied per leaf, darker toward the stalk), loaded by path; without the asset, M_Leaf stays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") bool bLeafMaterial2 = false;
 
 	/** 3 since the look pass (13 Nov, was 1), with the cool tint below: shadowed bark gets a visible cool fill. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sky") float SkyLightIntensity = 3.f;

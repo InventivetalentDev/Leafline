@@ -209,6 +209,10 @@ public:
 	int32 DebugAddKnot(const FVector& P, const FVector& Along);
 	/** L1: whether the grove's trunks and crowns cast shadows (FLookTuning::bGroveShadows). */
 	void SetGroveShadows(bool bOn);
+	/** L1: the leaves, grove crowns and carried pieces use M_Leaf2 if the asset exists (FLookTuning::bLeafMaterial2). */
+	void SetLeafMaterial2(bool bOn);
+	/** The material the leaves are drawn with now (M_Leaf, M_Leaf2 or the fallback); carried pieces use it too. */
+	UMaterialInterface* GetLeafMaterialInUse() const { return LeafMaterialInUse ? LeafMaterialInUse.Get() : LeafMaterial.Get(); }
 
 private:
 	/** Knots from the tree seed (own random stream) against the walking field; empty when knots are off. */
@@ -265,6 +269,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> LeafMaterialInUse;
+
+	/** M_Leaf2, loaded by path the first time leaf material 2 is switched on (null if the asset is missing). */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> Leaf2Material;
+	bool bLeaf2 = false;
+	bool bLeaf2Tried = false;
+	/** M_Leaf2 while leaf material 2 is on and the asset exists, else LeafMaterial. */
+	UMaterialInterface* PickLeafMaterial();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> GroundMID;
