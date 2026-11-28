@@ -338,7 +338,8 @@ void ALeaflineHUD::DrawHUD()
 			if (NowP < PuffHintUntil)
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
-				DrawTextPanel(TEXT("Puffballs are out on the uncut boughs. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
+				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}
 		}
@@ -363,6 +364,7 @@ void ALeaflineHUD::DrawHUD()
 		DrawStamina(Ant, Scale, Dt);
 		DrawCutArc(Ant, Scale);
 		DrawLeafTarget(Ant, Scale);
+		DrawPuffballPointer(Ant, D, Scale);
 		DrawCutLine(Ant, Scale);
 		DrawPatchPreview(Ant, Lines, Scale);
 	}
@@ -2317,6 +2319,15 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				{
 					BirdText = BirdBandWords(Band, false);
 					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = BirdBandWords(Band, true);
+				}
+				// O3: the nearest whole puffball beside the watching line (with the pointer, Leaf.Tune bird bPuffballPointer).
+				FVector PuffTop;
+				float PuffDist = 0.f;
+				if (M && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				{
+					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
+					if (MeasureText(BirdText + TEXT("  -  ") + Puff, Font, SecondaryText(Scale)).X > GW && Band >= 0) BirdText = BirdBandWords(Band, true);
+					BirdText += TEXT("  -  ") + Puff;
 				}
 				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
 			}

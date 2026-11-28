@@ -76,6 +76,10 @@ private:
 	/** A white icon from UIRaw (Tools/ui_icons.py) centred at CX, CY, tinted and turned; false if it is missing. */
 	bool DrawIcon(const TCHAR* Name, float CX, float CY, float Size, const FLinearColor& Color, float AngleDeg = 0.f, bool bMirrorHorizontal = false);
 	void DrawCutArc(const AAntPawn* Ant, float Scale);
+	/** O3 (UI/PuffballPointer.cpp): an icon pointing at a world target with its distance, at the screen edge or on the
+	 *  target when it is on screen; Slot stacks several pointers on one edge (0 first). */
+	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr);
+	void DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
 	void DrawLeafTarget(const AAntPawn* Ant, float Scale);
 	/** Outline of one leaf's blade. False (nothing drawn) if part of it is behind the camera. */

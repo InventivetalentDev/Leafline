@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HUD status icons for Leafline's icon HUD (Leaf.HudIcons): white silhouettes on transparent, tinted by the game.
 
+py -3 Tools/ui_icons.py puffball     # writes only Icon_Puffball (the rest were partly replaced by Codex's)
 python3 Tools/ui_icons.py            # writes Content/Leafline/UIRaw/Icon_*.pngraw (64 x 64)
 Drawn here from simple shapes (made for the game on 14 Nov 2026; no third-party art, no text). Needs Pillow.
 Each icon is drawn at 512 px and scaled down, so the edges are smooth.
@@ -179,8 +180,24 @@ def ant():
     save(im, "Icon_Ant")
 
 
+def puffball():
+    # A puffball from the side (O3 pointer): a squashed round body on a short foot, the pore a notch of air at the top.
+    im, d = canvas()
+    d.ellipse(s((18, 30), (110, 104)), fill=WHITE)                    # body
+    d.polygon(s((44, 96), (84, 96), (78, 116), (50, 116)), fill=WHITE)  # foot
+    clear = (0, 0, 0, 0)
+    d.ellipse(s((56, 26), (72, 42)), fill=clear)                      # the pore
+    d.arc(s((30, 44), (98, 96)), 200, 250, fill=clear, width=5 * SS)  # a soft crease, so it reads round
+    save(im, "Icon_Puffball")
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
+    import sys
+    if sys.argv[1:]:  # only the named icons (Codex replaced some of the others: never rewrite those by accident)
+        for name in sys.argv[1:]:
+            globals()[name]()
+        sys.exit(0)
     bird_glide()
     bird_dive()
     leaf()

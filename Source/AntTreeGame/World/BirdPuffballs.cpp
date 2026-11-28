@@ -21,6 +21,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Misc/Paths.h"
 
 namespace
@@ -190,6 +192,50 @@ void ABirdSystem::GrowPuffballs(bool bForce)
 	const FTreeField& Field = Tree->GetField();
 	const FLeafSet& Leaves = Tree->GetLeaves();
 	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	bLatePuffballDue = false;
+	if (Tuning.bPuffballNearWork)
+	{
+		// O3: where the colony works. Yesterday's trails (same tree: a move drops them): their bark, and the far end of
+		// each (the end higher up: its leaf patch) for the height band; without them, the colony's cuts on this tree.
+		TArray<FVector> Trail;
+		TArray<double> WorkZ;
+		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+		if (GI && GI->GetYesterdayDay() == Day - 1)
+		{
+			for (const FSavedTrail& T : GI->GetYesterdayTrails())
+			{
+				if (T.Points.Num() < 2) continue;
+				for (int32 k = 0; k < T.Points.Num(); k += 3) Trail.Add(T.Points[k]);
+				Trail.Add(T.Points.Last());
+				WorkZ.Add(FMath::Max(T.Points[0].Z, T.Points.Last().Z));
+			}
+		}
+		const TCHAR* From = TEXT("yesterday's trails");
+		if (WorkZ.Num() == 0)
+		{
+			From = TEXT("the colony's cuts on this tree");
+			for (int32 i = 0; i < Leaves.Num(); ++i)
+			{
+				if (Leaves.Get(i).Bites > 0) WorkZ.Add(Leaves.Get(i).Base.Z);
+			}
+		}
+		if (WorkZ.Num() == 0) From = TEXT("no work yet: the lowest leaves");
+		FRandomStream R((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 6007 + 1777)) & 0x7fffffff));
+		const int32 Lo = FMath::Max(Tuning.PuffballsMin, 0);
+		const int32 Want = R.RandRange(Lo, FMath::Max(Tuning.PuffballsMax, Lo));
+		// No trail to grow beside yet: one fewer now (at least one, for the pointer), one more by today's first line.
+		const bool bLate = Trail.Num() == 0 && Want > 0;
+		const int32 Now = bLate ? FMath::Clamp(FMath::Min(Want, FMath::Max(Tuning.PuffballsMax, 1) - 1), 1, Want) : Want;
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d wanted%s; work heights from %s (%d), %d trail points"), Day, Want,
+			bForce ? TEXT(" (Leaf.Puffballs grow)") : TEXT(""), From, WorkZ.Num(), Trail.Num());
+		GrowNearWork(Now, Trail, WorkZ, R, false);
+		bLatePuffballDue = bLate;
+		if (bLatePuffballDue) UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, no trail at dawn: %d grew now, one more grows near today's first line"), Day, Puffballs.Num());
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d placed in %.1f ms"), Day, (FPlatformTime::Seconds() - StartTime) * 1000.0);
+		++PuffSetSerial;
+		PublishPuffballs();
+		return;
+	}
 	// Boughs the colony has cut on: a bitten leaf on the bough or one of its twigs, or a line's bough (yesterday's, which
 	// the bird watches; today's lines are not laid yet).
 	TSet<int32> CutOn;
@@ -332,6 +378,208 @@ void ABirdSystem::GrowPuffballs(bool bForce)
 	PublishPuffballs();
 }
 
+void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const TArray<double>& WorkZIn, FRandomStream& R, bool bLate)
+{
+	if (Count <= 0 || !Tree || !Tree->GetField().IsValid()) return;
+	const FTreeField& Field = Tree->GetField();
+	const FLeafSet& Leaves = Tree->GetLeaves();
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	// The band: from a little under the work heights (10th percentile) to a layer over them (90th); with no work yet,
+	// the old band over the lowest leaf the colony can cut.
+	double BandLo, BandHi;
+	if (WorkZIn.Num() > 0)
+	{
+		TArray<double> Z = WorkZIn;
+		Z.Sort();
+		BandLo = Z[FMath::FloorToInt((Z.Num() - 1) * 0.1f)] - FMath::Max(Tuning.PuffballWorkBelow, 0.f);
+		BandHi = Z[FMath::CeilToInt((Z.Num() - 1) * 0.9f)] + FMath::Max(Tuning.PuffballWorkAbove, 0.f);
+	}
+	else
+	{
+		double LowZ = TNumericLimits<double>::Max();
+		for (int32 i = 0; i < Leaves.Num(); ++i)
+		{
+			if (Leaves.Get(i).CanCut()) LowZ = FMath::Min(LowZ, (double)Leaves.Get(i).Base.Z);
+		}
+		if (LowZ == TNumericLimits<double>::Max()) LowZ = Field.GroundZ;
+		BandLo = LowZ - 500.0;
+		BandHi = LowZ + FMath::Max(Tuning.PuffballBandHeight, 0.f);
+	}
+	struct FSpot
+	{
+		FVector Q, N, T;
+		int32 B;
+		float Dia, Look, Base, TrailD;
+	};
+	const float DiaLo = FMath::Max(Tuning.PuffballDiameterMin, 2.f);
+	const float DiaHi = FMath::Max(Tuning.PuffballDiameterMax, DiaLo);
+	const float NearTrail = FMath::Max(Tuning.PuffballNearTrail, 0.f);
+	const int32 Target = Puffballs.Num() + Count;
+	const int32 Before = Puffballs.Num();
+	TArray<FSpot> Spots;
+	double UsedLo = BandLo, UsedHi = BandHi;
+	int32 Branches = 0, Tried = 0, Thin = 0, Steep = 0, NoProject = 0, Elsewhere = 0, Under = 0, NearBranch = 0, NearLeaf = 0, OnTrail = 0, FarTrail = 0, OutBand = 0;
+	// Widened by 10 m each round should the band leave too few spots.
+	for (int32 Round = 0; Round < 4 && Puffballs.Num() < Target; ++Round)
+	{
+		UsedLo = BandLo - 1000.0 * Round;
+		UsedHi = BandHi + 1000.0 * Round;
+		Spots.Reset();
+		Branches = Tried = Thin = Steep = NoProject = Elsewhere = Under = NearBranch = NearLeaf = OnTrail = FarTrail = OutBand = 0;
+		for (int32 b = 0; b < Br.Num(); ++b)
+		{
+			const FTreeBranch& B = Br[b];
+			if (B.Level != 1 && B.Level != 2) continue;
+			const int32 NS = B.Samples.Num();
+			if (B.bStub || NS < 3 || B.SampleRadius.Num() != NS || B.SampleDist.Num() != NS || !Br.IsValidIndex(B.Parent)) continue;
+			if (B.Bounds.IsValid && (B.Bounds.Min.Z > UsedHi + 200.0 || B.Bounds.Max.Z < UsedLo - 200.0)) continue;
+			++Branches;
+			// Where it leaves its parent: the first centreline sample outside the parent's wood.
+			int32 First = 0;
+			while (First < NS - 1 && Field.BranchDistance(B.Parent, B.Samples[First]) < 0.0) ++First;
+			const double S0 = B.SampleDist[First];
+			for (int32 Attempt = 0; Attempt < 3; ++Attempt)
+			{
+				const float Dia = R.FRandRange(DiaLo, DiaHi);
+				const float Look = R.FRand();
+				const double MinOff = Tuning.PuffballClear + Dia;
+				const double S = S0 + R.FRandRange(MinOff, FMath::Max((double)Tuning.PuffballBaseReach, MinOff + 1.0));
+				++Tried;
+				if (S >= B.Length() - 20.0) { ++Thin; continue; }
+				int32 Seg = 0;
+				while (Seg < NS - 2 && B.SampleDist[Seg + 1] < S) ++Seg;
+				const double D0 = B.SampleDist[Seg], D1 = B.SampleDist[Seg + 1];
+				const double A = D1 > D0 ? FMath::Clamp((S - D0) / (D1 - D0), 0.0, 1.0) : 0.0;
+				const FVector C = FMath::Lerp(B.Samples[Seg], B.Samples[Seg + 1], A);
+				const float RingR = FMath::Lerp(B.SampleRadius[Seg], B.SampleRadius[Seg + 1], (float)A);
+				const FVector T = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
+				if (RingR < Tuning.PuffballMinBoughRadius) { ++Thin; continue; }
+				if (T.IsNearlyZero() || FMath::Abs(T.Z) > 0.8f) { ++Steep; continue; }
+				const FVector U = (FVector::UpVector - T * T.Z).GetSafeNormal();
+				FVector Q = C + U * (RingR + 20.0), N;
+				if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
+				if (Q.Z < UsedLo || Q.Z > UsedHi) { ++OutBand; continue; }
+				int32 Nearest = INDEX_NONE;
+				Field.Distance(Q, &Nearest);
+				if (Nearest != b || FVector::DistSquared(Q, C + U * RingR) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; continue; }
+				if (N.Z < Tuning.PuffballMinUp) { ++Under; continue; }
+				const double Clear = Tuning.PuffballClear + Dia;
+				bool bNear = false;
+				for (int32 o = 0; o < Br.Num() && !bNear; ++o)
+				{
+					if (o == b) continue;
+					const FTreeBranch& O = Br[o];
+					if (!O.Bounds.IsValid || O.Bounds.ComputeSquaredDistanceToPoint(Q) > Clear * Clear) continue;
+					if (Field.BranchDistance(o, Q) < Clear) bNear = true;
+				}
+				if (bNear) { ++NearBranch; continue; }
+				bool bLeaf = false;
+				if (const TArray<int32>* OnBranch = Leaves.LeavesOnBranch(b))
+				{
+					for (int32 li : *OnBranch)
+					{
+						const FTreeLeaf& L = Leaves.Get(li);
+						if (FVector::DistSquared(L.Base, Q) < Clear * Clear || FVector::DistSquared(L.Origin, Q) < Clear * Clear) { bLeaf = true; break; }
+					}
+				}
+				if (bLeaf) { ++NearLeaf; continue; }
+				float TrailD = -1.f;
+				if (Trail.Num() > 0)
+				{
+					double Best = TNumericLimits<double>::Max();
+					for (const FVector& P : Trail) Best = FMath::Min(Best, FVector::DistSquared(P, Q));
+					TrailD = (float)FMath::Sqrt(Best);
+					// Beside the trail, never on it (walking into one bursts it).
+					if (TrailD < Tuning.PuffballTrailMin) { ++OnTrail; continue; }
+					if (bLate && TrailD > NearTrail) { ++FarTrail; continue; }
+				}
+				Spots.Add({ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD });
+				break;
+			}
+		}
+		for (int32 i = Spots.Num() - 1; i > 0; --i) Spots.Swap(i, R.RandRange(0, i));
+		auto Fits = [this](const FSpot& S)
+		{
+			for (const FPuffball& P : Puffballs)
+			{
+				if (P.Bough == S.B || FVector::DistSquared(P.Pos, S.Q) < FMath::Square((double)Tuning.PuffballSpacing)) return false;
+			}
+			return true;
+		};
+		auto Grow = [this, &Field](const FSpot& S)
+		{
+			FPuffball& P = Puffballs.AddDefaulted_GetRef();
+			P.Pos = S.Q;
+			P.Normal = S.N;
+			P.Along = (S.T - S.N * FVector::DotProduct(S.T, S.N)).GetSafeNormal();
+			P.Diameter = S.Dia;
+			P.Bough = S.B;
+			P.Look = S.Look;
+			P.BaseDist = S.Base;
+			P.TrailDist = S.TrailD;
+			LayRing(Field, P.Pos, P.Normal, S.Dia * Tuning.PuffballMapRingInner, S.Dia * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
+		};
+		// One beside the trail first (when there is one), then those within twice that, then any in the band.
+		const float Passes[3] = { NearTrail, 2.f * NearTrail, TNumericLimits<float>::Max() };
+		for (int32 Pass = Trail.Num() > 0 ? 0 : 2; Pass < 3; ++Pass)
+		{
+			for (const FSpot& S : Spots)
+			{
+				if (Puffballs.Num() >= Target || (Pass == 0 && Puffballs.Num() > Before)) break;
+				if (S.TrailD <= Passes[Pass] && Fits(S)) Grow(S);
+			}
+		}
+	}
+	const double GroundZ = Field.GroundZ;
+	FString List;
+	for (int32 i = Before; i < Puffballs.Num(); ++i)
+	{
+		const FPuffball& P = Puffballs[i];
+		List += FString::Printf(TEXT("%s%d on %s %d at %s (%.0f cm, %.0f m up, %.1f m from the branch base, %s, normal z %.2f)"), i > Before ? TEXT("; ") : TEXT(""),
+			i, Br[P.Bough].Level == 1 ? TEXT("limb") : TEXT("branch"), P.Bough, *P.Pos.ToCompactString(), P.Diameter, (P.Pos.Z - GroundZ) / 100.0,
+			P.BaseDist / 100.0, P.TrailDist >= 0.f ? *FString::Printf(TEXT("%.1f m from trail bark"), P.TrailDist / 100.0) : TEXT("no trail"), P.Normal.Z);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, within %.0f m of the branch base: %d spots on %d branches: %s"),
+		Day, Puffballs.Num() - Before, bLate ? TEXT(" near today's first line") : TEXT(""), Count, (UsedLo - GroundZ) / 100.0, (UsedHi - GroundZ) / 100.0,
+		UsedLo != BandLo ? *FString::Printf(TEXT(" (widened from %.0f to %.0f)"), (BandLo - GroundZ) / 100.0, (BandHi - GroundZ) / 100.0) : TEXT(""),
+		Tuning.PuffballBaseReach / 100.0, Spots.Num(), Branches, Puffballs.Num() > Before ? *List : TEXT("none"));
+	if (Puffballs.Num() < Target)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: %d spots tried: %d short or thin, %d steep, %d no projection, %d outside the band, %d slid elsewhere, %d not on the upper side, %d near a branch, %d near a leaf, %d on a trail, %d far from the trail"),
+			Tried, Thin, Steep, NoProject, OutBand, Elsewhere, Under, NearBranch, NearLeaf, OnTrail, FarTrail);
+	}
+}
+
+bool ABirdSystem::ShouldPointToPuffball() const
+{
+	if (!ArePuffballsOn() || !Tuning.bPuffballPointer || !bActiveToday || bGoneForDay || !InShift()) return false;
+	if (!(State == EBirdState::Circling || State == EBirdState::Diving || (State == EBirdState::Away && SwoopsLeft > 0))) return false;
+	return Puffballs.Num() > PuffballsBurst;
+}
+
+FVector ABirdSystem::PuffTop(const FPuffball& P) const
+{
+	return P.Pos + PuffAxis(P.Normal) * (P.Diameter * (FMath::Max(Tuning.PuffballFoot, 0.f) + FMath::Max(Tuning.PuffballSquash, 0.2f)));
+}
+
+bool ABirdSystem::GetNearestWholePuffball(const FVector& From, FVector& OutTop, float& OutDistance) const
+{
+	double BestD = TNumericLimits<double>::Max();
+	for (const FPuffball& P : Puffballs)
+	{
+		if (P.bBurst) continue;
+		const double D = FVector::DistSquared(From, P.Pos);
+		if (D < BestD)
+		{
+			BestD = D;
+			OutTop = PuffTop(P);
+		}
+	}
+	if (BestD == TNumericLimits<double>::Max()) return false;
+	OutDistance = (float)FMath::Sqrt(BestD);
+	return true;
+}
+
 bool ABirdSystem::CanBurst(const AAntPawn* Ant) const
 {
 	// Only the ant the player walks: never a recruit, and never a scout walking home by itself (watched or not).
@@ -459,6 +707,27 @@ void ABirdSystem::AdvancePuffballs()
 		return;
 	}
 	const bool bShift = InShift();
+	// O3: no trail at dawn, so one more grows near today's first line once it is laid (bPuffballNearWork; its own stream).
+	if (bLatePuffballDue && bShift && Lines && Lines->GetLines().Num() > 0)
+	{
+		bLatePuffballDue = false;
+		const FColonyLine& First = Lines->GetLines()[0];
+		if (Tuning.bPuffballNearWork && First.Route.Num() >= 2)
+		{
+			TArray<FVector> Trail;
+			for (int32 k = 0; k < First.Route.Num(); k += 3) Trail.Add(First.Route[k].Pos);
+			Trail.Add(First.Route.Last().Pos);
+			const TArray<double> WorkZ = { (double)First.Route.Last().Pos.Z };
+			FRandomStream R((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 6007 + 4099)) & 0x7fffffff));
+			const int32 Had = Puffballs.Num();
+			GrowNearWork(1, Trail, WorkZ, R, true);
+			if (Puffballs.Num() > Had)
+			{
+				++PuffSetSerial;
+				PublishPuffballs();
+			}
+		}
+	}
 	if (BurstRequest != INDEX_NONE)
 	{
 		const int32 Index = BurstRequest;
@@ -750,6 +1019,94 @@ void ABirdSystem::UpdatePuffballVisual(float Dt)
 	}
 	if (bRebuild) BuildPuffballMesh();
 	UpdateSpores(Dt);
+	UpdateMotes();
+}
+
+void ABirdSystem::UpdateMotes()
+{
+	if (!SporeMesh) return;
+	int32 Whole = 0;
+	for (const FPuffball& P : Puffballs) Whole += P.bBurst ? 0 : 1;
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const int32 Per = FMath::Clamp(Tuning.MoteCount, 0, 64);
+	if (!Tuning.bPuffballMotes || !ArePuffballsOn() || Whole == 0 || Per == 0 || !PC || !PC->PlayerCameraManager)
+	{
+		if (MoteQuadCap > 0) SporeMesh->ClearMeshSection(1);
+		MoteQuadCap = 0;
+		return;
+	}
+	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
+	const FVector CamRight = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y), CamUp = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
+	float ViewW = 1920.f;
+	if (GEngine && GEngine->GameViewport)
+	{
+		FVector2D Size;
+		GEngine->GameViewport->GetViewportSize(Size);
+		if (Size.X > 1.f) ViewW = Size.X;
+	}
+	// Radians per pixel across the view, so a far mote is never thinner than MotePixels (the wind cues' CueMinPixels).
+	const float PixelAngle = 2.f * FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle()) * 0.5f) / ViewW;
+	const float Now = (float)FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.0);
+	FVector WindDir = Wind ? Wind->GetDirection().GetSafeNormal2D() : FVector::ForwardVector;
+	if (WindDir.IsNearlyZero()) WindDir = FVector::ForwardVector;
+	const FVector Across = FVector::CrossProduct(FVector::UpVector, WindDir);
+	const float Drift = Tuning.MoteDrift + Tuning.MoteDriftWind * (Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.5f) : 0.f);
+	const float Life0 = FMath::Max(Tuning.MoteSeconds, 1.f);
+	const float Far = FMath::Max(Tuning.MoteFar, Tuning.MoteFull + 1.f);
+	const int32 Quads = Puffballs.Num() * Per * 2;
+	TArray<FVector> V;
+	TArray<FLinearColor> Col;
+	V.Reserve(Quads * 4);
+	Col.Reserve(Quads * 4);
+	for (const FPuffball& P : Puffballs)
+	{
+		const FVector Top = PuffTop(P);
+		const float Fade = P.bBurst ? 0.f : 1.f - FMath::SmoothStep(Tuning.MoteFull, Far, (float)FVector::Dist(Top, Cam));
+		for (int32 i = 0; i < Per; ++i)
+		{
+			// Per mote: its own pace, height and sway (a fixed hash, no stream), staggered round the cycle.
+			const float H1 = FMath::Frac(FMath::Sin((i + 1) * 12.9898f + P.Look * 78.233f) * 43758.547f);
+			const float H2 = FMath::Frac(FMath::Sin((i + 1) * 39.3468f + P.Look * 11.135f) * 24634.635f);
+			const float Life = Life0 * (0.8f + 0.4f * H1);
+			const float T = FMath::Frac(Now / Life + float(i) / Per + P.Look * 7.f);
+			const float Sway = FMath::Sin(Now * (0.5f + 0.4f * H2) + i * 2.1f + P.Look * 10.f);
+			const FVector Pos = Top + FVector::UpVector * (Tuning.MoteRise * T * (0.8f + 0.4f * H2)) + WindDir * (Drift * T)
+				+ Across * (Sway * (3.f + 16.f * T)) + WindDir * (FMath::Cos(Now * 0.7f + i * 1.3f) * 6.f * T);
+			float A = Fade * FMath::SmoothStep(0.f, 0.12f, T) * (1.f - FMath::SmoothStep(0.55f, 1.f, T));
+			const float Half = A > 0.f ? FMath::Max(Tuning.MoteSize, 0.5f * Tuning.MotePixels * PixelAngle * (float)FVector::Dist(Pos, Cam)) : 0.f;
+			FLinearColor C = Tuning.MoteColor;
+			C.A = Tuning.MoteColor.A * A * 0.5f;
+			for (int32 q = 0; q < 2; ++q)
+			{
+				const float Sz = Half * (q ? 0.55f : 1.f);
+				V.Append({ Pos + CamRight * Sz - CamUp * Sz, Pos - CamRight * Sz - CamUp * Sz, Pos + CamRight * Sz + CamUp * Sz, Pos - CamRight * Sz + CamUp * Sz });
+				Col.Append({ C, C, C, C });
+			}
+		}
+	}
+	if (MoteQuadCap != Quads)
+	{
+		TArray<int32> Tri;
+		TArray<FVector> Nrm;
+		TArray<FVector2D> UV;
+		Tri.Reserve(Quads * 6);
+		UV.Reserve(Quads * 4);
+		Nrm.Init(-FRotationMatrix(CamRot).GetUnitAxis(EAxis::X), Quads * 4);
+		for (int32 q = 0; q < Quads; ++q)
+		{
+			const int32 B = q * 4;
+			Tri.Append({ B, B + 2, B + 1, B + 1, B + 2, B + 3 });
+			UV.Append({ FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) });
+		}
+		SporeMesh->CreateMeshSection_LinearColor(1, V, Tri, Nrm, UV, {}, {}, {}, Col, {}, false, false);
+		if (SporeMaterial) SporeMesh->SetMaterial(1, SporeMaterial);
+		MoteQuadCap = Quads;
+	}
+	else
+	{
+		SporeMesh->UpdateMeshSection_LinearColor(1, V, {}, {}, {}, {}, {}, Col, {}, false);
+	}
 }
 
 void ABirdSystem::UpdateSpores(float Dt)
@@ -760,7 +1117,8 @@ void ABirdSystem::UpdateSpores(float Dt)
 	if (!bAlive)
 	{
 		Spores.Reset();
-		if (SporeQuadCap > 0 || SporeMesh->GetNumSections() > 0) SporeMesh->ClearAllMeshSections();
+		// Section 0 only: section 1 holds the motes (O3).
+		if (SporeQuadCap > 0) SporeMesh->ClearMeshSection(0);
 		SporeQuadCap = 0;
 		return;
 	}
@@ -808,7 +1166,7 @@ void ABirdSystem::UpdateSpores(float Dt)
 			Col.Append({ C, C, C, C });
 		}
 	}
-	if (SporeQuadCap != Quads || SporeMesh->GetNumSections() == 0)
+	if (SporeQuadCap != Quads)
 	{
 		TArray<int32> Tri;
 		TArray<FVector> Nrm;
