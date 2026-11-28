@@ -6,7 +6,7 @@ This file records every design decision from the planning session on 2026-11-12.
 
 ## One-paragraph pitch
 
-You are a leafcutter ant on an enormous tree. You climb, lay a scent trail, and cut a piece out of a leaf: a bigger piece is worth more but is slower to carry and catches the wind like a sail. When you send the loaded ant home it retraces your trail by itself and you shift to the next worker at the nest, who can ride the trails already laid. Each day is a handful of worker shifts on one tree. Leaves feed the colony and buy upgrades. Tomorrow the tree is new.
+You are a leafcutter ant on an enormous tree. You climb, lay a scent trail, and cut a piece out of a leaf: a bigger piece is worth more but is slower to carry and catches the wind like a sail. When you send the loaded ant home it walks your trail back by itself and you shift to the next worker at the nest, who can ride the trails already laid; you can shift back to any ant still out at any time. Each day is a handful of worker shifts on one tree. Leaves feed the colony and buy upgrades. Tomorrow the tree is new.
 
 ## Jam constraints
 
@@ -63,22 +63,22 @@ The MegaJam theme as announced by Unreal Engine on X (full post, supplied by the
 - The post's "shelved idea" reading also applies honestly: this game is an idea from the owner's notes that had not found a home. Say so on the page, without overstating it.
 
 **SHIFT (Game Off)**
-- You shift between ants: sending one home hands you the next.
-- Each worker trip is a shift, and a day is a set of shifts.
+- You shift between ants: sending one home hands you the next, and a tap of Tab shifts you to any other scout still out, including one walking home with its piece (Game Off P1). Looking does not stop it: it walks on until you move, grip, drop or cut. That is the answer when the bird dives at a scout walking home, or flies wait on its way: the game offers the shift ("The bird is after Worker 1. Tab: shift to it").
+- Each worker trip is a shift, and a day is a set of shifts. In the harvest, Tab steps through the ants still out.
 - The ant shifts between surfaces and orientations constantly.
 
 ## Core loop
 
 1. **Leave the nest** at the base of the trunk. The ant lays a scent trail wherever it walks.
 2. **Climb** to a leafy branch. Sprint is available while stamina lasts.
-3. **Cut**: at a leaf, hold the cut button. A growing arc on the leaf shows the fragment size. Release to finish. The fragment is carried physically in the mandibles, held overhead.
-4. **Send home**: the loaded ant retraces its own recorded path in reverse, unattended. Control shifts to a fresh worker at the nest. Walking home yourself is also allowed.
+3. **Cut**: at a leaf, hold the cut button. A growing arc on the leaf shows the fragment size, with a mark where the piece stops being safe in any gust. Release to finish. The fragment is carried physically in the mandibles, held overhead.
+4. **Send home**: the loaded ant walks home along its own trail, unattended, skipping the loops and side trips. Control shifts to a fresh worker at the nest. Walking home yourself is also allowed, and you can shift back to it while it walks.
 5. **The line**: a piece on its way home turns the scout's route into a *line*. Recruits from the colony's pool walk it out, cut the same size of piece from the leaves around the scout's cut (the *patch*) and carry them home, while you scout on. Patches run dry, so idle recruits wait for you to lay a new line.
-6. **Next shift**: the new worker can hold a key to ride an existing trail at boosted speed, then branch off toward other leaves.
-7. **Harvest**: when the last scout is home or on its way, the recruits finish their trips at five times speed (skippable). The camera watches the file of ants come down the trunk to the nest.
+6. **Next shift**: the new worker can hold a key to ride an existing trail, speeding up as it goes, then branch off toward other leaves.
+7. **Harvest**: when the last scout is home or on its way, the recruits finish their trips at five times speed (skippable). The camera watches the file of ants come down the trunk to the nest; Tab steps through the ants still out.
 8. **Day ends** when every ant is home. A recap counts up line by line: pieces home, pieces lost to the wind, what is left on each patch, and whether it was the best day yet.
 9. **Nest**: spend leaf mass on upgrades.
-10. **New day**: the colony stays on its tree. The leaves it cut stay cut and never grow back, so the easy low leaves run out and the colony has to climb into more wind. Yesterday's trails stay for one more day, faint; the lines are gone. At the second and third milestones the colony moves to a new tree.
+10. **New day**: the colony stays on its tree. The leaves it cut stay cut and never grow back, so the easy low leaves run out and the colony has to climb into more wind. Yesterday's trails stay for one more day as old trails, faint; the lines are gone. At the second and third milestones the colony moves to a new tree.
 
 A day should take 4–6 minutes: three trips of roughly 90 seconds.
 
@@ -97,13 +97,16 @@ A day should take 4–6 minutes: three trips of roughly 90 seconds.
 - One fragment at a time, attached to the ant, never an inventory.
 - Fragment size grows with hold time, up to a cap set by the leaf's remaining area. Leaves show bite marks and run out after about three cuts.
 - A bigger fragment is worth more leaf mass, slows the ant, drains sprint faster and presents more area to the wind.
-- While cutting, the arc's colour shows the predicted wind risk for that size (safe, risky, will be blown off in a full gust on an exposed route).
+- While cutting, the arc judges the piece against today's full gust (Game Off R1, O5). From the cut's first frame a white **safe mark** crosses the arc at the size where the piece stops being safe in any gust, the arc's track green before it and red beyond. Under the mark the label reads "Safe in any gust up to the mark" (or "Safe in any gust" when the whole leaf is under it); past it, "Too big for a gust". While a red piece is being cut, the **route tint** shows the stretches of the scout's own trail where a gust would take it, in the wind map's red; the first two times a hint says so. Gusts grow each day on a tree, so yesterday's safe size can be too big today. (A third, amber label, "Safe on this trail", is built but parked until after the jam.)
+- **Clean cuts** (Game Off P5): as the bite grows it crosses the leaf's side veins, marked as ticks on the arc. Releasing on a tick makes a clean cut, worth 15 % more, with its own sound and a flash of the tear line. Mandibles widens the ticks' windows and raises the recruits' share of clean cuts (a quarter at level 0, three quarters at level 6), which gives the upgrade a job beyond speed.
+- **Held into reach** (O7): a cut press made just before a leaf comes into reach (within 1 s, walking, button still held) starts the cut when it does. A press that cannot cut near a leaf shakes the leaf's outline with a soft tick; a leaf nearly in reach shows a faint steady outline, and the pulsing outline means a press would cut now.
 - For Sunday the ant cuts from the twig at the leaf's base. Walking on leaf blades is parked.
 
 **Scent trails**
 - Every worker records its path from the nest. The visible trail is the union of all paths walked today.
-- Riding: hold the follow key near a trail to be carried along it at boosted speed toward its far end. Any movement input leaves the trail.
-- A returning ant replays its own path backwards. No pathfinding is involved.
+- Riding: hold the follow key near a trail to be carried along it toward its far end, speeding up from 6 to 11 m/s over 3 s and easing before forks, junctions, sharp bends and the trail's end (Game Off P6); the camera pulls back to keep the ant in frame. Any movement input leaves the trail.
+- A returning ant walks home along its own trail. **Short trails** (Game Off P2): its walk home and the line its recruits follow skip the loops and side trips the scout made, cutting across only where a straight step stays on the bark of one branch. Only the scout's own walk is used, never another trail, so the side of the tree the player chose stays the route. Exploring is no longer punished. No pathfinding is involved.
+- Trails are named by colour on screen, in order each day: blue-green, pink, violet, blue, white (then again). Yesterday's trails are the faint old trails.
 
 **Wind (the Sunday hazard)**
 - Wind has one prevailing direction per day, so "the sheltered side" is consistent and can be planned around.
@@ -111,7 +114,25 @@ A day should take 4–6 minutes: three trips of roughly 90 seconds.
 - Exposure at a point depends on which way the surface faces relative to the wind and on whether the tree blocks the wind there.
 - An ant is blown off when gust force times exposure times its sail area exceeds its grip. This is deterministic, so the player can learn it.
 - The controlled ant can stop and **grip** to ride a gust out. Unattended ants never grip; their safety depends on the cut size and the route chosen for them.
+- **Wind without a piece** (Game Off P3): an empty ant on exposed bark is pushed along the bark in a gust ("The gust is pushing you: hold Grip to grip"). It is never blown off. As a gust comes, the screen's edge on the wind's side darkens in streaks; when the bird dives at your ant, a dark wing shape sweeps across the top edge. Both fade to nothing in shelter (Options: "Edge warnings").
 - **Shelter knots** (Game Off, N1; switch `Leaf.Knots`): shallow oval hollows about 35 cm across where a branch once was, on the trunk and thick limbs, one every 6 to 9 m of bark on all sides, fewer high in the crown, placed from the tree's seed. Inside one an ant's exposure is 0: no gust blows it off and the bird cannot pick it, for every ant (recruits and returning scouts too), so a trail laid through knots is a little safer. A dark hollow with a pale rolled rim, readable from 10 m below; a ring on the wind map; "in a knot, safe" under the wind gauge.
+
+**The bird** (spec: `docs/briefs/bird.md`; Game Off P4)
+- From day 2 (day 3 with recruits off), only during shifts, at most two swoops a day (one on its first day, with a hint). It circles, picks a laden ant on exposed bark it has a clear way in to, warns and dives; a hit knocks the piece off. It prefers the player's own ant.
+- It dives from above (at least 40 degrees), so an ant under a branch or in the lee of the trunk is out of reach. Grip holds the piece through the pass; dropping the piece in the open (G) draws the bird to it instead.
+- It hunts where the colony worked: it watches the branches of yesterday's and today's trails, at each look choosing the group where laden ants are, so staying on old ground costs more. The wind panel says where it watches from the player's ant ("watching this branch", "watching below you", "around you", "above you").
+- A dive at a scout walking home on its own gives 4 s of warning and the shift prompt, so the player can shift to it and grip or drop.
+
+**Flies** (Game Off N3, O2; spec `docs/briefs/gameoff-new-features.md`)
+- From colony day 4 on whichever tree: one swarm a day on trees 1 and 2, two on tree 3. The first fly day shows a hint.
+- A swarm waits over the most sheltered stretch of a live trail (flies like still air), at least 8 m from the nest and 15 m from the leaves. A laden ant that walks into it in still air drops its piece after 2 s. A gust pins the swarm to the bark, harmless, until the calm returns: the moment to pass.
+- Walk your own ant at a swarm and it scatters for a minute. While a scout walking home on its own nears a swarm, the game offers the shift: "Flies wait on Worker 1's way home. Tab: shift to it and walk through them".
+- The wind panel names each swarm by its trail's colour and where it is ("Flies on the pink trail, above you"); a pointer at the screen edge shows the distance; the wind map hatches the stretch.
+- **Guards**, a nest row from the first fly day: tiny guard ants ride the pieces. Level 1 guards every scout's piece and every third recruit trip, level 2 every second, level 3 all.
+
+**Puffballs** (Game Off N2, O3)
+- A one-level nest row, Puffballs (80). Once bought, two or three puffballs grow on every bird day, near the colony's trails and where branches leave the trunk or a bigger branch. Pale spore motes rise from each, the wind map rings them in cream, and while the bird is out a pointer shows the nearest with its distance (the bird's row reads "circling  -  Puffball 14 m").
+- Bursting one (the cut button within reach, or walking into it) sends the bird away for the rest of the day; the recap says so. Recruits walk round puffballs and never burst them. Nothing hits the bird.
 
 **Lines, patches and recruits** (spec: `docs/briefs/the-line.md`)
 - A line starts when a scout's piece is on its way home (sent home with it, or carried into the nest). A scout blown off or returning empty leaves a trail but no line.
@@ -127,7 +148,7 @@ A day should take 4–6 minutes: three trips of roughly 90 seconds.
 **Losing an ant**
 - A blown-off ant falls, loses its fragment and walks home empty-handed. Nobody dies. The trip is wasted, which matters when there are only a few per day.
 
-**Upgrades** (five, six levels each with steeply rising costs, bought with leaf mass on a list screen at the nest between days, saved between sessions)
+**Upgrades** (five with six levels each and steeply rising costs, plus Guards and Puffballs for Game Off; prices in `docs/economy.md`; bought with leaf mass on a list screen at the nest between days, saved between sessions)
 
 | Upgrade | Effect |
 |---|---|
@@ -136,6 +157,8 @@ A day should take 4–6 minutes: three trips of roughly 90 seconds.
 | Grip | Withstand stronger gusts (scouts and recruits) |
 | Stamina | Sprint longer |
 | Brood | Recruit pool: 2 / 3 / 4 / 6 / 8 / 10 / 12 (a new colony has two recruits from day 1, so the first trail already brings them out; owner's decision, 15 Nov) |
+| Guards (Game Off) | Three levels, shown from the first fly day: guard ants keep flies off the scouts' pieces and a third, half or all of the recruit trips |
+| Puffballs (Game Off) | One level: puffballs grow on bird days; burst one and the bird stays away all day |
 
 **The off switch.** One flag (`FDayTuning::bRecruits`, `Leaf.Recruits 0|1`) turns the line's automation off: no recruits, no harvest, no Brood row, and a smaller "by hand" milestone set. Richer leaves, the patch read-out, the longer ladders and the number-go-up interface stay either way.
 
@@ -182,12 +205,12 @@ Starting numbers, to be tuned by play:
 | Move | WASD | Left stick |
 | Look | Mouse | Right stick |
 | Sprint | Left Shift | Left trigger |
-| Cut (hold) | Left mouse or E | X |
+| Cut (hold); burst a puffball (tap) | Left mouse or E | X |
 | Grip (hold) | Space | A |
 | Send home | Q | Y |
 | Follow trail (hold) | F | Right bumper |
 | Drop the piece (bird bait, while the bird is out) | G | B |
-| Cycle ants (tap) | Tab | Left bumper |
+| Shift to another ant (tap; a small "shift" tag shows when it would) | Tab | Left bumper |
 | Input view (debug; stays in the submission build, owner, 15 Nov) | F3 | |
 | Wind map (hold) | Tab | Left bumper |
 | Pause | Esc or P | Start |
@@ -202,6 +225,7 @@ The stick is a direction on screen everywhere (13 Nov): up/away and right, read 
 - **Exception (HUD only)**: button prompt icons from Xelu's CC0 prompt pack (light keyboard keys, Xbox-style buttons for every pad), the owner's choice on 13 Nov; listed in `docs/sourced-assets.md`.
 - **Audio** is synthesised by script: wind, footsteps, leaf-cut crunch, deposit chime, a soft ambient pad (silent while the music plays), the bird. No recorded samples are used; any CC0 sample added later must be listed as a sourced asset. Background music, synthesised the same way (`Tools/audio/make_music.py`): three tracks, one per day in turn (golden pads, kalimba drift, music-box arpeggio), on by default since 15 Nov (`FWindTuning::bMusic`).
 - **HUD**: stamina, carried load, workers left, the colony meter, wind and exposure, the bird, and contextual key prompts in place of a tutorial. All text in English.
+- **Idle ant** (Game Off P7): an ant standing still grooms, turns its head and taps the bark with its antennae.
 - **Nest**: an entrance among the roots plus the upgrade screen. No interior.
 
 ## Out of the MegaJam build
@@ -209,8 +233,8 @@ The stick is a direction on screen everywhere (13 Nov): up/away and right, read 
 | Item | Status |
 |---|---|
 | Bird predator, distracted by a dropped piece | **In the MegaJam build**: the bird and its bait ship, on by default (owner, 15 Nov); with recruits on it first comes on day 2, with one gentle swoop and a hint |
-| Other predators | **Game Off**: flies on the second tree, which hang over sheltered stretches of trail and make laden ants drop their pieces; walk your ant at them to scatter them (N3, `docs/briefs/gameoff-new-features.md`) |
-| Taking over an ant that is already returning | Stretch |
+| Other predators | **In the Game Off build**: flies from colony day 4 (O2; first planned for the second tree), which wait over sheltered stretches of trail and make laden ants drop their pieces; walk your ant at them to scatter them; Guards keep them off (N3, see Flies above) |
+| Taking over an ant that is already returning | **In the Game Off build**: shift to any ant (P1) |
 | Walking on leaf blades | Stretch |
 | Skill tree and a visible, growing fungus garden | Game Off |
 | Several trees in the world at once | Game Off |
@@ -220,10 +244,10 @@ The stick is a direction on screen everywhere (13 Nov): up/away and right, read 
 | Orders to recruits ("hold here in gusts") | Dropped: too fiddly |
 | Trails that slow ants down | Not planned |
 | Drop cutting, relay caches, castes | Game Off ideas |
-| Other predators (for example the parasitic flies that real leafcutters guard against) | Game Off |
+| Other predators (for example the parasitic flies that real leafcutters guard against) | The flies and Guards are in the Game Off build (above) |
 | Food as a second resource | Game Off idea (the bird's bait is the carried leaf piece, so the bird did not need one) |
 | Eating to restore stamina | Parked |
-| Rocket launchers | Replaced for Game Off by the puffball (N2): a late, expensive Puffballs row at the nest; on bird days puffballs grow on boughs the colony has not cut on, and bursting one sends the bird away for the rest of the day. Nothing hits the bird |
+| Rocket launchers | Replaced for Game Off by the puffball (N2, O3; see Puffballs above): an expensive Puffballs row at the nest; on bird days puffballs grow near the colony's trails, and bursting one sends the bird away for the rest of the day. Nothing hits the bird |
 
 ## Open items for the owner
 

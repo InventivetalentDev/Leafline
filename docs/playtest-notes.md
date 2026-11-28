@@ -136,23 +136,23 @@ Their notes, triaged on ship day. Tonight = quick fixes for the submission build
 - [x] Tonight: "the worker upgrade doesn't provide more workers?" Fixed: the Brood row shows "2 -> 3 recruits".
 - [x] Tonight: camera look speed too slow by default. Fixed: mouse 0.35 (was 0.25), right stick 220 deg/s (was 160); a saved setting still wins.
 - [x] Tonight: routes from the previous day show up the next day. Intended (design.md): yesterday's trails stay one more day, faint and ridable; no change.
-- [ ] v2: the ant needs an idle animation.
-- [ ] v2: wind should affect the ant even without a leaf.
+- [x] v2: the ant needs an idle animation.
+- [x] v2: wind should affect the ant even without a leaf.
 - [ ] v2: no point going past the first layer of branches; make the upper tree relevant (the climb curve of 15 Nov helps; not judged by them yet).
 - [ ] v2: on branches the ant gets forced along ways the player doesn't want; controls feel terrible at trunk-to-branch transitions.
   - P8 (28 Nov, `docs/reviews/junction-controls.md`): junction steer `Leaf.Tune move bJunctionSteer True` (off until the owner plays it) cuts wrong-way time at junctions by about 37 %. Known, not fixed for the jam: with the camera very low behind the ant (a few degrees above or below the bark, or looking through wood), a fresh press along a limb can walk the wrong way; the fault is where the camera is, not how the stick is read (a stick-side trial failed), so the fix is the camera after the jam. If the owner says "it walked the wrong way", check against these: `Leaf.JunctionTest 60 above 2 place` (hold S), `Leaf.JunctionTest 60 off 1 place`, `Leaf.JunctionTest 30 above 2 place`; F3 shows the input view, which now says when it uses the old rule.
-- [ ] v2: exploring is punished: recruits follow the whole wandering path instead of a short route.
+- [x] v2: exploring is punished: recruits follow the whole wandering path instead of a short route.
 - [ ] v2: the treetop looks weird; tree shadows make no sense.
-- [ ] v2: the way up gets boring by the third time.
-- [ ] v2: unclear whether wind direction matters, and how to avoid the bird; the bird feels strong but can't be fought.
-- [ ] v2: cutting feels unchallenging and the cut upgrade pointless.
+- [x] v2: the way up gets boring by the third time.
+- [x] v2: unclear whether wind direction matters, and how to avoid the bird; the bird feels strong but can't be fought.
+- [x] v2: cutting feels unchallenging and the cut upgrade pointless.
 - [ ] v2: more interaction layers: hide in holes or behind smaller parts during gusts, a nightfall time limit, new opponents each day.
 
 ## notes for v2
-- [ ] "drop your piece to distract the bird" can't happen in practice if you're always sending your ant to go back on its own; could force walking back to the main trunk before the auto option is available
-- [ ] could make the bird target yesterday's (or previous trips') branches as an incentive to climb higher up
-- [ ] vignette to warn about wind and bird
-- [ ] revisit original upgrade ideas (rocket launcher, etc.)
+- [x] "drop your piece to distract the bird" can't happen in practice if you're always sending your ant to go back on its own; could force walking back to the main trunk before the auto option is available
+- [x] could make the bird target yesterday's (or previous trips') branches as an incentive to climb higher up
+- [x] vignette to warn about wind and bird
+- [x] revisit original upgrade ideas (rocket launcher, etc.)
 
 ## To revisit: thin-branch controls (2026-11-12)
 

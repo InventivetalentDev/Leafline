@@ -10,6 +10,21 @@ It prints each day's wall-clock time, cumulative time, expected haul, lifetime h
 
 The default game is one tree per stage with recruits from day 1 and the climb curve: see [One tree per stage](#one-tree-per-stage) and [Recruits from day 1](#recruits-from-day-1-15-nov). The one-tree-off campaign results below were modelled on 14 Nov, when Brood level 0 had no recruits (which is why day one hauls the same with and without recruits). The Brood row of the effect table shows today's ladder.
 
+## What the game uses (28 Nov)
+
+The numbers in the game on `main` today, from `Game/Upgrades.cpp`, `World/FlySystem.h` and `World/BirdSystem.h`. The sections below explain how each was chosen.
+
+| Item | Value |
+|---|---|
+| Mandibles, Strength, Grip, Stamina, Brood | six levels each at **14 / 32 / 68 / 144 / 304 / 640** (effects in [Applied tuning](#applied-tuning)) |
+| Guards | three levels at **32 / 68 / 144**: level 1 guards every third recruit trip and every scout's piece, level 2 every second trip, level 3 all. The row shows at the nest once the colony has met the flies (after the first fly day) |
+| Puffballs | one level at **80**. The row shows from the start (with the bird and `bPuffball` on). Bought, 2 to 3 puffballs grow on every bird day |
+| Milestones, one tree per stage (the default) | **20 / 190 / 335** with recruits (milestone 1 at 20 since 27 Nov; 2 and 3 wait for Sunday's combined run), **5 / 60 / 95** by hand. The second and third move the colony to a new tree |
+| Milestones, one tree off | 20 / 95 / 240 with recruits, 5 / 30 / 80 by hand |
+| Clean cut | a piece cut on a vein tick is worth 15 % more (`CleanCutValueMultiplier` 1.15) |
+| The bird | from colony day 2 with recruits on (day 3 with them off) |
+| Flies | from **colony day 4** on whichever tree (`bFliesFromDay`, `FirstFlyDay` 4, O2 of 28 Nov; before, from the first day on tree 2). One swarm a day on trees 1 and 2, two on tree 3 (`SwarmsByStage`); the first fly day has one and shows the hint. A pestered ant drops its piece after 2 s (`PesterSeconds`); a guarded piece is safe |
+
 With one tree **off**, the unchanged recommendation meets the pacing and haul-growth targets in this model:
 
 | Mode | End-card day | Played time | Day-one haul | Final-day haul | Haul growth |
@@ -107,7 +122,7 @@ The line economy used save version 2. In that migration, a version-1 colony kept
 
 `BestDayHaul` is saved. `RecordDayHaul` accepts a higher finite haul, broadcasts the change, and leaves persistence to `SaveNow`. The recruit flag defaults to true and remains runtime-only; `SetRecruitsEnabled` broadcasts changes, and the pool and milestone queries use the current flag. `GetWorkersPerDay(Base)` always returns `Base`.
 
-For integration tests, launch with a unique option such as `-LeafSlot=LineEconomyTest`. Loading, purchases, reset, migration, and explicit saves all use that selected slot; the default remains `Leafline`, user index zero. `Leaf.Give <mass>`, `Leaf.Buy <0..4>`, `Leaf.ResetSave`, and `Leaf.Upgrades` keep their existing syntax. `Leaf.Upgrades` reports levels through 6, pool, best day, and the current milestone set. `Leaf.ResetSave` resets the selected slot.
+For integration tests, launch with a unique option such as `-LeafSlot=LineEconomyTest`. Loading, purchases, reset, migration, and explicit saves all use that selected slot; the default remains `Leafline`, user index zero. `Leaf.Give <mass>`, `Leaf.Buy <0..6>` (0..4 before Guards and Puffballs), `Leaf.ResetSave`, and `Leaf.Upgrades` keep their existing syntax. `Leaf.Upgrades` reports levels through 6, pool, best day, and the current milestone set. `Leaf.ResetSave` resets the selected slot.
 
 C++ compilation, actual save migration, state-machine termination, and runtime performance remain for the main session's Unreal verification. No engine build or launch was used to produce these recommendations.
 
@@ -198,4 +213,4 @@ The greedy buyer takes Guards 1 first after the first fly day at 20, 30, 45 and 
 
 The existing milestones stay in place. With the 40 m height curve applied to the by-hand model as well, it already takes 29.80 min at 0% and takes 29.76 min at 50%. The 50% assumption leaves its end-card day at 8.
 
-In `auto20`, P5 with the switch off reproduced the 27 Nov M8 baseline's haul on every day. The switch-on run hauled **2,114.98** versus **1,497.19** (+41.3%) and reached the end card on day 7 versus day 8. Both runs completed all 20 days with no rescues or Fatal lines. P5 moved to the third tree a day sooner and encountered different winds on days 16 and 18. Those two days produced 479.1 of the additional haul. The switch defaults off pending the owner's merge decision.
+In `auto20`, P5 with the switch off reproduced the 27 Nov M8 baseline's haul on every day. The switch-on run hauled **2,114.98** versus **1,497.19** (+41.3%) and reached the end card on day 7 versus day 8. Both runs completed all 20 days with no rescues or Fatal lines. P5 moved to the third tree a day sooner and encountered different winds on days 16 and 18. Those two days produced 479.1 of the additional haul. Clean cuts are on by default since 27 Nov (4ba4741, the overseer's decision after the review fixes).
