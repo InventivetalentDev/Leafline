@@ -1,0 +1,22 @@
+# L4: from the trunk's side 5 m up, looking straight down over the nest side (Leaf.TopDown hides the tree's leaves), off then on.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.StartDay 1
+0|Leaf.Tune look SunTimeOverride 0.5
+5|Leaf.Cinematic 1
+6|Leaf.TopDown 500 100 -300 1650
+11|SHOT trunk5-off
+12|Leaf.FloorL4 1
+16|SHOT trunk5-on
+17|Leaf.FloorL4 0
+18|Leaf.TopDown 500 100 -450 2600
+23|SHOT trunk5out-off
+24|Leaf.FloorL4 1
+28|SHOT trunk5out-on
+29|Leaf.QuitAfter 1
