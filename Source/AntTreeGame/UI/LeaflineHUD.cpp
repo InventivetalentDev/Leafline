@@ -350,10 +350,13 @@ namespace
 	/** The day hint a showed (hint c waits for a later day). */
 	int32 GBirdHintADay = -1;
 
-	/** The HUD bird line's band words. */
-	const TCHAR* BirdBandWords(int32 Band)
+	/** The HUD bird line while it circles over old lines, for the controlled ant (ABirdSystem::GetHuntBandFor): the full
+	 *  words, and a shorter form where the panel is too narrow. */
+	const TCHAR* BirdBandWords(int32 Band, bool bShort)
 	{
-		return Band == 0 ? TEXT("the low boughs") : Band == 1 ? TEXT("the middle boughs") : TEXT("the top");
+		if (Band == 0) return TEXT("watching this bough");
+		if (bShort) return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
+		return Band == 1 ? TEXT("watching the boughs below you") : Band == 2 ? TEXT("watching the boughs around you") : TEXT("watching the boughs above you");
 	}
 }
 
@@ -996,12 +999,11 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 				// Plain text colour: green, amber and red in this panel mean exposure.
 				// While it circles over the colony's old lines, which part of the tree (the band of the watched boughs).
 				FString BirdText = Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling");
-				const int32 Band = Bird->IsDiving() ? -1 : Bird->GetHuntBand();
+				const int32 Band = Bird->IsDiving() || !M ? -1 : Bird->GetHuntBandFor(M->GetSurfacePosition());
 				if (Band >= 0)
 				{
-					BirdText = FString::Printf(TEXT("Bird circling %s"), BirdBandWords(Band));
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird over %s"), BirdBandWords(Band));
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = TEXT("Bird circling");
+					BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, false));
+					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, true));
 				}
 				DrawTextAt(BirdText, GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, TextColor, SecondaryText(Scale), Font);
 			}
@@ -2191,12 +2193,11 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				const float Bob = FMath::Sin(Now * 2.f * PI * 0.6f);
 				DrawIcon(TEXT("Icon_BirdGlide"), IconX + FMath::Cos(Now * 2.f * PI * 0.3f) * 4.f * Scale, BCY + Bob * 3.f * Scale, IconSize * 1.1f, TextColor, Bob * 12.f);
 				FString BirdText = TEXT("circling");
-				const int32 Band = Bird->GetHuntBand();
+				const int32 Band = M ? Bird->GetHuntBandFor(M->GetSurfacePosition()) : -1;
 				if (Band >= 0)
 				{
-					BirdText = FString::Printf(TEXT("circling %s"), BirdBandWords(Band));
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("over %s"), BirdBandWords(Band));
-					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = TEXT("circling");
+					BirdText = BirdBandWords(Band, false);
+					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = BirdBandWords(Band, true);
 				}
 				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
 			}

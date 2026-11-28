@@ -93,6 +93,9 @@ struct FBirdTuning
 	/** The circle stands out from the trunk beyond the area, leaning this much toward upwind (0 straight out; the dive
 	 *  still comes in along its own clear corridor). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntCircleUpwind = 0.35f;
+	/** The HUD's bird line: the watched boughs count as around the controlled ant within this height (cm), else below or
+	 *  above it; "this bough" when the ant is in the watched area (HuntAreaMargin of their bark). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntBandAround = 600.f;
 	/** P4, cover (Leaf.Tune bird bDiveFromAbove): the bird comes down to its pass, never up from below. Ways in less than
 	 *  MinDiveAngle degrees above the horizon are raised to it (same compass direction) before the wood check, so bark that
 	 *  faces down more than about 81 - MinDiveAngle degrees (a way in must leave the bark at 81 degrees or less) is covered
@@ -231,9 +234,12 @@ public:
 	bool ShouldShowHint() const { return IsPresent() && (bFirstBirdDay || bHintDay); }
 	/** Today is the first bird day, or the first bird day of this game session (the hints' day; display only). */
 	bool IsHintDay() const { return bActiveToday && (bFirstBirdDay || bHintDay); }
-	/** The watched group's height band within today's leafy range, in thirds: 0 the low boughs, 1 the middle boughs, 2 the
-	 *  top; -1 without an area (the HUD's bird line while it circles). */
-	int32 GetHuntBand() const;
+	/** Where the watched group is for an ant at AntPos (the HUD's bird line while it circles, for the controlled ant):
+	 *  0 this bough (the ant is in the watched area), 1 below it, 2 around it (within HuntBandAround in height), 3 above
+	 *  it; -1 without an area. */
+	int32 GetHuntBandFor(const FVector& AntPos) const;
+	/** Leaf.BirdArea goto: a spot on the focus bough's bark (its middle sample, on top) and the bough's direction. */
+	bool GetFocusBoughSpot(FVector& OutPos, FVector& OutAlong) const;
 	/** Pieces the bird knocked off today (all ants), and how many of those were recruits' (they also count as recruit losses). */
 	int32 GetPiecesTaken() const { return PiecesTaken; }
 	int32 GetRecruitPiecesTaken() const { return RecruitPiecesTaken; }
@@ -429,9 +435,6 @@ private:
 	TArray<int32> AreaBranches;
 	FBox AreaBox = FBox(ForceInit);
 	FVector AreaMid = FVector::ZeroVector;
-	/** Lowest and highest leaf base on today's tree (cm), for GetHuntBand; set at StartDay. */
-	float LeafLowZ = 0.f;
-	float LeafTopZ = 0.f;
 	/** Today's dives at ants inside the watched area and elsewhere (the day summary). */
 	int32 DivesInArea = 0;
 	int32 DivesOutside = 0;
