@@ -110,6 +110,15 @@ bool ULeaflineGameInstance::Buy(int32 Index)
 	return true;
 }
 
+void ULeaflineGameInstance::DebugSetUpgradeLevel(int32 Index, int32 Level)
+{
+	if (!Colony || !Colony->UpgradeLevels.IsValidIndex(Index) || !LeaflineUpgrades::Get(Index)) return;
+	Colony->UpgradeLevels[Index] = FMath::Clamp(Level, 0, LeaflineUpgrades::GetMaxLevel(Index));
+	RefreshAntUpgrades();
+	UE_LOG(LogLeafline, Log, TEXT("Debug: %s set to level %d (no cost; written by the next save)"), LeaflineUpgrades::Get(Index)->Name, Colony->UpgradeLevels[Index]);
+	OnChanged.Broadcast();
+}
+
 bool ULeaflineGameInstance::AddHaul(float Mass)
 {
 	if (!Colony || !FMath::IsFinite(Mass) || Mass <= 0.f ||

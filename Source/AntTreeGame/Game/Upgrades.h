@@ -12,6 +12,8 @@ enum class ELeaflineUpgrade : uint8
 	Brood,
 	/** Game Off N3, tier 2: guard ants ride recruit pieces (Effects: every Nth trip, 0 none). Hidden until the flies. */
 	Guards,
+	/** Game Off N2: one level. Puffballs grow on bird days; bursting one sends the bird away for the day (BirdSystem). */
+	Puffballs,
 	Count
 };
 

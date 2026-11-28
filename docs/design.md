@@ -223,7 +223,7 @@ The stick is a direction on screen everywhere (13 Nov): up/away and right, read 
 | Other predators (for example the parasitic flies that real leafcutters guard against) | Game Off |
 | Food as a second resource | Game Off idea (the bird's bait is the carried leaf piece, so the bird did not need one) |
 | Eating to restore stamina | Parked |
-| Rocket launchers | Dropped |
+| Rocket launchers | Replaced for Game Off by the puffball (N2): a late, expensive Puffballs row at the nest; on bird days puffballs grow on boughs the colony has not cut on, and bursting one sends the bird away for the rest of the day. Nothing hits the bird |
 
 ## Open items for the owner
 

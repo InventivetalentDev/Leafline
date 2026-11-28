@@ -856,7 +856,8 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		const bool bMap = WindPC && WindPC->IsWindMapShown();
 		// The bird's line (World/BirdSystem.*): only while it circles or dives in a shift; otherwise the panel is as before.
 		const ABirdSystem* Bird = D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-		const bool bBirdLine = Bird && Bird->IsPresent();
+		// Also "gone for the day" after a puffball burst (N2), for the rest of the shift.
+		const bool bBirdLine = Bird && (Bird->IsPresent() || Bird->IsGoneForDay());
 		// How exposed the ant's spot is: the lee side of the trunk or a limb shelters it. Sampled before the panel,
 		// which fits the rows drawn below.
 		const APlayerController* PC = GetOwningPlayerController();
@@ -940,8 +941,8 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			if (bBirdLine)
 			{
 				// Plain text colour: green, amber and red in this panel mean exposure.
-				DrawTextAt(Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling"), GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale,
-					TextColor, SecondaryText(Scale), Font);
+				DrawTextAt(Bird->IsGoneForDay() ? TEXT("Bird gone for the day") : Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling"),
+					GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, TextColor, SecondaryText(Scale), Font);
 			}
 			for (int32 k = 0; k < FlyLines.Num(); ++k)
 			{
@@ -1365,6 +1366,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
+		// A puffball within reach (N2): the cut button bursts it, carrying or not.
+		else if (Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -1431,6 +1434,7 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
 	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
+	if (bBirdRow && Bird->LeftAfterPuffball()) Rows.Add(TEXT("The bird stayed away after the puffball"));
 	if (bFlyRow) Rows.Add(FString::Printf(TEXT("Pieces lost to flies: %d"), Flies->GetPiecesDropped()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
@@ -1649,9 +1653,11 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			// Level pips: bought levels solid (gold once maxed), the rest dark with a faint edge (strokes, so they also
 			// read over a skin image).
 			const float PW = 18.f * Scale, PH = Style.Bar * Scale, PY = Y + 0.5f * (BoxH - PH), T = FMath::Max(1.f, FMath::RoundToFloat(Scale));
+			const float DescEnd = X + Style.Padding * Scale + MeasureText(Info->Description, Font, DetailText).X + 20.f * Scale;
+			const float PipX0 = FMath::Max(X + 610.f * Scale, DescEnd);
 			for (int32 l = 0; l < RowMax; ++l)
 			{
-				const float PX = X + 610.f * Scale + l * 30.f * Scale;
+				const float PX = PipX0 + l * 30.f * Scale;
 				if (l < Level)
 				{
 					DrawRect(bMaxed ? Style.Rich : AccentColor, PX, PY, PW, PH);
@@ -2001,7 +2007,8 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
 	const bool bMap = LPC && LPC->IsWindMapShown();
 	const ABirdSystem* Bird = D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-	const bool bBirdLine = Bird && Bird->IsPresent();
+	// Also "gone for the day" after a puffball burst (N2), for the rest of the shift.
+	const bool bBirdLine = Bird && (Bird->IsPresent() || Bird->IsGoneForDay());
 	// How exposed the ant's spot is (sampled as in the text version; DrawPrompt reads ExposureShown too). Sampled before
 	// the panel, which fits the rows drawn below.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -2111,7 +2118,13 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 			// Plain text colour: green, amber and red in this panel mean exposure. Circling: the bird glides and banks;
 			// diving: it stoops and blinks.
 			const float BY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, BCY = BY + 10.f * Scale;
-			if (Bird->IsDiving())
+			if (Bird->IsGoneForDay())
+			{
+				// A puffball sent it away (N2): the gliding bird, still and faint.
+				DrawIcon(TEXT("Icon_BirdGlide"), IconX, BCY, IconSize * 1.1f, FLinearColor(TextColor.R, TextColor.G, TextColor.B, 0.45f));
+				DrawTextAt(TEXT("gone for the day"), GX, BY, TextColor, SecondaryText(Scale), Font);
+			}
+			else if (Bird->IsDiving())
 			{
 				const float Blink = FMath::Frac(Now * 4.f) < 0.5f ? 1.f : 0.25f;
 				const float Stoop = FMath::Frac(Now * 2.f) * 6.f * Scale;

@@ -79,6 +79,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Bird diving!", "Bird circling"; icons: "diving!", "circling" | keep | |
 | (new, 27 Nov, shelter knots) in a knot | icons: "in a knot, safe"; text version: "You're in a knot, safe" | The brief's "Here: in a knot, safe", in the style the exposure line has had since 14 Nov ("Here:" became "You're"). Sheltered colour and icon. |
 | (new, Game Off N3) a row per swarm while it is on a trail, in that trail's colour, both versions | "Flies on Trail 2" | Names the trail the way the trail rows do; the colour ties it to the trail on the bark. |
+| (new, Game Off N2) the bird's row after a puffball burst, for the rest of the shift | icons: "gone for the day" (the gliding bird, still and faint); text version: "Bird gone for the day" | The brief's wording. The row stays so the player sees the puffball worked. |
 
 ### Cut arc, centre
 
@@ -126,6 +127,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
 | "Hold {Cut}: cut" | "Hold {Cut}: cut a piece" | Says what you get. |
+| (new, Game Off N2) a puffball within reach (70 cm), carrying or not | "{Cut}: burst it" | The brief's "Burst it" with the cut button's icon, in the prompts' "{Key}: verb" form. A tap, not a hold. Shown before the cut prompt when a leaf is also in reach (the press bursts the puffball). |
 | "{Send}: end this worker's trip" | keep | |
 | "Riding the trail.   Move to step off" | keep | |
 | "Hold {Follow}: follow the trail" | "Hold {Follow}: ride the trail" | One verb: the goal text and the riding prompt say "ride". |
@@ -178,6 +180,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Largest fragment: 3.1" | "Largest piece: 3.1" | Glossary. |
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
 | (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | Same form as the bird's row. |
+| (new, Game Off N2) on a day a puffball sent the bird away | "The bird stayed away after the puffball" | The brief's wording; below "Pieces lost to the bird". |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 
@@ -211,6 +214,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | Brood row, beside the name: nothing | "2 -> 3 recruits" (the pool now and after buying; "12 recruits" once maxed) | Playtest (15 Nov): "The worker upgrade doesn't provide more workers?" Brood adds recruits, not workers; the count says so. |
 | upgrade names, "Cost 40", "Max", "Start day 4", "Start day 4 on a new tree" | keep | |
 | (new, Game Off N3, shown once the flies have come) Guards: | "Tiny guard ants ride the pieces and keep flies off." | The brief's wording. Three level pips instead of six. |
+| (new, Game Off N2) Puffballs: | "Puffball fungus takes root on the tree. Burst one and the bird stays away all day." | The brief's wording. One level pip, pushed right of the line when the line is longer than the others. "Takes root" is loose for a fungus; "grows on the tree" would be exact if the owner prefers. |
 | "{Choose}: choose      {Confirm}{orclick}: buy or start      {Back}: start the next day" | keep | |
 
 ## Move card (`DrawMoveCard`, `World/DayDirector.cpp`)

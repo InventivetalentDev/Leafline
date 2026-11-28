@@ -2,6 +2,8 @@
 #include "AntTreeGame.h"
 #include "Tree/TreeActor.h"
 #include "Tree/TreeSkeleton.h"
+#include "World/PuffballAvoid.h"
+#include "Ant/AntPawn.h"
 #include "Debug/LeafDebug.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
@@ -1849,7 +1851,24 @@ void UAntMovementComponent::ApplyTransform()
 	ShownPos = Pos;
 	ShownUp = Up;
 	FVector P = Pos, N = SurfaceNormal;
-	const bool bLift = State != EAntState::Falling && Tree.IsValid() && Tree->LiftOntoSkirts(P, N, Tuning.RideHeight);
+	bool bLift = State != EAntState::Falling && Tree.IsValid() && Tree->LiftOntoSkirts(P, N, Tuning.RideHeight);
+	// Game Off N2: recruits and scouts walking home go round a puffball (display only, like the lift; World/PuffballAvoid.h).
+	FQuat Turn = FQuat::Identity;
+	const AAntPawn* AntOwner = Cast<AAntPawn>(Owner);
+	FVector RoundOffset;
+	float RoundYaw = 0.f;
+	if (State != EAntState::Falling && AntOwner && (AntOwner->IsRecruit() || State == EAntState::Returning) && Tree.IsValid()
+		&& LeafPuffballs::WalkRound(GetWorld(), P, Forward, N, RoundOffset, RoundYaw))
+	{
+		FVector RP = P + RoundOffset, RN = N;
+		if (Tree->GetVisualField().Project(RP, RN, Tuning.RideHeight))
+		{
+			P = RP;
+			N = RN;
+			Turn = FQuat(N, RoundYaw);
+			bLift = true;
+		}
+	}
 	USceneComponent* Shown = ShownComponent.Get();
 	if (bLift)
 	{
@@ -1859,7 +1878,7 @@ void UAntMovementComponent::ApplyTransform()
 		if (Shown)
 		{
 			const FQuat Inv = Q.Inverse();
-			Shown->SetRelativeLocationAndRotation(Inv.RotateVector(P - Pos), Inv * Tilt * Q);
+			Shown->SetRelativeLocationAndRotation(Inv.RotateVector(P - Pos), Inv * Turn * Tilt * Q);
 		}
 	}
 	else if (bShownLifted && Shown)

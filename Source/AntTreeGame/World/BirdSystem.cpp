@@ -11,6 +11,7 @@
 #include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
 #include "Components/StaticMeshComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
@@ -79,6 +80,26 @@ ABirdSystem::ABirdSystem()
 	if (SphereFinder.Succeeded()) SphereMesh = SphereFinder.Object;
 	if (CylinderFinder.Succeeded()) CylinderMesh = CylinderFinder.Object;
 	if (BasicMat.Succeeded()) BasicMaterial = BasicMat.Object;
+	// Puffballs (N2): one procedural section for all of them (lit, vertex colour: the engine's vertex colour material, as
+	// the exposure overlay's fallback uses), and the spore cloud's soft quads (M_Exposure, like the wind cues' dust).
+	PuffballMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Puffballs"));
+	PuffballMesh->SetupAttachment(RootComponent);
+	PuffballMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PuffballMesh->SetGenerateOverlapEvents(false);
+	PuffballMesh->SetCastShadow(true);
+	PuffballMesh->bUseAsyncCooking = false;
+	PuffballMesh->SetAbsolute(true, true, true);
+	SporeMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Spores"));
+	SporeMesh->SetupAttachment(RootComponent);
+	SporeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SporeMesh->SetGenerateOverlapEvents(false);
+	SporeMesh->SetCastShadow(false);
+	SporeMesh->bUseAsyncCooking = false;
+	SporeMesh->SetAbsolute(true, true, true);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> PuffMat(TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SporeMat(TEXT("/Game/Leafline/Materials/M_Exposure.M_Exposure"));
+	if (PuffMat.Succeeded()) PuffballMaterial = PuffMat.Object;
+	if (SporeMat.Succeeded()) SporeMaterial = SporeMat.Object;
 }
 
 ABirdSystem* ABirdSystem::Get(const UObject* WorldContext)
@@ -184,6 +205,8 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	Swoops = PiecesTaken = RecruitPiecesTaken = Held = Missed = BaitsTaken = 0;
 	DivesInArea = DivesOutside = 0;
 	bDaySummaryLogged = false;
+	bGoneForDay = false;
+	GoneFrom = EBirdState::Off;
 	// Its own stream: the wind's gusts come out the same with the bird on and off.
 	Rand.Initialize((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 7919 + 4111)) & 0x7fffffff));
 
@@ -239,6 +262,8 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 			: !bEligible ? (!bRecruitsOn ? TEXT("recruits off, before FirstBirdDay") : Pool <= 0 ? TEXT("no recruits") : TEXT("day 1 stays calm, before FirstBirdDayRecruits"))
 			: TEXT("no swoops today: MaxSwoopsPerDay or FirstDaySwoops is 0"));
 	}
+	// Puffballs (N2): on bird days, once bought; their own stream, after everything above (nothing here draws from Rand).
+	GrowPuffballs(false);
 }
 
 bool ABirdSystem::IsEligibleDay() const
@@ -274,6 +299,8 @@ void ABirdSystem::Advance(float Dt)
 	const EDayPhase Ph = Director->GetPhase();
 	// Leaf.BirdNow and the drop button are taken here, at the start of a fixed step, never between steps.
 	if (bDiveRequested || DropRequest.IsValid()) ConsumeRequests(Ph == EDayPhase::Shift);
+	// Puffballs (N2): a burst this step sends the bird off before its own step below.
+	if (Puffballs.Num() > 0 || BurstRequest != INDEX_NONE) AdvancePuffballs();
 	if (!bActiveToday || State == EBirdState::Off) return;
 	if (Ph != EDayPhase::Shift)
 	{
@@ -650,10 +677,12 @@ void ABirdSystem::GoOff(const TCHAR* Why)
 	if (bActiveToday && !bDaySummaryLogged)
 	{
 		bDaySummaryLogged = true;
-		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d summary: %d swoops, %d pieces knocked off (%d of them recruits'), %d held by gripping, %d missed, %d dropped pieces taken%s"),
+		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d summary: %d swoops, %d pieces knocked off (%d of them recruits'), %d held by gripping, %d missed, %d dropped pieces taken%s%s"),
 			Day, Swoops, PiecesTaken, RecruitPiecesTaken, Held, Missed, BaitsTaken,
 			Tuning.bHuntOldLines ? *FString::Printf(TEXT("; dives at ants in its area %d, elsewhere %d (%d boughs watched, %d from yesterday's lines)"),
-				DivesInArea, DivesOutside, HuntBoughs.Num(), NumYesterdayBoughs) : TEXT(""));
+				DivesInArea, DivesOutside, HuntBoughs.Num(), NumYesterdayBoughs) : TEXT(""),
+			bGoneForDay ? *FString::Printf(TEXT("; left for the day after a puffball burst (it was %s)"), *UEnum::GetDisplayValueAsText(GoneFrom).ToString())
+			: Puffballs.Num() > 0 ? *FString::Printf(TEXT("; %d puffballs grew, none burst"), Puffballs.Num()) : TEXT(""));
 	}
 }
 
@@ -727,6 +756,11 @@ void ABirdSystem::DoDiveNow()
 		UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdNow: already diving"));
 		return;
 	}
+	if (bGoneForDay)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdNow: the bird left for the day after a puffball burst; it does not dive"));
+		return;
+	}
 	AAntPawn* Ant = nullptr;
 	int32 Bait = INDEX_NONE, Laden = 0, InArea = 0;
 	float Exposure = 0.f;
@@ -753,6 +787,7 @@ void ABirdSystem::LogInfo() const
 		IsBaitOn() ? TEXT("on") : TEXT("off"), bPlaceholder ? TEXT("placeholder") : TEXT("SM_Bird"), bVisShown ? 1 : 0, *VisPos.ToCompactString());
 	UE_LOG(LogLeafline, Log, TEXT("Bird: flap amount %.2f, phase %.2f, visible mode %d"), FlapAmount, FMath::Fmod(FlapPhase, 2.f * PI), (int32)VisMode);
 	if (Tuning.bHuntOldLines) LogHunt();
+	if (Puffballs.Num() > 0 || bGoneForDay) LogPuffballs();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1521,6 +1556,7 @@ void ABirdSystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	UpdateVisual(FMath::Min(DeltaTime, 0.1f));
+	UpdatePuffballVisual(FMath::Min(DeltaTime, 0.1f));
 }
 
 void ABirdSystem::UpdateVisual(float Dt)

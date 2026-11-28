@@ -32,6 +32,8 @@ public:
 	/** Saves immediately; on write failure, rolls back and returns false. */
 	bool Buy(int32 Index);
 	bool Buy(ELeaflineUpgrade Upgrade) { return Buy(static_cast<int32>(Upgrade)); }
+	/** Debug (Leaf.Puffballs): sets a row's level (clamped to its own top) without spending; written by the next save. */
+	void DebugSetUpgradeLevel(int32 Index, int32 Level);
 	/** Adds positive finite mass to both balance and lifetime haul. Call SaveNow at day end. */
 	bool AddHaul(float Mass);
 	float GetLeafMass() const;

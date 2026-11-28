@@ -147,6 +147,9 @@ public:
 	void DebugRouteTest(float Deg) const;
 	/** Leaf.FliesInfo. */
 	void LogInfo() const;
+	/** Game Off N2, a puffball burst: every swarm present whose stretch lies within Radius (cm) of P scatters for
+	 *  ScatterSeconds, as if walked into (called from the bird's fixed step, before this system's own). */
+	void ScatterNear(const FVector& P, float Radius, const TCHAR* Why);
 
 	/** Flies are on (bFlies) and today is a fly day. */
 	bool IsActiveToday() const { return Tuning.bFlies && bFlyDay; }

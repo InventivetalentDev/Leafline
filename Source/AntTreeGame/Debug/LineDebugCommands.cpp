@@ -1335,6 +1335,8 @@ namespace
 					if (bBroodFirst) Best = Brood;
 					for (int32 u = 0; u < LeaflineUpgrades::Count && !bBroodFirst; ++u)
 					{
+						// Puffballs (N2): AutoPlay never bursts one, so it never buys them (its runs stay comparable).
+						if (u == static_cast<int32>(ELeaflineUpgrade::Puffballs)) continue;
 						if (!D->IsNestRowVisible(u) || !GI->CanAfford(u)) continue;
 						if (Best == INDEX_NONE || GI->GetUpgradeCost(u) < GI->GetUpgradeCost(Best)) Best = u;
 					}

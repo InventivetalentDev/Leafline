@@ -169,6 +169,23 @@ Assumptions and limits:
 
 The greedy buyer takes Guards 1 first after the first fly day at 20, 30, 45 and 32 alike; 32 / 68 / 144 keeps the familiar prices. The end card stays on model day 6 inside the window (19.38 min without flies).
 
+### Puffballs (28 Nov, Game Off N2)
+
+`--puffball [prices]` (with `--one-tree --milestones`) reports when a one-level **Puffballs** row is first affordable. The model has no bird, so puffballs add nothing to its expected haul and its player never buys them; the report shows the nest balance (before buying) under the model's usual spending, and a second player who buys nothing else from the second milestone on until the puffball is affordable, buys it, then goes on as before.
+
+`py -3 Tools/econ_sim.py --one-tree --milestones 20,190,335 --richness height --height-scale 40 --puffball`: the model's player has 25.3 / 53.3 / 69.1 / 65.4 / 63.5 / 105.8 at the nest after days 1 to 6 (second milestone on day 4, end card after day 6).
+
+| Price | First nest it fits, the model's spending | Bought when saving from milestone 2 | End card |
+|---:|---|---|---|
+| 48 | day 2 | day 4 | after day 6 |
+| 56 / 64 | day 3 | day 4 | after day 6 |
+| 72 / **80** | day 6 (the end card's nest) | day 5 | after day 6 |
+| 88 / 96 | day 6 | day 5 | after day 7 |
+| 112 | never | day 5 | after day 7 |
+| 128 / 144 | never | day 6 | after day 7 |
+
+**80** (`PuffballCosts`, `PUFFBALL_COST`; the `--puffball` report checks `Upgrades.cpp` against it): out of reach before the second milestone for the model's player, bought on the first nest after it by a player who saves for it (the first day on the second tree), and the end card stays after day 6. From 88 up the saving delays the end card a day. With richness by day (the old guess, larger hauls) the model's player could already afford 80 at the nest of day 3 (balance 90.2), the day before the second milestone. In the game (auto20safe, six seeds, main-n3) the second milestone comes on day 5 or 6 with days of about 50 to 55, so a player saving from there buys it one or two days after it.
+
 ### Clean cuts (27 Nov)
 
 `python3 Tools/econ_sim.py --one-tree --milestones 25,190,335 --richness height --height-scale 40 --clean-rate 0.5` assumes half of scout and recruit cuts earn the 15% bonus. Expected piece value rises 7.5% before purchases. The model uses the game's current milestone sets.
