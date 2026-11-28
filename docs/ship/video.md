@@ -36,7 +36,7 @@ Times are positions in the finished film. **HUD** says whether the shot needs th
 | 8 | 0:34–0:41 | **The colony.** Recruits climb coloured lines (cyan, magenta) in a file, filmed close beside a line on the trunk. Then the harvest: ants with leaf pieces coming down. | Your colony follows your line. | off, then on (harvest banner) | script (framing unproven), or you |
 | 9 | 0:41–0:44 | **The bird** *(only if the bird ships tonight)*: it swoops past a laden ant on exposed bark. | Watch the sky. | off | script |
 | 10 | 0:44–0:49 | **The day's cut.** The recap counts up line by line, then the nest screen where an upgrade is bought. | none (the screen says it) | **on** | script |
-| 11 | 0:49–0:53 | **The move.** The card "The colony moves to a tall spire", then a crane up the spire into its crown. | Strip the low boughs. Climb higher. | on, then off | script |
+| 11 | 0:49–0:53 | **The move.** The card "The colony moves to a tall spire", then a crane up the spire into its crown. | Strip the low branches. Climb higher. | on, then off | script |
 | 12 | 0:53–0:57 | **End card.** Evening on the spire, a slow orbit at half speed. The picture dims behind the text. | **LEAFLINE**<br>Direct the colony. Choose every cut. | off | script + edit |
 
 Without the bird, shot 8 runs 3 s longer, to 0:44, and the total stays 57 s.
