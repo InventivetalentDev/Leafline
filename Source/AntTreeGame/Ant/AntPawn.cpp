@@ -860,6 +860,17 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 			LeafInReach = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach);
 		}
 	}
+	// O7 follow-up: a leaf nearly in reach (the faint target outline, the refused press's feedback and its log reason).
+	LeafNearReach = INDEX_NONE;
+	if (LeafInReach == INDEX_NONE && IsPlayerControlled() && !IsCarrying() && State == EAntState::Walking)
+	{
+		if (ATreeActor* Tree = GetTree())
+		{
+			const ADayDirector* D = GetDirector();
+			const float Factor = D ? FMath::Max(D->CleanCut.NearReachFactor, 1.f) : 2.f;
+			LeafNearReach = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach * Factor);
+		}
+	}
 
 	UpdateCutting(DeltaSeconds);
 	UpdateRouteTint();
@@ -983,6 +994,10 @@ void AAntPawn::UpdateCutting(float Dt)
 	if (CuttingLeaf == INDEX_NONE)
 	{
 		const bool bPressed = bCutHeld && !bPrevCutHeld;
+		const double Now = FPlatformTime::Seconds();
+		if (bPressed) CutPressTime = Now;
+		const ADayDirector* CutDir = GetDirector();
+		bool bStartHeld = false;
 		if (bPressed && IsPlayerControlled() && !bAutoCut)
 		{
 			// O7: why a press starts no cut, for the log (Tools/cut_presses.sh counts them).
@@ -992,8 +1007,7 @@ void AAntPawn::UpdateCutting(float Dt)
 			else if (Movement->GetState() != EAntState::Walking) { Why = TEXT("the ant is not walking"); Detail = UEnum::GetValueAsString(Movement->GetState()); }
 			else if (LeafInReach == INDEX_NONE)
 			{
-				const int32 Near = Tree->FindLeafNear(GetActorTransform().TransformPosition(MandibleOffset), Cut.Reach * 3.f);
-				Why = Near != INDEX_NONE ? TEXT("a leaf just out of reach (within 3x the reach)") : TEXT("no leaf near");
+				Why = LeafNearReach != INDEX_NONE ? TEXT("a leaf just out of reach") : TEXT("no leaf near");
 			}
 			bCutPressRefused = Why != nullptr;
 			if (Why)
@@ -1008,9 +1022,15 @@ void AAntPawn::UpdateCutting(float Dt)
 		else if (bCutPressRefused && LeafInReach != INDEX_NONE && !IsCarrying() && Movement->GetState() == EAntState::Walking)
 		{
 			bCutPressRefused = false;
-			UE_LOG(LogLeafline, Log, TEXT("%s: cut button held into reach of leaf %d: no cut (a cut starts only on a press)"), *GetName(), LeafInReach);
+			// O7 follow-up: held into reach within HeldIntoReachSeconds of the press, walking (not riding): the cut starts.
+			const double Ago = Now - CutPressTime;
+			const bool bOn = !CutDir || CutDir->CleanCut.bCutHeldIntoReach;
+			const float Limit = CutDir ? CutDir->CleanCut.HeldIntoReachSeconds : 1.f;
+			bStartHeld = bOn && CutPressTime >= 0.0 && Ago <= Limit;
+			UE_LOG(LogLeafline, Log, TEXT("%s: cut button held into reach of leaf %d, pressed %.2f s before: %s"), *GetName(), LeafInReach, Ago,
+				bStartHeld ? TEXT("the cut starts") : bOn ? TEXT("no cut (pressed too long before)") : TEXT("no cut (a cut starts only on a press)"));
 		}
-		if (bPressed && LeafInReach != INDEX_NONE && !IsCarrying() && Movement->GetState() == EAntState::Walking)
+		if ((bPressed || bStartHeld) && LeafInReach != INDEX_NONE && !IsCarrying() && Movement->GetState() == EAntState::Walking)
 		{
 			CutStartTime = FPlatformTime::Seconds();
 			CutEndWhy = nullptr;

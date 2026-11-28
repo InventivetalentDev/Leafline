@@ -180,6 +180,13 @@ struct FCleanCutTuning
 	 *  the mark". A clean-cut vein tick on the mark gives way to it (the mark then is a longer bar). No sim change.
 	 *  Leaf.Tune cut bCutSafeMark 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutSafeMark = true;
+	/** O7 follow-up (overseer, 28 Nov): a cut button pressed while the leaf was not yet in reach, and held, starts the cut
+	 *  when a leaf comes into reach, if the press was at most HeldIntoReachSeconds ago and the ant is walking (not riding a
+	 *  trail). Off: a cut starts only on a press in reach, as before. Leaf.Tune cut bCutHeldIntoReach 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutHeldIntoReach = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HeldIntoReachSeconds = 1.f;
+	/** "Nearly in reach": a leaf within this many times the cut reach (FCutTuning::Reach) of the mouth. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float NearReachFactor = 2.f;
 };
 
 /** Day structure numbers. */

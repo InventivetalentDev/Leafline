@@ -300,6 +300,77 @@ namespace
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutMark %s"), *A);
 		}));
 
+	/** Leaf.ReachEdge's leaf, kept between calls. */
+	int32 GReachLeaf = INDEX_NONE;
+
+	FAutoConsoleCommandWithWorldAndArgs CmdReachEdge(
+		TEXT("Leaf.ReachEdge"),
+		TEXT("Leaf.ReachEdge <cm> [leaf]: O7 follow-up tests and shots. Puts the controlled ant on the line back from a leaf with a clear approach (the last one used while it stays clear; else a random leaf with no other leaf in reach 20 and 60 cm out), facing it, with its mouth that many cm beyond the cut reach (negative: inside), and snaps the camera behind it. Drops a carried piece first."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			AAntPawn* Ant = PlayerAnt(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!Ant || !Tree || Args.Num() < 1) return;
+			const float Beyond = FCString::Atof(*Args[0]);
+			const FLeafSet& Leaves = Tree->GetLeaves();
+			const float Reach = Ant->Cut.Reach;
+			if (Ant->IsCarrying()) Ant->ClearFragment();
+			auto Mouth = [&]() { return Ant->GetActorTransform().TransformPosition(Ant->MandibleOffset); };
+			// The distance FLeafSet::FindNearest measures: the mouth to the blade's cut segment (base to 30 % along).
+			auto MouthDist = [&](int32 Leaf)
+			{
+				const FTreeLeaf& L = Leaves.Get(Leaf);
+				const FVector P = Mouth();
+				const FVector A = L.Base, AB = L.Point(L.Length * 0.3f, 0.f) - L.Base;
+				const double T = FMath::Clamp(FVector::DotProduct(P - A, AB) / FMath::Max(AB.SizeSquared(), 1.0), 0.0, 1.0);
+				return FVector::Dist(P, A + AB * T);
+			};
+			auto Place = [&](int32 Leaf, float Cm)
+			{
+				const FTreeLeaf& L = Leaves.Get(Leaf);
+				double Lo = 0.0, Hi = 600.0;
+				for (int32 k = 0; k < 22; ++k)
+				{
+					const double Mid = 0.5 * (Lo + Hi);
+					Ant->GetAntMovement()->TeleportTo(L.Base - L.Dir * Mid, L.Dir);
+					(MouthDist(Leaf) < Reach + Cm ? Lo : Hi) = Mid;
+				}
+				Ant->GetAntMovement()->TeleportTo(L.Base - L.Dir * Hi, L.Dir);
+			};
+			// A leaf whose approach is clear: 20 and 60 cm out, no leaf in reach, and 20 cm out it is the nearest within twice
+			// the reach (the leaves grow close together: beside most leaves another is already in reach there).
+			auto Clear = [&](int32 Leaf)
+			{
+				if (Leaf < 0 || Leaf >= Leaves.Num() || !Leaves.Get(Leaf).CanCut()) return false;
+				Place(Leaf, 60.f);
+				if (Tree->FindLeafNear(Mouth(), Reach) != INDEX_NONE || MouthDist(Leaf) < Reach + 55.f) return false;
+				Place(Leaf, 20.f);
+				return Tree->FindLeafNear(Mouth(), Reach) == INDEX_NONE && Tree->FindLeafNear(Mouth(), Reach * 2.f) == Leaf && MouthDist(Leaf) > Reach + 15.f;
+			};
+			int32 Leaf = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : GReachLeaf;
+			if (Args.Num() < 2 && !Clear(Leaf))
+			{
+				Leaf = INDEX_NONE;
+				FRandomStream R(GReachLeaf + 17);
+				for (int32 Tries = 0; Tries < 3000 && Leaf == INDEX_NONE; ++Tries)
+				{
+					const int32 C = R.RandRange(0, Leaves.Num() - 1);
+					if (Clear(C)) Leaf = C;
+				}
+			}
+			if (Leaf < 0 || Leaf >= Leaves.Num())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.ReachEdge: no leaf with a clear approach"));
+				return;
+			}
+			GReachLeaf = Leaf;
+			Place(Leaf, Beyond);
+			SnapCamera(World);
+			const double D = MouthDist(Leaf);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ReachEdge: leaf %d, the mouth %.1f cm from its cut segment (reach %.0f cm: %s by %.1f cm); leaf in reach now %d"), Leaf, D, Reach,
+				D > Reach ? TEXT("outside") : TEXT("inside"), FMath::Abs(D - Reach), Tree->FindLeafNear(Mouth(), Reach));
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs CmdQuitAfter(
 		TEXT("Leaf.QuitAfter"),
 		TEXT("Leaf.QuitAfter <seconds>: exit the game after a delay, for unattended standalone runs (ignored in the editor)."),
