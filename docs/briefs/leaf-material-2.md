@@ -72,3 +72,24 @@ Codex compares them with the target image; the owner judges.
 
 - **Rich leaves vs tone.** Rich leaves are lerped toward pale young green (0.32, 0.56, 0.11) by A × 0.9 inside M_Leaf. The tone variation is smaller on them, but if the darker upper face eats the difference, lower `UPPER_DARK` on rich leaves (multiply by `lerp(1, 1.1, rich)`) before raising anything else.
 - **Grove crowns.** They use the same material: the crease is low frequency, so it should not shimmer at distance. Check in the far shots.
+
+## Round 2 (28 Nov night, after the first shots)
+
+Shots with M_Leaf2 off and on, same camera: `Saved/RefShots/l1leaf2-*` (plan `Tools/l1_plans/leaf2_shots.txt`).
+- **Measured on leaf pixels:**
+  - Seen from above (`branchdown`), lightness 0.565 → 0.496, saturation 0.447 → 0.542, hue 86° → 85°.
+  - From the nest, unchanged (0.753 → 0.753 at noon, 0.449 → 0.451 in the evening), so backlit leaves did not get darker.
+- **No double midrib.** M_Leaf already draws a pale midrib, and Leaf2's line only brightened it.
+- **Codex (`l1leaf2-codex-review.md`):** it moves toward the target, but the extra saturation pushes the yellow-green toward lime where the target runs from dark olive to warm yellow-green.
+
+Constants changed in `leaf2_shade.hlsl` (main reruns `build_leaf2_mcp.py` with `MODE = 'code'`):
+
+| Constant | Was | Now |
+|---|---|---|
+| `UPPER_DARK` | 0.80 | 0.74 |
+| `UPPER_SAT` | 1.25 | 1.10 |
+| `UPPER_HUE` | (none) | −10° (new: a rotation about the grey axis, toward yellow-olive) |
+| `TONE_VAL` | 0.14 | 0.24 (±12%; the warmer leaves are now the darker ones) |
+| `MIDRIB_LIGHT` | 0.35 | 0 |
+| `CREASE` | 0.35 | 0.44 |
+| `CREASE_SOFT` | 0.07 | 0.17 |

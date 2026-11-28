@@ -1,0 +1,48 @@
+# L1 leaf material 2: each view shot with Leaf.Tune look bLeafMaterial2 False then True, same camera (the switch swaps the material in place).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.CrownTop 1
+0|Leaf.Tune look SunTimeOverride 0.5
+4|Leaf.Cinematic 1
+4|Leaf.GoLeaf 100 140
+5|Leaf.Aim 0 -55
+12|SHOT branchdown-off
+13|Leaf.Tune look bLeafMaterial2 True
+15|SHOT branchdown-on
+16|Leaf.Tune look bLeafMaterial2 False
+17|Leaf.Goto 0 0 40000 30 -35
+24|SHOT topdown-off
+25|Leaf.Tune look bLeafMaterial2 True
+27|SHOT topdown-on
+28|Leaf.Tune look bLeafMaterial2 False
+29|Leaf.Goto 0 0 40000 210 2
+36|SHOT topacross-off
+37|Leaf.Tune look bLeafMaterial2 True
+39|SHOT topacross-on
+40|Leaf.Tune look bLeafMaterial2 False
+41|Leaf.Goto -420 1900 10 -77 50
+48|SHOT nestup-n-off
+49|Leaf.Tune look bLeafMaterial2 True
+51|SHOT nestup-n-on
+52|Leaf.Tune look bLeafMaterial2 False
+53|Leaf.GoLeaf 20 26
+60|SHOT plain-off
+61|Leaf.Tune look bLeafMaterial2 True
+63|SHOT plain-on
+64|Leaf.Tune look bLeafMaterial2 False
+65|Leaf.GoLeaf 260 295
+72|SHOT rich-off
+73|Leaf.Tune look bLeafMaterial2 True
+75|SHOT rich-on
+76|Leaf.Tune look bLeafMaterial2 False
+77|Leaf.Tune look SunTimeOverride 1
+84|Leaf.Goto -420 1900 10 -77 50
+91|SHOT nestup-e-off
+92|Leaf.Tune look bLeafMaterial2 True
+94|SHOT nestup-e-on
+95|Leaf.Tune look bLeafMaterial2 False
+96|Leaf.QuitAfter 1
