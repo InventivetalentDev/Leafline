@@ -4,15 +4,17 @@
 #   circle  pick up (shot of the pod overhead), aim with the real button (Leaf.PodAim: the arc, the ring, time slowed,
 #           the camera eased out; released along the camera turned onto the bird), then a computed shot with a second
 #           pod (Leaf.PodFire bird wait); the bird away 90 s, the swoops unchanged, circling again after.
-#   dive    a dive at another scout 6 m from the pod holder (Leaf.PodTarget), fired 1 s in: the dive ends, the scout
-#           keeps its piece.
-#   late    the same, timed to meet the bird 0.4 s before its pass: "last second", away twice as long.
+#   dive    a dive at a scout walking home, the pod holder 6 m from it (Leaf.PodTarget); the real button with the camera
+#           tracking the bird (Leaf.PodAim bird), 1 s into the dive: the dive ends, the scout keeps its piece.
+#   close   the same, fired once the diving bird is within 10 m.
+#   late    the dive cannot break off (bTestNoBreakOff); a computed shot meets the bird 0.4 s before its pass: "last
+#           second", away twice as long.
 #   miss    a shot 8 m wide of the circling bird: the pod is spent, nothing else.
 #   flies   a swarm 4 m from the ant (Leaf.FliesNow ant 400), a shot at the bark 1.5 m ahead: the swarm scatters.
 #   drop    pick, drop (G), pick again.
 #   home    pick, send home (Q): the pod stays on the bark.
 #   gust    pick, a full gust (Leaf.Gust 1) on exposed bark: the empty ant with a pod as without.
-#   shift   pick, shift to another ant (Leaf.Cycle) and back: the pod stays with the first ant.
+#   shift   pick, shift to the scout walking home (Leaf.Cycle) and back: the pod stays with the first ant; it fires after.
 #   motes   the world cue with the pointer off: the ant on a line route 15 and 30 m from each puffball, the camera along
 #           the route (trail) and at the puffball (look), HUD on. MOTES: Leaf.Tune commands for the motes first.
 # Standalone game from this tree's binaries (ROOT, default this tree), save slot N2bTest-<mode>, through the lock
@@ -23,7 +25,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
-MODE=${1:?usage: n2b_puffshot_test.sh <circle|dive|late|miss|flies|drop|home|gust|shift|motes> [label]}
+MODE=${1:?usage: n2b_puffshot_test.sh <circle|dive|close|late|miss|flies|drop|home|gust|shift|motes> [label]}
 LABEL=${2:-t}
 SLOT=N2bTest-$MODE
 CMDS=""
@@ -53,15 +55,24 @@ circle)
 	shot 178.5 "after-aim"
 	T=185
 	;;
-dive|late)
+dive|late|close)
 	# Worker 0 lays a line on the exposed side and walks home laden (an unattended scout); worker 1 comes out, picks
-	# puffball 0, and is put 6 m from the scout; the bird is called.
+	# puffball 0, and is put 6 m from the scout; the bird is called (again every 0.5 s until it dives).
+	#   dive:  the real button with the aim help: the camera tracks the bird (lead) through a 0.6 s hold, 1 s into the dive.
+	#   close: the same once the diving bird is within 10 m (the arc is flat and fast there).
+	#   late:  the dive cannot break off (bTestNoBreakOff, tests only); a computed shot meets the bird 0.4 s before its
+	#          pass, inside CommitSeconds.
+	[ "$MODE" = late ] && PRE2="Leaf.Tune bird bTestNoBreakOff True,"
 	add 2 "Leaf.TestLines 1 0.4 exposed 7"
 	PICK 4.5 0
 	add 6.5 "Leaf.PodTarget 6"
-	shot 9 "dive-prompt"
-	if [ "$MODE" = dive ]; then add 6.7 "Leaf.PodFire bird indive"; else add 6.7 "Leaf.PodFire birdlate indive"; fi
-	shot 14 "after"
+	case "$MODE" in
+	dive) add 6.7 "Leaf.PodAim 0.6 bird indive" ;;
+	close) add 6.7 "Leaf.PodAim 0.4 bird indive within10" ;;
+	late) add 6.7 "Leaf.PodFire birdlate indive" ;;
+	esac
+	shot 9 "$MODE-prompt"
+	shot 14 "$MODE-after"
 	add 30 "Leaf.PodInfo"
 	add 30.2 "Leaf.BirdInfo"
 	add 31 "Leaf.LineInfo"
@@ -112,12 +123,18 @@ gust)
 	T=26
 	;;
 shift)
-	PICK 3 0
-	add 6 "Leaf.Cycle"
-	add 8 "Leaf.PodInfo"
-	add 9 "Leaf.Cycle"
-	add 11 "Leaf.PodInfo"
-	T=14
+	# Worker 0 lays a line and walks home; worker 1 picks puffball 0, shifts to worker 0 (watched on its way home) and
+	# back: the pod stays with worker 1 throughout, then it fires (near) as usual.
+	add 2 "Leaf.TestLines 1 0.4 climb 7"
+	PICK 4.5 0
+	add 7 "Leaf.Cycle"
+	add 9 "Leaf.PodInfo"
+	add 9.2 "Leaf.PodPick"
+	add 10 "Leaf.Cycle"
+	add 12 "Leaf.PodInfo"
+	add 13 "Leaf.PodFire near"
+	add 15 "Leaf.PodInfo"
+	T=18
 	;;
 motes)
 	# The world cue with the pointer off (overseer, 28 Nov): two lines laid, the ant on a line route 15 and 30 m from

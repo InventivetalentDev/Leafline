@@ -388,7 +388,7 @@ void ABirdSystem::Advance(float Dt)
 			}
 		}
 		// The way in is checked again as the target moves (20 times a second): wood in it, and the bird breaks off.
-		if ((DiveSteps++ % 6) == 5)
+		if ((DiveSteps++ % 6) == 5 && !Tuning.bTestNoBreakOff)
 		{
 			// bCoverAtPass: the whole cover test against the bark where the target is now (it may have gone round to the
 			// underside); off, only the old corridor from its pass point.

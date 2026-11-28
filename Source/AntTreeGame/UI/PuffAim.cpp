@@ -62,8 +62,12 @@ void ALeaflineHUD::DrawPuffAim(const AAntPawn* Ant, float Scale)
 		if (!ToScreen(Pts[i], S)) continue;
 		const float K = 1.f - 0.5f * float(i) / Pts.Num();
 		const float H = Sz * K;
-		DrawRect(AimShade, S.X - H * 0.5f - 1.f, S.Y - H * 0.5f - 1.f, H + 2.f, H + 2.f);
-		DrawRect(AimDot * FLinearColor(1.f, 1.f, 1.f, K), S.X - H * 0.5f, S.Y - H * 0.5f, H, H);
+		// Icon_AimDot (Codex) when it is there; until then a plain square as its placeholder.
+		if (!DrawIcon(TEXT("Icon_AimDot"), S.X, S.Y, H * 2.f, AimDot * FLinearColor(1.f, 1.f, 1.f, K)))
+		{
+			DrawRect(AimShade, S.X - H * 0.5f - 1.f, S.Y - H * 0.5f - 1.f, H + 2.f, H + 2.f);
+			DrawRect(AimDot * FLinearColor(1.f, 1.f, 1.f, K), S.X - H * 0.5f, S.Y - H * 0.5f, H, H);
+		}
 	}
 	// The ring: round the bird (facing the camera) when the arc passes near it, else where the pod would burst, in the
 	// bark's plane (or facing the camera in the air).
@@ -86,6 +90,11 @@ void ALeaflineHUD::DrawPuffAim(const AAntPawn* Ant, float Scale)
 	if (U.SizeSquared() < 1e-4) U = FVector::CrossProduct(Axis, FVector::ForwardVector);
 	U.Normalize();
 	const FVector V = FVector::CrossProduct(Axis, U);
+	// Icon_AimRing (Codex) when it is there, sized to the ring's projected width; until then the line ring below.
+	{
+		FVector2D C, E;
+		if (ToScreen(Centre, C) && ToScreen(Centre + U * Radius, E) && DrawIcon(TEXT("Icon_AimRing"), C.X, C.Y, 2.f * FMath::Max(float(FVector2D::Distance(C, E)), 8.f), Color)) return;
+	}
 	constexpr int32 Segs = 32;
 	FVector2D Prev(0.f, 0.f);
 	bool bPrev = false;

@@ -241,6 +241,9 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodScale = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float LaunchVolume = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float AlarmVolume = 0.95f;
+	/** Tests only (the last-second shot): a dive never breaks off on its re-check of the way in, so it always reaches its
+	 *  pass. Off in play. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bTestNoBreakOff = false;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */

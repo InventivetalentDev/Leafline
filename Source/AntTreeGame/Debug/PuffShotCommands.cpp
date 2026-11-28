@@ -12,11 +12,13 @@
 #include "Tree/TreeField.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Containers/Ticker.h"
 
 namespace
 {
 	/** Leaf.PodFire ... wait: retries left (every 0.25 sim s until an arc reaches the bird). */
 	int32 GFireRetries = 0;
+	int32 GAimRetries = 0;
 	/** The bird's distance from the launch over the retries (m; the log says how near it came). */
 	float GWaitMin = 1e9f, GWaitMax = 0.f;
 
@@ -175,21 +177,49 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodAim(
 		TEXT("Leaf.PodAim"),
-		TEXT("Leaf.PodAim <seconds> [bird|birdnow]: hold the cut button for seconds (Leaf.Hold cut) with a pod in hand: the aim shows (arc, ring, time slowed, camera eased out) and the release fires along the camera, as a player does. bird: first turn the camera so the aim meets the bird (lead)."),
+		TEXT("Leaf.PodAim <seconds> [bird|birdnow] [indive] [within<M>]: hold the cut button for seconds (Leaf.Hold cut) with a pod in hand: the aim shows (arc, ring, time slowed, camera eased out) and the release fires along the camera, as a player does. bird: the camera follows the bird every frame through the hold so the aim meets it (lead; birdnow: where it is drawn), as a player tracking it. indive: wait until a dive has run 1 s; within<M>: also wait until the bird is within M metres of the ant (tries every 0.1 sim s, up to 60 s)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ABirdSystem* B = ShotBird(World);
 			AAntPawn* A = MyAnt(World);
 			if (!B || !A) return;
 			const float Seconds = Args.Num() > 0 ? FMath::Max(FCString::Atof(*Args[0]), 0.1f) : 2.f;
-			if (Args.Num() > 1)
+			const bool bTrack = Args.Num() > 1 && (Args[1].ToLower() == TEXT("bird") || Args[1].ToLower() == TEXT("birdnow"));
+			const bool bLead = Args.Num() > 1 && Args[1].ToLower() == TEXT("bird");
+			float Within = -1.f;
+			for (const FString& S : Args)
 			{
-				FVector Dir;
-				if (B->SolveShotAtBird(A, Args[1].ToLower() == TEXT("bird"), Dir)) AimCameraFor(World, B, Dir);
-				else UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: no arc reaches the bird; aiming where the camera looks"));
+				if (S.StartsWith(TEXT("within"))) Within = FCString::Atof(*S.Mid(6));
 			}
+			float Elapsed = 0.f, Warn = 0.f;
+			FVector BirdAt;
+			const bool bDiving = B->GetDiveClock(Elapsed, Warn);
+			const bool bHaveBird = B->GetBirdBody(BirdAt);
+			const float Dist = bHaveBird ? FVector::Dist(BirdAt, B->PodLaunchPos(A)) / 100.f : 1e9f;
+			const bool bWait = (Args.Contains(TEXT("indive")) && (!bDiving || Elapsed < 1.f)) || (Within > 0.f && Dist > Within);
+			if (bWait)
+			{
+				ALineSystem* L = ALineSystem::Get(World);
+				if (L && ++GAimRetries < 600) L->ScheduleAtSim(L->GetSimTime() + 0.1, FString(TEXT("Leaf.PodAim ")) + FString::Join(Args, TEXT(" ")));
+				else UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: the wait ran out (diving %d, the bird %.1f m away)"), bDiving ? 1 : 0, Dist);
+				return;
+			}
+			GAimRetries = 0;
 			LeafDebug::HoldCut = Seconds;
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: holding the cut button %.1f s (holds a pod %d)"), Seconds, B->HasPod(A) ? 1 : 0);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: holding the cut button %.1f s (holds a pod %d); the bird %s, %.1f m away%s"), Seconds, B->HasPod(A) ? 1 : 0,
+				bDiving ? *FString::Printf(TEXT("%.2f s into a %.2f s dive"), Elapsed, Warn) : TEXT("not diving"), Dist, bTrack ? TEXT("; the camera follows it") : TEXT(""));
+			if (!bTrack) return;
+			TWeakObjectPtr<UWorld> WeakWorld(World);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld, bLead](float)
+			{
+				UWorld* W = WeakWorld.Get();
+				ABirdSystem* Bd = W ? ABirdSystem::Get(W) : nullptr;
+				AAntPawn* Me = MyAnt(W);
+				if (!Bd || !Me || LeafDebug::HoldCut <= 0.f) return false;
+				FVector Dir;
+				if (Bd->SolveShotAtBird(Me, bLead, Dir)) AimCameraFor(W, Bd, Dir);
+				return true;
+			}));
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodTarget(

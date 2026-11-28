@@ -465,7 +465,7 @@ void ALeaflineHUD::DrawHUD()
 					UE_LOG(LogLeafline, Log, TEXT("Puffball hint shown (day %d, %d puffballs)"), D->GetDay(), Bird->NumPuffballs());
 				}
 				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
-				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grew on the branches near your trails. Pick one up and fire it at the bird.")
+				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grow near your trails. Pick one and fire it at the bird.")
 					: Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
 					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
@@ -484,7 +484,7 @@ void ALeaflineHUD::DrawHUD()
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
 				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
-				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grew on the branches near your trails. Pick one up and fire it at the bird.")
+				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grow near your trails. Pick one and fire it at the bird.")
 					: Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
 					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
@@ -2108,6 +2108,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
 		// A puffball within reach (N2): the cut button bursts it, carrying or not.
 		else if (bPuff && Bird->GetPickInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: pick up the puffball");
+		// The overseer (28 Nov): one pod in the colony; beside a second while another ant holds one, say so.
+		else if (bPuff && !Ant->IsCarrying() && Bird->GetPodCarrier() && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("One puffball at a time");
 		else if (!bPuff && Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
 		else if (bShiftBig)
 		{
