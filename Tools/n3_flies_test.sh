@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # N3 acceptance tests (docs/briefs/gameoff-new-features.md, "N3: Flies and guards").
-# Usage: Tools/n3_flies_test.sh <pester|firstday|shots|megajam> [label]
+# Usage: Tools/n3_flies_test.sh <pester|firstday|prompt|shots|megajam> [label]
 #   pester    tests 1 to 3 in one run (day 1, calm held 400 s, Leaf.FliesNow ignores the schedule):
 #             a swarm on trail 1, laden recruits (and the scouts walking home) drop their pieces; a held gust hides a
 #             swarm on trail 3 and laden recruits pass; a new colony with Guards 3 (Leaf.Give, Leaf.Buy 5 x3): guarded
@@ -11,6 +11,8 @@
 #             Leaf.Move again, tree 3: two swarms.
 #   shots     test 7: a test swarm (Leaf.FliesNow ant) about 2 m and 10 m from the camera on the trunk at four
 #             angles round it (some sunlit, some in shade), wind held calm, cues off, ScatterRadius 0.
+#   prompt    the flies' shift prompt (follow-up round): ignored, the piece is dropped; shifted to, the swarm scatters and the
+#             piece gets home; the time to spare is logged (Leaf.FliesPromptTest).
 #   megajam   test 6: D:/UnrealProjects/AntTreeGame/Saved/SaveGames/Megajam-day3.sav.orig (written by the
 #             megajam-submission package) loads, lists its upgrades (Guards at 0) and plays its next day.
 # Standalone game from this tree's editor binaries (ROOT, default this tree), save slot N3Test (megajam: N3Megajam),
@@ -20,7 +22,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
-MODE=${1:?usage: n3_flies_test.sh <pester|firstday|shots|megajam> [label]}
+MODE=${1:?usage: n3_flies_test.sh <pester|firstday|prompt|shots|megajam> [label]}
 LABEL=${2:-t}
 SLOT=N3Test-$MODE
 CMDS=""
@@ -89,12 +91,38 @@ firstday)
 	add 25 "Leaf.WindMap 0"
 	add 26 "Leaf.FliesGoto 2.5 0 aim"
 	shot 30 "tree2-near"
-	add 32 "Leaf.Move"
-	add 37 "Leaf.StartDay 1"
-	add 40 "Leaf.TestLines 3 0.6 climb 11"
-	add 43 "Leaf.FliesInfo trail"
-	shot 46 "tree3-two"
-	T=55
+	# R1: the flies row is on screen while the player cuts (the trail a cut is judged against may carry a swarm).
+	add 31 "Leaf.GoLeaf"
+	add 32 "Leaf.Hold cut 3"
+	shot 33.5 "tree2-cutting"
+	add 37 "Leaf.Move"
+	add 42 "Leaf.StartDay 1"
+	add 45 "Leaf.TestLines 3 0.6 climb 11"
+	add 48 "Leaf.FliesInfo trail"
+	shot 51 "tree3-two"
+	T=60
+	;;
+prompt)
+	# The flies' shift prompt on the first fly day (tree 2): a scout walks home through a swarm on its own trail.
+	# First ignored (its piece is dropped, as before), then on a new day shifted to with the cycle key a second after the
+	# prompt shows (the scout walks on, scatters the swarm, its piece gets home). Leaf.FliesPromptTest logs the time to spare.
+	CMDS="$FRESH,Leaf.Tune flies bGuards False,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.StartDay 1"
+	add 3 "Leaf.Move"
+	add 8 "Leaf.StartDay 1"
+	add 11 "Leaf.FliesPromptTest ignore"
+	add 12 "Leaf.TestLines 1 0.6 climb 7"
+	# A swarm put on the scout's way at once (Leaf.FliesNow skips the rule that keeps swarms out of a walking scout's
+	# warning horizon), as when a later scout heads home along a trail that already has one.
+	add 12.5 "Leaf.FliesNow 1"
+	add 14 "Leaf.FliesInfo trail"
+	add 100 "Leaf.FliesInfo"
+	add 102 "Leaf.StartDay 1"
+	add 105 "Leaf.FliesPromptTest shift"
+	add 106 "Leaf.TestLines 1 0.6 climb 7"
+	add 108 "Leaf.FliesInfo trail"
+	add 195 "Leaf.FliesInfo"
+	NAMES+=("prompt-ignore" "prompt-shift")
+	T=200
 	;;
 shots)
 	CMDS="$FRESH,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Tune wind StreakCount 0,Leaf.Cues 0,Leaf.StartDay 1"

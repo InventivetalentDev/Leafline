@@ -36,9 +36,13 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 FirstDaySwarms = 1;
 	/** Length of route a swarm sits over. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float StretchLength = 300.f;
-	/** A swarm's stretch lies at least this far along the route from the nest, and from the route's end (the patch). */
+	/** A swarm's stretch lies at least this far along the route from the nest, and from the route's end (the patch).
+	 *  15 m from the patch (overseer, 28 Nov): a scout sent home from the patch then gets the shift prompt's full warning. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromNest = 800.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromPatch = 800.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float MinFromPatch = 1500.f;
+	/** A line with no stretch MinFromPatch from the patch (a short trail) takes the stretch farthest from the patch that is
+	 *  at least this far from it (and MinFromNest from the nest); only a line with none gets no swarm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float FallbackMinFromPatch = 800.f;
 	/** Exposure is sampled every this far along the route when a stretch is chosen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float SampleSpacing = 50.f;
 	/** A stretch qualifies only if all its samples lie below this exposure (World/ExposureBands.h: 0.6 is the start of
@@ -60,6 +64,9 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float SatedSeconds = 0.f;
 	/** From the gust warning to the end of the fall the swarm is gone; it returns this long into the calm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float CalmReturnSeconds = 1.5f;
+	/** The shift prompt (P1's, bShiftToReturning): shown while a laden scout walking home on its own will reach a swarm
+	 *  on its way within this long (its speed along the route it follows); the cycle key shifts to it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") float PromptSeconds = 8.f;
 
 	/** Specks per swarm (the visual stream picks a number in this range). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") int32 SpecksMin = 7;
@@ -163,6 +170,12 @@ public:
 	bool AreGuardsOn() const { return Tuning.bFlies && Tuning.bGuards; }
 	/** Guards: is this recruit trip guarded (0-based count of recruit departures today), at the colony's Guards level. */
 	bool IsRecruitTripGuarded(int32 TripCount) const;
+	/** The shift prompt: the laden scout walking home on its own (not controlled, not guarded) that reaches a present,
+	 *  visible swarm on its route soonest, within PromptSeconds; INDEX_NONE if none. Read-only (HUD, cycle key, log).
+	 *  OutSeconds: the estimated time until it is inside. ADayDirector::GetFliesPromptWorker lets the bird's prompt win. */
+	int32 GetPromptWorker(float* OutSeconds = nullptr) const;
+	/** Distance from P to the nearest swarm's stretch, present or scattered (tests); a large number with none. */
+	double DistToNearestStretch(const FVector& P) const;
 	/** Guards: scouts' pieces are guarded from level 1. */
 	bool AreScoutPiecesGuarded() const;
 
@@ -190,6 +203,8 @@ private:
 		int32 Serial = 0;              // bumped on every placement (the look starts afresh)
 		int32 ScatterSerial = 0;
 		bool bFixed = false;           // placed by Leaf.FliesNow ant: on no trail, never moves with one
+		bool bScatterLatched = false;  // the player's ant came within ScatterRadius on a frame (Tick); scattered at the next step
+		TWeakObjectPtr<const AAntPawn> ScatterBy;
 		// Visible (real time).
 		float VisAlpha = 0.f;
 		float VisScatter = -1.f;       // >= 0: seconds since the visible scatter began
@@ -208,6 +223,7 @@ private:
 		int32 Line = INDEX_NONE;
 		int32 From = 0, To = 0;
 		float Exposure = 1.f;
+		bool bFallback = false; // no stretch MinFromPatch from the patch: the one farthest from it (FallbackMinFromPatch)
 	};
 
 	bool InSimPhase() const;
@@ -216,8 +232,17 @@ private:
 	bool FindStretch(int32 Line, int32 SkipSlot, bool bPreferFreeLines, FStretchPick& Out) const;
 	bool FindStretchOnLine(int32 Line, int32 SkipSlot, FStretchPick& Out) const;
 	/** The stretch rule on any route (nest first): the lowest mean exposure window under MaxExposure, MinFromNest and
-	 *  MinFromPatch from its ends, above MinHeight, away from other swarms. Out.Line is left as it is. */
-	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	 *  MinPatch (default MinFromPatch) from its ends, above MinHeight, away from other swarms and out of a walking scout's
+	 *  warning horizon. bFarthestFromPatch: the qualifying window farthest from the patch instead of the least exposed.
+	 *  bRulesOnly: ignore other swarms and scouts (the line check). Out.Line is left as it is. */
+	bool FindStretchOnRoute(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out, float MinPatch = -1.f,
+		bool bFarthestFromPatch = false, bool bRulesOnly = false) const;
+	/** FindStretchOnRoute, and with no stretch MinFromPatch from the patch the fallback (FallbackMinFromPatch, farthest
+	 *  from the patch; Out.bFallback). */
+	bool FindStretchWithFallback(const TArray<FTrailPoint>& Route, int32 SkipSlot, FStretchPick& Out) const;
+	/** Logs, for a line laid on a fly day, whether its route has a stretch 15 m (MinFromPatch) and 12 m from the patch,
+	 *  needs the fallback, or has none (Tools/n3_line_check.py counts them). */
+	void LogLineCheck(int32 LineIdx) const;
 	/** A line still in use: pieces left, a recruit out on it (walking out, cutting or coming home), or the scout's piece
 	 *  on its way home. A swarm leaves a line only when this ends ("its trail ran dry"). */
 	bool IsLineBusy(int32 Line) const;
@@ -225,7 +250,7 @@ private:
 	int32 BusiestLiveLine(int32 SkipSlot) const;
 	void Place(int32 Slot, const FStretchPick& Pick, const TCHAR* Why);
 	/** Waiting slots try to find a stretch (start of a shift, or a re-form). */
-	void TryPlaceWaiting(const TCHAR* Why);
+	void TryPlaceWaiting(const TCHAR* Why, bool bQuiet = false);
 	void ReForm(int32 Slot, const TCHAR* Why);
 	void Scatter(int32 Slot, const AAntPawn* By);
 	void Clear(int32 Slot);
@@ -234,6 +259,20 @@ private:
 	void GatherLaden(TArray<AAntPawn*>& Out) const;
 	bool IsGuarded(const AAntPawn* Ant) const;
 	double DistToStretch(const FSwarm& S, const FVector& P) const;
+	/** DistToStretch over the parts of the stretch whose bark faces the way N does (within 90 degrees): an ant on the other
+	 *  face of a thin limb is not inside a swarm on this face. */
+	double DistToStretchFacing(const FSwarm& S, const FVector& P, const FVector& N) const;
+	/** The player's own ant: the one the player holds during a shift (also while it walks on by itself after a shift,
+	 *  P1's watched ant). In the harvest no ant is the player's. */
+	bool IsPlayersAnt(const AAntPawn* Ant) const;
+	/** Frame side of the scatter (Tick): the path the player's ant moved since the last frame is tested against each
+	 *  present swarm, and a touch is latched for the next fixed step, so the outcome does not depend on the frame rate. */
+	void LatchScatter();
+	/** The route ahead of each laden, unguarded scout walking home on its own, as far as it gets in PromptSeconds: a swarm
+	 *  does not settle there, so the shift prompt always gets its full warning (empty without bShiftToReturning). */
+	void GatherPromptHorizons(TArray<FTrailPoint>& Out) const;
+	/** Seconds until this ant, following its route, is inside a present swarm (0 if it is), or < 0 if not within Horizon. */
+	float SecondsToSwarm(const AAntPawn* Ant, float Horizon) const;
 	FString Describe(const AAntPawn* Ant) const;
 	void DoRequest();
 	void LogDaySummary();
@@ -254,7 +293,8 @@ private:
 	// Sim.
 	FRandomStream Rand;
 	TArray<FSwarm> Swarms;
-	TMap<TWeakObjectPtr<AAntPawn>, float> Dwell;
+	/** Time inside each swarm (ant, swarm slot): every swarm keeps its own timer. */
+	TMap<TPair<TWeakObjectPtr<AAntPawn>, int32>, float> Dwell;
 	/** Laden ants already logged passing a swarm the current gust hides. */
 	TSet<TWeakObjectPtr<AAntPawn>> HiddenSeen;
 	double Clock = 0.0;
@@ -265,6 +305,16 @@ private:
 	bool bHintDay = false;
 	int32 SwarmsToday = 0;
 	int32 LastShifts = 0;
+	/** Lines laid today when the schedule last looked (a new line is a chance to settle, besides a shift start). */
+	int32 LastLineCount = 0;
+	/** A stretch was passed over because a laden scout walking home would reach it within PromptSeconds: look again soon. */
+	mutable bool bPromptBlocked = false;
+	/** Leaf.FliesNow: a test placement ignores the prompt horizon (GatherPromptHorizons). */
+	bool bIgnorePromptHorizon = false;
+	double NextBlockedRetry = 0.0;
+	/** LatchScatter: the player's ant and where it was on the last frame. */
+	TWeakObjectPtr<const AAntPawn> LastMine;
+	FVector LastMinePos = FVector::ZeroVector;
 	bool bWasHidden = false;
 	int32 Placements = 0;
 	int32 Scatters = 0;

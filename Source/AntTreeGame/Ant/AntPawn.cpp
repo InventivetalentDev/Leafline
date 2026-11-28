@@ -1525,6 +1525,8 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 		const bool bHadPiece = IsCarrying();
 		UE_LOG(LogLeafline, Log, TEXT("%s: pestered by flies, lets its piece go (fragment %.1f, state %s); it walks on home"),
 			*GetName(), CarriedMass, *UEnum::GetValueAsString(Movement->GetState()));
+		// Cleared first (ClearFragment hides the mesh), then the piece is shown again for its tumble, as a blow-off does.
+		ClearFragment();
 		if (bHadPiece && FragmentMesh)
 		{
 			// The piece slips from the jaws and tumbles down past the bark.
@@ -1537,7 +1539,6 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 			if (FlutterSpinAxis.IsNearlyZero()) FlutterSpinAxis = FVector::ForwardVector;
 			FlutterTime = 0.f;
 		}
-		ClearFragment();
 		FliesShakeTime = 0.f;
 		if (bRecruit)
 		{
