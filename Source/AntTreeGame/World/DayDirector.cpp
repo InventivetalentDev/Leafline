@@ -30,6 +30,12 @@ namespace
 	{
 		return A ? Cast<ULeaflineGameInstance>(A->GetGameInstance()) : nullptr;
 	}
+
+	/** Leaf.FrameLog 1: where the send-home's work (the walk home and the line, short routes included) lands in frames. */
+	int32 GFrameLogOn = 0;
+	FAutoConsoleVariableRef CVarFrameLog(TEXT("Leaf.FrameLog"), GFrameLogOn,
+		TEXT("Leaf.FrameLog 0|1: logs every frame over 25 ms (with the hand-off's time left, if one is pending), the send-home's own work in ms and its frame, and the frame the next worker takes control in."));
+	double GFrameLogSendAt = -1.0;
 }
 
 ADayDirector::ADayDirector()
@@ -504,6 +510,11 @@ void ADayDirector::PossessNext()
 		if (ShiftsStarted > 1) LeafSound::Play(this, TEXT("shift_whoosh"), 0.5f);
 		if (PC) PC->Possess(Ant);
 		UE_LOG(LogLeafline, Log, TEXT("Shift %d of %d: worker %d leaves the nest"), ShiftsStarted, Roster.Num(), i);
+		if (GFrameLogOn)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("FrameLog: worker %d takes control in frame %llu (%.2f s after the last send-home)"), i,
+				(unsigned long long)GFrameCounter, GFrameLogSendAt > 0.0 ? FPlatformTime::Seconds() - GFrameLogSendAt : -1.0);
+		}
 		return;
 	}
 	// A worker left standing when the player switched away must not be forgotten.
@@ -556,12 +567,19 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 		}
 	}
 	Roster[i].State = EWorkerState::Returning;
+	const double WorkT0 = FPlatformTime::Seconds();
 	Ant->StartReturn();
 	if (Lines)
 	{
 		if (Ant->IsCarrying()) Lines->AddLine(Ant, false);
 		// From now on it walks on the fixed sim clock, like the recruits: the harvest then runs the same at any speed.
 		Lines->AddDrivenAnt(Ant);
+	}
+	if (GFrameLogOn)
+	{
+		GFrameLogSendAt = FPlatformTime::Seconds();
+		UE_LOG(LogLeafline, Log, TEXT("FrameLog: send-home of worker %d: its work (walk home and line) took %.1f ms in frame %llu; the hand-off follows in 1.4 s"),
+			i, (GFrameLogSendAt - WorkT0) * 1000.0, (unsigned long long)GFrameCounter);
 	}
 	LeafSound::Play(this, TEXT("send_home"), 0.6f);
 	if (Roster[i].bTakenOver)
@@ -1292,6 +1310,12 @@ bool ADayDirector::IsNearNest(const FVector& P) const
 void ADayDirector::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (GFrameLogOn && DeltaTime > 0.025f)
+	{
+		// DeltaTime is the frame that just ended (the one before this tick's frame).
+		UE_LOG(LogLeafline, Log, TEXT("FrameLog: frame %llu took %.1f ms%s"), (unsigned long long)(GFrameCounter - 1), DeltaTime * 1000.0,
+			PendingPossess > 0.f ? *FString::Printf(TEXT(" (hand-off pending, %.2f s left)"), PendingPossess) : TEXT(""));
+	}
 	// Short routes off (also when switched mid-day): the lines' route trails are left out of rides and old-rule routes.
 	if (Trails) Trails->SetRouteTrails(bShortLinesToday);
 	if (PendingPossess > 0.f)
