@@ -27,5 +27,6 @@ tint on light.
 | `Icon_Ring.pngraw` | open ring for the bird's “this branch” status, with a transparent centre for the bird |
 | `Icon_BirdAway.pngraw` | the bird in an upward wingbeat as it flies away |
 | `Icon_Shift.pngraw` | two ants linked by a curved arrow for the worker shift prompt |
+| `Icon_Shift_Small.pngraw` | chunkier ants and a bolder curved arrow for the worker shift prompt at 18–24 px ([preview](shift-small-preview.png)) |
 
 `Tools/ui_icons.py` still makes the original procedural icons and would overwrite these if run.
