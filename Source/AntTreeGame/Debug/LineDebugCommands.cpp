@@ -1097,7 +1097,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRouteAfterAll(
 		TEXT("Leaf.RouteAfterAll"),
-		TEXT("Leaf.RouteAfterAll: R1 shots and checks. Marks the newest line whose scout is still carrying its piece home as committed worse than its arc showed, so the send-home line shows \"Trail N: too big for this trail after all\" in the view the player has."),
+		TEXT("Leaf.RouteAfterAll: R1 shots and checks. Marks the newest line whose scout is still carrying its piece home as committed worse than its arc showed, so the send-home line shows \"Too big for the <colour> trail after all\" in the view the player has."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALineSystem* LS = ALineSystem::Get(World);

@@ -1,0 +1,35 @@
+# Trail colour names (28 Nov), the harvest's views and the recap with several trails, at 1280x720: three small-piece
+# test lines (more pieces per line, so the lines stay live), the harvest at x1 while the recruits are out, every view in turn.
+# ROOT=<tree> Tools/floorfar_shots.sh <label> Tools/floorfar_plans/trail_names_harvest.txt "-ResX=1280 -ResY=720"
+0|r.SetRes 1280x720w
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.Recruits 1
+0|Leaf.Pool 6
+0|Leaf.StartDay 2 7
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+0|Leaf.Tune line HarvestSpeed 1
+8|Leaf.TestLines 3 0.2 any 7
+12|SHOT lines
+14|Leaf.Harvest
+17|SHOT harvest-0
+18|Leaf.Cycle
+20|SHOT harvest-1
+21|Leaf.Cycle
+23|SHOT harvest-2
+24|Leaf.Cycle
+26|SHOT harvest-3
+27|Leaf.Cycle
+29|SHOT harvest-4
+30|Leaf.Cycle
+32|SHOT harvest-5
+33|Leaf.Cycle
+35|SHOT harvest-6
+36|Leaf.Cycle
+38|SHOT harvest-7
+39|Leaf.SkipHarvest
+47|SHOT recap
+48|Leaf.QuitAfter 1
