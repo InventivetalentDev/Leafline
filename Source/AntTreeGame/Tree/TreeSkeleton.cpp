@@ -671,6 +671,52 @@ namespace
 	}
 }
 
+namespace
+{
+	/**
+	 * L1 crown top (FTreeParams::bCrownTop): a leader continuing the trunk out of its tip and a ring of short upward boughs
+	 * from the trunk's top part, all with twigs. Its own random stream; appended after every other branch.
+	 */
+	void GrowCrownTop(FTreeSkeleton& Out, const FTreeParams& P, int32 Seed, int32 BoughsBefore, int32 TwigsBefore)
+	{
+		if (Out.Branches.Num() == 0 || Out.Branches[0].Samples.Num() < 2) return;
+		FGrower G(Out, P, (int32)((uint32)Seed * 2654435761u + 977u));
+		TArray<int32> Tops;
+		// The leader: from just under the tip, along the trunk's last tangent, at the trunk's radius there, so its tube swallows
+		// the tip's rounded cap. Not tested against other wood (it starts inside the trunk); it wanders a little and bends up.
+		{
+			const float T0 = 0.995f;
+			float R0;
+			FVector Tan;
+			const FVector Base = TreeSkeleton::SampleAt(Out.Branches[0], T0, &R0, &Tan);
+			const float Len = P.CrownLeaderLength * G.R.FRandRange(0.85f, 1.15f);
+			const int32 Idx = G.GrowBranch(2, 0, T0, Base, Tan, Len, R0 * 0.95f, P.TwigTipRadius, 0.05f, 0.1f, false, R0);
+			if (Idx != INDEX_NONE) Tops.Add(Idx);
+		}
+		// The ring: boughs from the top 8% of the trunk (above the last limbs), 25 to 45 degrees off the trunk.
+		const int32 N = FMath::Max(P.CrownTopBoughs, 0);
+		const float AzOffset = G.R.FRandRange(0.f, 2.f * PI);
+		for (int32 j = 0; j < N; ++j)
+		{
+			const float F = (j + 0.5f) / FMath::Max(N, 1);
+			const float T = FMath::Lerp(0.92f, 0.985f, F) + G.R.FRandRange(-0.01f, 0.01f);
+			float ParentR;
+			FVector Tan;
+			const FVector Base = TreeSkeleton::SampleAt(Out.Branches[0], T, &ParentR, &Tan);
+			const float Az = AzOffset + j * GoldenAngle + G.R.FRandRange(-0.3f, 0.3f);
+			const FVector Dir = G.ChildDir(Tan, Az, FMath::DegreesToRadians(G.R.FRandRange(25.f, 45.f)));
+			const float Len = FMath::Lerp(1400.f, 800.f, F) * G.R.FRandRange(0.85f, 1.15f);
+			const float BaseR = FMath::Clamp(ParentR * P.BoughRadiusRatio, 15.f, 60.f);
+			const int32 Idx = G.GrowBranch(2, 0, T, Base, Dir, Len, BaseR, P.BoughTipRadius, 0.16f, P.Gravitropism * 0.7f, true, ParentR);
+			if (Idx != INDEX_NONE) Tops.Add(Idx);
+		}
+		TArray<int32> TopTwigs;
+		G.GrowChildren(Tops, 3, TopTwigs);
+		UE_LOG(LogLeafline, Log, TEXT("TreeSkeleton: crown top: %d branches (leader and ring boughs of %d), %d twigs (the tree had %d boughs, %d twigs)"),
+			Tops.Num(), N, TopTwigs.Num(), BoughsBefore, TwigsBefore);
+	}
+}
+
 void TreeSkeleton::Grow(FTreeSkeleton& Out, const FTreeParams& Params, int32 Seed)
 {
 	const double StartTime = FPlatformTime::Seconds();
@@ -685,6 +731,7 @@ void TreeSkeleton::Grow(FTreeSkeleton& Out, const FTreeParams& Params, int32 See
 	G.GrowLimbs(Limbs);
 	G.GrowChildren(Limbs, 2, Boughs);
 	G.GrowChildren(Boughs, 3, Twigs);
+	if (Params.bCrownTop) GrowCrownTop(Out, Params, Seed, Boughs.Num(), Twigs.Num());
 	ShortenStubs(Out);
 	FinishRadii(Out, Params);
 	FinishFillets(Out, Params);

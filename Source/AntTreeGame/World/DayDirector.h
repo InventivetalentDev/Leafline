@@ -37,6 +37,11 @@ struct FLookTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") float ShaftBloomThreshold = 4.f;
 	/** How strongly the sun lights the volumetric fog (light shafts through the leaves). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") float SunVolumetricScattering = 3.f;
+	/** L1 shots: the sun's place in the day, 0 morning, 0.5 noon, 1 evening, held whatever the shift; below 0 (the
+	 *  default) the sun follows the shifts as in play. For repeatable before/after shots only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") float SunTimeOverride = -1.f;
+	/** L1: the grove's distant trunks and crowns cast shadows like the colony's tree (off: they cast none, as before). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun") bool bGroveShadows = false;
 
 	/** 3 since the look pass (13 Nov, was 1), with the cool tint below: shadowed bark gets a visible cool fill. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sky") float SkyLightIntensity = 3.f;

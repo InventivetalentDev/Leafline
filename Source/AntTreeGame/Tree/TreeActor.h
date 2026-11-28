@@ -166,6 +166,9 @@ public:
 	/** Branch collars (Leaf.Collars): overrides FTreeParams::bBranchCollars for every tree grown from now on. */
 	static void SetBranchCollarsOverride(bool bOn);
 	static bool AreBranchCollarsOn(const FTreeParams& P);
+	/** L1 crown top (Leaf.CrownTop): overrides FTreeParams::bCrownTop for every tree grown from now on. */
+	static void SetCrownTopOverride(bool bOn);
+	static bool IsCrownTopOn(const FTreeParams& P);
 	/** Roots' bark taper (Leaf.RootBark): overrides FTreeParams::RootBarkTaper for every tree grown from now on (< 0: the params decide). */
 	static void SetRootBarkTaperOverride(float Taper);
 	static float GetRootBarkTaper(const FTreeParams& P);
@@ -204,6 +207,8 @@ public:
 	/** Tests (Leaf.KnotOnRoute): adds a knot at P on the bark, its long axis along Along, with its dent if dents are on;
 	 *  gone at the next placement. Returns its index (knots are kept lowest first) or INDEX_NONE. */
 	int32 DebugAddKnot(const FVector& P, const FVector& Along);
+	/** L1: whether the grove's trunks and crowns cast shadows (FLookTuning::bGroveShadows). */
+	void SetGroveShadows(bool bOn);
 
 private:
 	/** Knots from the tree seed (own random stream) against the walking field; empty when knots are off. */
@@ -298,6 +303,7 @@ private:
 	/** With fillets in the walking field: the field without them, which the leaves are placed against. Empty otherwise. */
 	FTreeField PlainField;
 	int32 ShapeVersion = 0;
+	bool bGroveCastShadows = false;
 	FLeafSet Leaves;
 	FLeafSet GroveLeaves;
 
