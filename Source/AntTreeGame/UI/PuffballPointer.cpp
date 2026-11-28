@@ -30,6 +30,25 @@ namespace
 	int32 GPointerOnScreen = -1;
 }
 
+namespace
+{
+	/** U1 round 2 (Codex's review): a dark disc behind a pointer's icon, so the cream icon stands out on pale bark. */
+	void DrawBackingDisc(UCanvas* Canvas, float CX, float CY, float R, float Alpha)
+	{
+		if (!Canvas || Alpha <= 0.f) return;
+		const int32 N = 24;
+		for (int32 k = 0; k < N; ++k)
+		{
+			const float A0 = 2.f * PI * k / N, A1 = 2.f * PI * (k + 1) / N;
+			FCanvasTriangleItem Tri(FVector2D(CX, CY), FVector2D(CX + R * FMath::Cos(A0), CY + R * FMath::Sin(A0)),
+				FVector2D(CX + R * FMath::Cos(A1), CY + R * FMath::Sin(A1)), Canvas->DefaultTexture->GetResource());
+			Tri.SetColor(FLinearColor(0.02f, 0.03f, 0.025f, 0.6f * Alpha));
+			Tri.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Tri);
+		}
+	}
+}
+
 bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen, bool bForceEdge)
 {
 	const APlayerController* PC = GetOwningPlayerController();
@@ -62,6 +81,7 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 		// On the target: the icon just below it (the motes rise above it), the distance beside; fainter when near.
 		const float A = bNoLabel ? Color.A : Color.A * FMath::Lerp(0.55f, 1.f, FMath::Clamp((DistanceCm - 150.f) / 300.f, 0.f, 1.f));
 		const float CY = bNoLabel ? P.Y - 0.6f * Icon : P.Y + 0.9f * Icon + Slot * (Icon + 6.f * Scale);
+		DrawBackingDisc(Canvas, P.X, CY, 0.62f * Icon, A);
 		if (!DrawIcon(IconName, P.X, CY, Icon, FLinearColor(Color.R, Color.G, Color.B, A)))
 		{
 			DrawRect(FLinearColor(Color.R, Color.G, Color.B, A), P.X - 0.3f * Icon, CY - 0.3f * Icon, 0.6f * Icon, 0.6f * Icon);
@@ -83,6 +103,7 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 		// Slots stack along the edge, toward the screen centre.
 		const FVector2D Along = FMath::Abs(Dir.X) * HY > FMath::Abs(Dir.Y) * HX ? FVector2D(0.f, P.Y > C.Y ? -1.f : 1.f) : FVector2D(P.X > C.X ? -1.f : 1.f, 0.f);
 		P += Along * (Slot * (Icon + 26.f * Scale));
+		DrawBackingDisc(Canvas, P.X, P.Y, 0.62f * Icon, Color.A);
 		if (!DrawIcon(IconName, P.X, P.Y, Icon, Color))
 		{
 			DrawRect(Color, P.X - 0.3f * Icon, P.Y - 0.3f * Icon, 0.6f * Icon, 0.6f * Icon);

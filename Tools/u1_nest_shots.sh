@@ -25,9 +25,20 @@ for tree in 1 2 3; do
 		add $t "Leaf.Bird 0"; t=$((t + 1))
 	fi
 	add $t "Leaf.TestLines 2 0.4 any"; t=$((t + 12))
-	for h in 20 10 5; do
+	if [ "${FOOT:-0}" = 1 ]; then
+		# On the ground at the trunk's foot, 0/90/180/270 degrees round from the nest's side, facing round toward the nest.
 		for deg in 0 90 180 270; do
-			add $t "Leaf.WindSpot $deg $((h * 100))"
+			add $t "Leaf.NestFoot $deg ${OUT:-150} ${PITCH:-10}"
+			[ "${LADEN:-0}" = 1 ] && add $t "Leaf.Carry 0.4"
+			add $((t + 2)) "HighResShot ${RX}x${RY}"
+			NAMES+=("t$tree-foot-$deg")
+			t=$((t + 3))
+		done
+		continue
+	fi
+	for h in ${HEIGHTS:-20 10 5}; do
+		for deg in 0 90 180 270; do
+			add $t "Leaf.WindSpot $deg $(awk "BEGIN{print int($h*100)}")"
 			[ "${LADEN:-0}" = 1 ] && add $t "Leaf.Carry 0.4"
 			add "$t.6" "Leaf.Aim down $PITCH"
 			add $((t + 2)) "HighResShot ${RX}x${RY}"
@@ -51,7 +62,7 @@ for try in 1 2 3 4 5; do
 done
 F=$ROOT/Saved/Logs/$LOG
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
-grep -a "LogLeafline" "$F" | grep -a -E "Day [0-9]+ starts|Line [0-9]+ laid|WindSpot|Nest pointer|Leaf.Move|Nest growth" | sed 's/^.*LogLeafline: //' | cut -c1-220 | head -80
+grep -a "LogLeafline" "$F" | grep -a -E "Day [0-9]+ starts|Line [0-9]+ laid|WindSpot|NestFoot|Nest pointer|Nest file|Leaf.Move|Nest growth" | sed 's/^.*LogLeafline: //' | cut -c1-220 | head -80
 n=0
 for f in $(find "$SHOTDIR" -maxdepth 1 \( -name 'HighresScreenshot*.png' -o -name 'ScreenShot*.png' \) -newer "$MARK" | sort); do
 	name=${NAMES[$n]:-extra$n}

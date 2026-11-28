@@ -281,10 +281,20 @@ void ALeaflineHUD::DrawBuildLine(const AAntPawn* Ant, const ADayDirector* D, flo
 	DrawCrisp(Canvas, Line, FLinearColor(1.f, 1.f, 1.f, 0.4f), 12.f * Scale, Canvas->ClipY - 26.f * Scale, Font, SecondaryText(Scale) * 0.75f);
 }
 
+namespace
+{
+	/** U1 round 2: the bottom prompt line's text this frame and last frame (the wind panel draws before the prompt). */
+	FString GPromptThisFrame, GPromptLastFrame;
+	/** U1 round 2: panel icons are never drawn under 24 screen px (FDayTuning::bLeanPanels). */
+	float PanelIconSize(float DesignPx, float Scale, bool bFloor) { return bFloor ? FMath::Max(DesignPx * Scale, 24.f) : DesignPx * Scale; }
+}
+
 void ALeaflineHUD::DrawHUD()
 {
 	MenuHits.Reset();
 	LeafHudLog::BeginFrame();
+	GPromptLastFrame = GPromptThisFrame;
+	GPromptThisFrame.Reset();
 	if (bHideAll || !Canvas) return;
 	Super::DrawHUD();
 
@@ -642,8 +652,27 @@ void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y
 	}
 	if (!bShow) return;
 	LeafHudLog::Note(TEXT("shift-tag"), TEXT("{Cycle} shift"));
+	UFont* Font = GEngine->GetMediumFont();
+	if (D->Tuning.bLeanPanels)
+	{
+		// U1 round 2: Codex's shift mark (two ants and a curved arrow) between the key and the word; under 24 screen px the
+		// chunkier Icon_Shift_Small. The gap in the text is spaces as wide as the mark.
+		// As tall as the key's glyph beside it (about 19 px at 720p, 28 at 1080p).
+		const float Mark = float(MeasureText(TEXT("{Cycle}"), Font, SecondaryText(Scale)).Y);
+		const FString Prefix = TEXT("{Cycle} ");
+		const float SpaceW = FMath::Max(float(MeasureText(TEXT("a a"), Font, SecondaryText(Scale)).X - MeasureText(TEXT("aa"), Font, SecondaryText(Scale)).X), 1.f);
+		const int32 Spaces = FMath::CeilToInt((Mark + 6.f * Scale) / SpaceW);
+		const FString Text = Prefix + FString::ChrN(Spaces, TEXT(' ')) + TEXT("shift");
+		const float TW = MeasureText(Text, Font, SecondaryText(Scale)).X;
+		const float CX = PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW;
+		DrawTextPanel(Text, CX, Y, TextColor, SecondaryText(Scale), Scale);
+		const float MarkX = CX - 0.5f * TW + MeasureText(Prefix, Font, SecondaryText(Scale)).X + 0.5f * Spaces * SpaceW;
+		const float MarkY = Y + 0.5f * MeasureText(Text, Font, SecondaryText(Scale)).Y;
+		DrawIcon(Mark < 24.f ? TEXT("Icon_Shift_Small") : TEXT("Icon_Shift"), MarkX, MarkY, Mark, TextColor);
+		return;
+	}
 	const FString Text = TEXT("{Cycle}  shift");
-	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
+	const float TW = MeasureText(Text, Font, SecondaryText(Scale)).X;
 	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
 }
 
@@ -768,6 +797,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	// runs its 9 s, so it can last into the easing).
 	const TCHAR* KnotText = bWarn ? TEXT("Gust coming: step into the knot. Nothing can reach an ant in there.")
 		: TEXT("Gust: step into the knot. Nothing can reach an ant in there.");
+	// Round 2 (bLeanPanels): the ant is already in the knot (sampled with the panel's exposure): nothing to say. It stays due.
+	const bool bInKnot = D && D->Tuning.bLeanPanels && bKnotShown;
 	if (D && D->Tuning.bHintQueue)
 	{
 		// The queue: due as a warning starts with a knot within 8 m (whatever else shows), danger, while the warning or the
@@ -793,7 +824,7 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 			if (!LeafHintQueue::HasShown(TEXT("knot"))) UE_LOG(LogLeafline, Log, TEXT("Queue: knot dropped unshown (the gust is over)"));
 			return false;
 		}
-		if (!LeafHintQueue::Offer(TEXT("knot"), LeafHintQueue::EKind::Danger, 9.f)) return false;
+		if (bInKnot || !LeafHintQueue::Offer(TEXT("knot"), LeafHintQueue::EKind::Danger, 9.f)) return false;
 		if (!GKnotHintShown)
 		{
 			GKnotHintShown = true;
@@ -819,7 +850,7 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 		}
 	}
 	bKnotHintWarnSeen = bWarn;
-	if (bBlocked || Now >= KnotHintUntil) return false;
+	if (bBlocked || bInKnot || Now >= KnotHintUntil) return false;
 	LeafHudLog::Note(TEXT("knot"), KnotText);
 	DrawTextPanel(KnotText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 		SecondaryText(Scale), Scale, 0.75f, 700.f);
@@ -1913,11 +1944,30 @@ void ALeaflineHUD::DrawLineRows(const ADayDirector* D, const ALineSystem* Lines,
 	UFont* Font = GEngine->GetMediumFont();
 	const float X = (Style.Edge + Style.Padding) * Scale;
 	float Y = 232.f * Scale;
-	const float RowH = 64.f * Scale, W = 440.f * Scale;
+	const bool bLeanRows = D->Tuning.bLeanPanels;
+	const float RowDesign = bLeanRows ? Style.Row + 4.f : 64.f;
+	const float RowH = RowDesign * Scale, W = 440.f * Scale;
 	const bool bIdle = D->GetPhase() == EDayPhase::Shift && Lines->IsActive() && Lines->NumIdle() > 0;
-	DrawPanel(X, Y, W, (Lines->GetLines().Num() * 64.f - Style.Gap + (bIdle ? Style.Row : 0.f)) * Scale, Scale);
+	DrawPanel(X, Y, W, (Lines->GetLines().Num() * RowDesign - (bLeanRows ? 4.f + Style.Row - Style.SecondaryHeight : Style.Gap) + (bIdle ? Style.Row : 0.f)) * Scale, Scale);
 	for (const FColonyLine& L : Lines->GetLines())
 	{
+		if (bLeanRows)
+		{
+			// Round 2: the swatch says which trail (its colour on the bark), the bar what is left; no "Trail N", no "N pieces
+			// left" (said twice). Home and Lost stay.
+			const float Dim = L.IsLive() ? 1.f : 0.7f;
+			const FLinearColor Text(TextColor.R, TextColor.G, TextColor.B, Dim);
+			const float Sw = 16.f * Scale, MidY = Y + 0.5f * Style.SecondaryHeight * Scale;
+			DrawTrailSwatch(Lines->GetLineColor(L.Number, 0.f), X, MidY, Scale, Dim);
+			const float BX = X + Sw + 10.f * Scale, BW = 120.f * Scale, BH = Style.Bar * Scale;
+			DrawRect(Style.Track, BX, MidY - 0.5f * BH, BW, BH);
+			DrawRect(FLinearColor(Style.Leaf.R, Style.Leaf.G, Style.Leaf.B, Dim), BX, MidY - 0.5f * BH, BW * L.Fullness(), BH);
+			DrawTrackOutline(BX, MidY - 0.5f * BH, BW, BH, Scale, Dim);
+			DrawTextAt(FString::Printf(TEXT("Home %d   Lost %d"), L.PiecesHome, L.PiecesLost), BX + BW + 16.f * Scale, Y,
+				L.PiecesLost > 0 ? FLinearColor(StaminaLockedColor.R, StaminaLockedColor.G, StaminaLockedColor.B, Dim) : Text, SecondaryText(Scale), Font);
+			Y += RowH;
+			continue;
+		}
 		const float Dim = L.IsLive() ? 1.f : 0.7f;
 		const FLinearColor Text(TextColor.R, TextColor.G, TextColor.B, Dim);
 		const FLinearColor LC = Lines->GetLineColor(L.Number, 0.3f); // the line's own colour, as on its trail
@@ -2171,6 +2221,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString::Printf(TEXT("The day is over. Everyone is home: %d workers were blown off and walked back empty-handed"), Fell);
 	}
 	if (Prompt.IsEmpty()) return;
+	GPromptThisFrame = Prompt;
 	GShiftBigDrawn = bBigPrompt && bBigPromptShift;
 	LeafHudLog::Note(bBigPrompt ? (bBigPromptShift ? TEXT("big-shift") : TEXT("big-ride")) : TEXT("prompt"), Prompt);
 	if (bBigPrompt)
@@ -3009,7 +3060,10 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 	const float GW = 260.f * Scale, GH = Style.Bar * Scale;
 	const float GX = Canvas->ClipX - (Style.Edge + Style.Padding) * Scale - GW;
 	const float Top = (Style.Edge + Style.Padding) * Scale;
-	const float IconX = GX - 22.f * Scale, IconSize = 28.f * Scale, ArrowSize = 16.f * Scale, T = Style.Stroke * Scale;
+	// Round 2: icons at least 24 screen px; the arrows a touch larger (Codex's review: their shape read about 9 px tall).
+	const bool bLean2 = D->Tuning.bLeanPanels;
+	const float IconSize = PanelIconSize(28.f, Scale, bLean2), ArrowSize = IconSize * (bLean2 ? 0.78f : 16.f / 28.f);
+	const float IconX = GX - 22.f * Scale, T = Style.Stroke * Scale;
 	const float LineH = MeasureText(TEXT("Ag"), Font, SecondaryText(Scale)).Y;
 	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
 	const bool bMap = LPC && LPC->IsWindMapShown();
@@ -3042,6 +3096,11 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 	FString Urgent;
 	if (bBird && Bird->IsDiving()) Urgent = TEXT("Bird diving!");
 	else if (Flies && Ant && Flies->GetOwnAntSecondsToSwarm(Ant) >= 0.f) Urgent = TEXT("Flies ahead");
+	// Round 2: not while the prompt line already says it (the bird's prompts, "Flies ahead on this trail").
+	if (bLean2 && !Urgent.IsEmpty() && GPromptLastFrame.Contains(Urgent.StartsWith(TEXT("Bird")) ? TEXT("bird") : TEXT("Flies"), ESearchCase::IgnoreCase))
+	{
+		Urgent.Reset();
+	}
 	if (Urgent != GLeanUrgentShown)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Wind panel: urgent line %s"), Urgent.IsEmpty() ? TEXT("off") : *FString::Printf(TEXT("\"%s\""), *Urgent));
@@ -3055,7 +3114,8 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 	const bool bExposure = M && ExposureShown >= 0.f;
 	const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 	const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
-	const FLinearColor Grey(TextColor.R, TextColor.G, TextColor.B, 0.4f);
+	// Away (or scared off): grey and fainter, so it never reads as the dive's raised wings (Codex's review).
+	const FLinearColor Grey = bLean2 ? FLinearColor(0.55f, 0.55f, 0.53f, 0.3f) : FLinearColor(TextColor.R, TextColor.G, TextColor.B, 0.4f);
 
 	// Layout. Icons: the gauge row, one icon row (reserved through the shift, so the panel does not jump as icons come
 	// and go), the legend while the wind map shows, the urgent line. Text: "Wind: ..." over the gauge as before, then a
@@ -3183,7 +3243,7 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 				{
 					DrawCircleOutline(this, BX, IconRowC, 0.8f * IconSize, TextColor, T);
 				}
-				DrawUpDown(BX + 24.f * Scale, IconRowC, BirdUpDown, TextColor);
+				DrawUpDown(BX + (bLean2 ? 0.55f * IconSize * 1.1f + 0.4f * ArrowSize : 24.f * Scale), IconRowC, BirdUpDown, TextColor);
 			}
 			else if (!DrawIcon(TEXT("Icon_BirdAway"), BX, IconRowC, IconSize * 1.1f, Grey))
 			{
@@ -3194,13 +3254,18 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 		for (int32 k = 0; k < FlyRows.Num(); ++k)
 		{
 			const FFlyRow& R = FlyRows[k];
-			const float SX = GX + (72.f + k * 92.f) * Scale, FX = SX + 20.f * Scale;
+			// Round 2: 3 screen px more between the swatch and the fly; only the fly dims while they cling (Codex's review).
+			const float Sws = bLean2 ? FMath::Max(12.f * Scale, 9.f) : 12.f * Scale;
+			// The slots keep their spacing when the icons are held at 24 px (720p): never closer than the icons need.
+			const float Slot0 = bLean2 ? FMath::Max(72.f * Scale, 16.f * Scale + 0.55f * IconSize * 1.1f + ArrowSize + 12.f + 0.5f * Sws) : 72.f * Scale;
+			const float Pitch = bLean2 ? FMath::Max(92.f * Scale, Sws + 3.f + IconSize + ArrowSize + 14.f) : 92.f * Scale;
+			const float SX = GX + Slot0 + k * Pitch, FX = SX + 0.5f * Sws + 0.5f * IconSize + (bLean2 ? 3.f : 0.f) + (bLean2 ? 0.f : 20.f * Scale - 0.5f * Sws - 0.5f * IconSize);
 			const FLinearColor Sw = R.bOld ? FLinearColor(0.55f, 0.55f, 0.52f) : LS->GetLineColor(R.Number, 0.f);
-			const float Dim = R.bDown ? 0.4f : 1.f;
-			DrawRect(FLinearColor(Sw.R, Sw.G, Sw.B, Dim), SX - 6.f * Scale, IconRowC - 6.f * Scale, 12.f * Scale, 12.f * Scale);
+			const float Dim = R.bDown ? 0.4f : 1.f, OtherDim = bLean2 ? 1.f : Dim;
+			DrawRect(FLinearColor(Sw.R, Sw.G, Sw.B, OtherDim), SX - 0.5f * Sws, IconRowC - 0.5f * Sws, Sws, Sws);
 			const FLinearColor FC(TextColor.R, TextColor.G, TextColor.B, Dim);
 			if (!R.bDown || !DrawIcon(TEXT("Icon_FlyCling"), FX, IconRowC, IconSize, FC)) DrawIcon(TEXT("Icon_Fly"), FX, IconRowC, IconSize, FC);
-			DrawUpDown(FX + 22.f * Scale, IconRowC, FlyHeight(R), FC);
+			DrawUpDown(FX + 0.5f * IconSize + 0.4f * ArrowSize, IconRowC, FlyHeight(R), FLinearColor(TextColor.R, TextColor.G, TextColor.B, OtherDim));
 		}
 	}
 	else
@@ -3267,7 +3332,9 @@ void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
 	else
 	{
 		DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * 0.8f, FLinearColor(Style.Home.R, Style.Home.G, Style.Home.B, 0.6f));
-		DrawTextAt(TEXT("empty"), TextX, Y, Style.Muted, SecondaryText(Scale), Font);
+		// Round 2 (bLeanPanels): the faint leaf says it; no word.
+		const ADayDirector* CarryD = ADayDirector::Get(this);
+		if (!CarryD || !CarryD->Tuning.bLeanPanels) DrawTextAt(TEXT("empty"), TextX, Y, Style.Muted, SecondaryText(Scale), Font);
 	}
 	const UAntMovementComponent* M = Ant->GetAntMovement();
 	if (M && M->GetState() == EAntState::Gripping)
@@ -3293,7 +3360,8 @@ void ALeaflineHUD::DrawDayPanelIcons(const ADayDirector* D, float Scale)
 	const float W = FMath::Max(FMath::Max(440.f * Scale, D->NumWorkers() * Cell), float(MeasureText(Title, Font, PrimaryText(Scale)).X));
 	DrawPanel(X, Y, W, 128.f * Scale, Scale);
 	DrawTextAt(Title, X, Y, TextColor, PrimaryText(Scale), Font);
-	const float PY = Y + 44.f * Scale, Icon = 28.f * Scale, T = Style.Stroke * Scale;
+	const bool bLeanRow = D->Tuning.bLeanPanels;
+	const float PY = Y + 44.f * Scale, Icon = PanelIconSize(28.f, Scale, bLeanRow), T = Style.Stroke * Scale;
 	for (int32 i = 0; i < D->NumWorkers(); ++i)
 	{
 		const float PX = X + i * Cell;
@@ -3336,7 +3404,8 @@ void ALeaflineHUD::DrawDayPanelIcons(const ADayDirector* D, float Scale)
 			DrawLine(ICX - 0.8f * Icon, ICY + 0.15f * Icon, ICX - 0.45f * Icon, ICY + 0.15f * Icon, C, T);
 			break;
 		}
-		DrawTextAt(Label, ICX + 0.5f * Icon + 4.f * Scale, PY, C, SecondaryText(Scale), Font);
+		// Round 2 (bLeanPanels): the ant's pose and colour say the state; no word.
+		if (!bLeanRow) DrawTextAt(Label, ICX + 0.5f * Icon + 4.f * Scale, PY, C, SecondaryText(Scale), Font);
 	}
 	DrawShiftTag(D, X + W, PY, Scale);
 	if (const AAntPawn* Ant = Cast<AAntPawn>(GetOwningPawn())) DrawCarry(Ant, Scale);
@@ -3359,8 +3428,10 @@ void ALeaflineHUD::DrawColonyIcons(const ADayDirector* D, float Scale)
 	const float PrevAt = Reached > 0 ? GI->GetMilestoneThreshold(Reached - 1) : 0.f;
 	// With one tree per stage the second and third milestones move the colony to a new tree; the first does not.
 	const FString NextNum = FString::FormatAsNumber(FMath::RoundToInt(NextAt));
+	// Round 2 (bLeanPanels): the bar says how far the next milestone is; "new tree at N" stays (the bar does not say that).
+	const bool bLeanNext = D->Tuning.bLeanPanels;
 	const FString Next = !bNext ? FString() : (GI->IsOneTree() && Reached >= 1 ? FString::Printf(TEXT("new tree at %s"), *NextNum)
-		: FString::Printf(TEXT("next milestone at %s"), *NextNum));
+		: bLeanNext ? FString() : FString::Printf(TEXT("next milestone at %s"), *NextNum));
 	const float Icon = 30.f * Scale, Gap = 8.f * Scale;
 	const float NumW = MeasureText(Num, Font, PrimaryText(Scale)).X, WordW = MeasureText(Word, Font, SecondaryText(Scale)).X;
 	const float TodayW = MeasureText(Today, Font, SecondaryText(Scale)).X, NextW = Next.IsEmpty() ? 0.f : MeasureText(Next, Font, SecondaryText(Scale)).X;
