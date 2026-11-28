@@ -308,7 +308,7 @@ Agents in herdr tab `sat`; the main session merges, builds materials and imports
 
 ## After the MegaJam (to 1 Dec)
 
-- [ ] A proper app icon (`Build/Windows/Application.ico` in the project, baked into the exe at packaging), e.g. from the key art; and a friendlier exe or launcher name than `AntTreeGame.exe` (renaming the project is risky; the zip already unpacks to `Leafline/`). Owner, 15 Nov.
+- [x] A proper app icon (`Build/Windows/Application.ico` in the project, baked into the exe at packaging), e.g. from the key art; and a friendlier exe or launcher name than `AntTreeGame.exe` (renaming the project is risky; the zip already unpacks to `Leafline/`). Owner, 15 Nov. Done 28 Nov: icon from the copper-lead cover (`Tools/make_app_icon.py`, tracked under `Build/`); window title "Leafline" without the Development suffix; the zip names the launcher `Leafline.exe` (`Tools/zip_build.py`); exe version info CompanyName/copyright set (was "Epic Games, Inc." and the engine's placeholder). Checked in a test package: icon on both exes in Explorer, in the title bar and the firewall prompt; title "Leafline"; `Leafline/Leafline.exe` from the unzipped zip starts the game.
 
 Pick from `design.md`, "Out of the MegaJam build", after seeing what players say. Likely order: taking over returning ants, the visible fungus garden and skill tree, several trees. The bird already shipped in the MegaJam build.
 

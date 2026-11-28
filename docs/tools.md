@@ -111,11 +111,16 @@ py -3 Tools/zip_build.py --out PATH.zip        # another name or place
 py -3 Tools/zip_build.py --keep-pdb            # include debug symbols (about 360 MB more)
 ```
 
+- The launcher at the top, `AntTreeGame.exe` (named after the project), goes into the zip as `Leafline.exe` (`--exe-name` changes it). It is UAT's bootstrap stub, which starts `AntTreeGame/Binaries/Win64/AntTreeGame.exe` through a path stored inside it, so its own name is free; the packaged folder `Build/Windows` keeps the original name. Players run `Leafline/Leafline.exe`.
 - It leaves out `AntTreeGame/Saved/` and `Engine/Saved/` (logs with local paths, and the save game and config from test runs), `*.pdb` debug symbols and the packager's `Manifest_*.txt` files.
 - It needs only Python 3 and takes about 40 s. The zip is about 0.44 GB (every package of 15 Nov).
 - It writes to a `.part` file first, so an interrupted run never leaves a broken zip under the real name.
 - Exit codes: 0 = OK, 1 = the zip is 1 GB or larger (over the MegaJam limit), 2 = no packaged build found.
 - The build has not been tested on another PC yet. Players may need the Visual C++ Redistributable 2015–2022 x64, and Windows SmartScreen may warn about the unsigned exe.
+
+## make_app_icon.py
+
+`uv run --with pillow python Tools/make_app_icon.py [--preview sheet.png]` makes the game's icon, `Build/Windows/Application.ico` (16 to 256 px), from the key art (`Art/Concept/Codex/2026-11-14/key-art-v3/01-cover-copper-lead-master.png`): the ant's head and the upright leaf, a tighter crop at 16 to 32 px. UnrealBuildTool bakes that file into the game exe and UAT puts it on the launcher; it is the one tracked file under `Build/` (`.gitignore`). Pillow writes the image data fresh, so the icon carries no metadata (`strip_image_metadata.py` does not read `.ico`). The window title is `ProjectDisplayedTitle` in `Config/DefaultGame.ini` ("Leafline"; `ProjectDebugTitleInfo` blank drops the Development build's "(64-bit Development ...)" suffix).
 
 ## release_build.sh
 

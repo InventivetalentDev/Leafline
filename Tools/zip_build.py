@@ -7,6 +7,9 @@ Leaves out:
   - Manifest_*.txt      (staging lists written by the packager)
 
 Everything sits under one top-level folder in the zip, so unzipping never spills files.
+The launcher at the top (AntTreeGame.exe, named after the project) goes in as Leafline.exe: it is UAT's bootstrap stub,
+which finds the game through a path stored inside it (AntTreeGame/Binaries/Win64/AntTreeGame.exe), so its own file
+name is free. The icon comes from Build/Windows/Application.ico at packaging.
 Needs only Python 3.
 """
 
@@ -38,6 +41,7 @@ def main():
     parser.add_argument("--build", default=DEFAULT_BUILD, help="packaged build folder (default: Build/Windows)")
     parser.add_argument("--out", default=DEFAULT_OUT, help="zip to write (default: Build/inventivetalent_Leafline.zip)")
     parser.add_argument("--folder", default="Leafline", help="top-level folder inside the zip (default: Leafline)")
+    parser.add_argument("--exe-name", default="Leafline.exe", help="name of the launcher at the top of the zip (default: Leafline.exe)")
     parser.add_argument("--keep-pdb", action="store_true", help="include debug symbols (about 360 MB more)")
     args = parser.parse_args()
 
@@ -65,7 +69,10 @@ def main():
                 if excluded(rel, args.keep_pdb):
                     skipped += 1
                     continue
-                z.write(full, arcname=f"{args.folder}/{rel.replace(os.sep, '/')}")
+                arc = rel.replace(os.sep, "/")
+                if arc == "AntTreeGame.exe":
+                    arc = args.exe_name
+                z.write(full, arcname=f"{args.folder}/{arc}")
                 raw += os.path.getsize(full)
                 count += 1
     os.replace(tmp, out)
