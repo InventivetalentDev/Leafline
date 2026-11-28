@@ -52,6 +52,8 @@ void ATrailNetwork::ClearAll()
 	Grid.Reset();
 	ChunkSection.Reset();
 	NextSection = 0;
+	TintPath = INDEX_NONE;
+	TintStretches.Reset();
 	ShortSearch = FShortSearch(); // path indices change
 	if (Mesh) Mesh->ClearAllMeshSections();
 }
@@ -295,6 +297,89 @@ void ATrailNetwork::SetLineGlow(const TArray<const TArray<FTrailPoint>*>& Routes
 	}
 }
 
+void ATrailNetwork::SetRouteTint(int32 Path, const TArray<FIntPoint>& InStretches, const FLinearColor& Color)
+{
+	TArray<FIntPoint> Stretches;
+	if (Paths.IsValidIndex(Path) && Paths[Path].Points.Num() > 0)
+	{
+		const int32 N = Paths[Path].Points.Num();
+		for (const FIntPoint& S : InStretches)
+		{
+			const int32 A = FMath::Clamp(S.X, 0, N - 1);
+			Stretches.Add(FIntPoint(A, FMath::Clamp(S.Y, A, N - 1)));
+		}
+	}
+	if (Stretches.Num() == 0) Path = INDEX_NONE;
+	const bool bColorChanged = !Color.Equals(RouteTintColor, 0.001f);
+	if (Path == TintPath && Stretches == TintStretches && !bColorChanged) return;
+	TintPath = Path;
+	TintStretches = Stretches;
+	RouteTintColor = Color;
+	// The stretch's own points, and every drawn point of any path within MergeDistance of them (where the stretch runs
+	// on another path's ribbon, that ribbon is what shows).
+	TArray<TArray<uint8>> New;
+	New.SetNum(Paths.Num());
+	if (Path != INDEX_NONE)
+	{
+		const double Merge2 = MergeDistance * MergeDistance;
+		TArray<uint8> InStretch;
+		InStretch.Init(0, Paths[Path].Points.Num());
+		for (const FIntPoint& S : Stretches) for (int32 i = S.X; i <= S.Y; ++i) InStretch[i] = 1;
+		for (int32 i = 0; i < InStretch.Num(); ++i)
+		{
+			if (!InStretch[i]) continue;
+			const FVector P = Paths[Path].Points[i].Pos;
+			const FIntVector C = Cell(P);
+			for (int32 X = -1; X <= 1; ++X)
+				for (int32 Y = -1; Y <= 1; ++Y)
+					for (int32 Z = -1; Z <= 1; ++Z)
+					{
+						const TArray<FIntPoint>* List = Grid.Find(C + FIntVector(X, Y, Z));
+						if (!List) continue;
+						for (const FIntPoint& Ref : *List)
+						{
+							if (Ref.X != Path && (!Paths[Ref.X].Drawn[Ref.Y] || FVector::DistSquared(Paths[Ref.X].Points[Ref.Y].Pos, P) >= Merge2)) continue;
+							if (Ref.X == Path && !InStretch[Ref.Y]) continue;
+							if (New[Ref.X].Num() != Paths[Ref.X].Points.Num()) New[Ref.X].Init(0, Paths[Ref.X].Points.Num());
+							New[Ref.X][Ref.Y] = 1;
+						}
+					}
+		}
+	}
+	for (int32 p = 0; p < Paths.Num(); ++p)
+	{
+		FPath& Pa = Paths[p];
+		const int32 Num = Pa.Points.Num();
+		for (int32 i = 0; i < Num; ++i)
+		{
+			const uint8 Was = Pa.Tint.IsValidIndex(i) ? Pa.Tint[i] : 0;
+			const uint8 Now = New[p].IsValidIndex(i) ? New[p][i] : 0;
+			if (Was == Now && !(Now && bColorChanged)) continue;
+			Pa.GlowDirtyChunks.Add(FMath::Max(i - 1, 0) / ChunkSize);
+			Pa.GlowDirtyChunks.Add(i / ChunkSize);
+		}
+		Pa.Tint = MoveTemp(New[p]);
+	}
+	if (Path != INDEX_NONE)
+	{
+		const TArray<float>& Dist = Paths[Path].Dist;
+		double Tinted = 0.0;
+		FString List;
+		for (const FIntPoint& S : Stretches)
+		{
+			const double M = Dist.IsValidIndex(S.Y) && Dist.IsValidIndex(S.X) ? (Dist[S.Y] - Dist[S.X]) / 100.0 : 0.0;
+			Tinted += M;
+			if (List.Len() < 200) List += FString::Printf(TEXT(" %d-%d (%.1f m)"), S.X, S.Y, M);
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Trails: route tint on path %d: %d stretches, %.1f m of its %.1f m:%s"), Path, Stretches.Num(), Tinted,
+			Dist.Num() ? Dist.Last() / 100.0 : 0.0, *List);
+	}
+	else
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Trails: route tint cleared"));
+	}
+}
+
 void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 {
 	FPath& Path = Paths[PathIndex];
@@ -339,10 +424,13 @@ void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 			Along += SegLen;
 			continue;
 		}
-		const float Fade = FMath::Clamp(0.5f * (Path.Glow[i] + Path.Glow[i + 1]), 0.f, 1.f);
+		// R1: the worst stretch of the trail home, while the cut arc judges it, in the exposed colour at full brightness.
+		const bool bTint = Path.Tint.IsValidIndex(i + 1) && Path.Tint[i] && Path.Tint[i + 1];
+		const float Fade = bTint ? 1.f : FMath::Clamp(0.5f * (Path.Glow[i] + Path.Glow[i + 1]), 0.f, 1.f);
 		const float W = Width * FMath::Lerp(0.6f, 1.f, Fade);
 		// Vertex RGB: the line's colour (M_Trail / M_TrailSmoke), alpha the brightness.
-		const FLinearColor Hue = (Path.Color[i] + Path.Color[i + 1]) * (0.5f / FMath::Max(ColorGain, 0.01f));
+		const FLinearColor Hue = bTint ? RouteTintColor * (1.f / FMath::Max(ColorGain, 0.01f))
+			: (Path.Color[i] + Path.Color[i + 1]) * (0.5f / FMath::Max(ColorGain, 0.01f));
 		const FLinearColor Tint(FMath::Min(Hue.R, 1.f), FMath::Min(Hue.G, 1.f), FMath::Min(Hue.B, 1.f), Fade);
 		const FVector Dir = (B.Pos - A.Pos) / FMath::Max(SegLen, 0.01f);
 		const FVector SideA = FVector::CrossProduct(A.Normal, Dir).GetSafeNormal() * (W * 0.5f);

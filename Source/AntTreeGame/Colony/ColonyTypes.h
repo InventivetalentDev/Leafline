@@ -132,6 +132,15 @@ struct FCleanCutTuning
 	float BaseRecruitChance = 0.25f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0", ClampMax = "1"))
 	float MaxRecruitChance = 0.75f;
+	/** R1, the cut arc judges the trail (World/RouteRisk.h): the label weighs the piece against the highest exposure on the
+	 *  scout's trail home and the walks to its line's leaves: "safe in any gust" (green), "safe on this trail" (amber),
+	 *  "too big for this trail" (red, naming where; the worst stretch of the trail is tinted). Off: the arc and its text are
+	 *  as before (safe / risky / too big at a full gust on exposed bark). Leaf.Tune cut bRouteRisk 0|1. On by default since its tests passed (27 Nov: six seeds, no line labelled 1 or 2 lost a
+	 *  piece to the wind, no line's route met more exposure than its cut judged); the owner approved the labels as starting wording. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteRisk = true;
+	/** R1: the colour of the trail's worst stretch while the arc is up (the wind map's exposed hue at full strength; the
+	 *  trail materials show vertex RGB x 1.1 as emissive). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") FLinearColor RouteTintColor = FLinearColor(1.f, 0.143f, 0.071f);
 };
 
 /** Day structure numbers. */

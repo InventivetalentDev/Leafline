@@ -20,6 +20,8 @@ namespace LeafDebug
 	extern float HoldGrip;
 	extern float HoldFollow;
 	extern float HoldCycle;
+	/** The player's cut stops growing at this size while held (Leaf.RouteWalk; below 0: grows to the cap as usual). */
+	extern float CutStopAt;
 	/** Prompt icons: -1 follow the device in use, 0 always keyboard and mouse, 1 always pad (Leaf.PadIcons). */
 	extern int32 ForcePadIcons;
 	/** Input view: where each direction would take the ant, the rule in charge, and the control trace in the log (Leaf.InputViz, F3). */

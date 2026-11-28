@@ -90,6 +90,20 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "This piece: risky in a gust" | "Getting big: risky in gusts" | |
 | "This piece: too big for a gust" | "Too big: gusts blow it off exposed bark" | Says what happens, and where: the prediction assumes a full gust on exposed bark without gripping, so sheltered bark or gripping can keep the piece (night review, 14 Nov). |
 
+#### Cut arc judged on the trail (R1, 27 Nov): approved as starting wording
+
+On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three lines above exactly as they were). The arc then weighs the piece against the worst exposure on the scout's own trail home and on the recruits' walks to the leaves its line would work (`World/RouteRisk.h`, `docs/tech.md`). The amber band "Getting big: risky in gusts" and the word "risky" go: nothing in the wind can take a piece below 1 (docs/reviews/wipeouts.md).
+
+| Today (switch off) | Proposed (switch on) | Colour | When |
+|---|---|---|---|
+| "Good size: safe in gusts" / "Getting big: risky in gusts" | "Safe in any gust" | green | No full gust can take it anywhere (ratio under 1 on fully exposed bark). |
+| "Too big: gusts blow it off exposed bark" (part of it) | "Safe on this trail" | amber | Too big for open bark, but every stretch of this trail and the leaves' walks is sheltered enough. The shelter is doing the work: leave the trail and it may be lost. |
+| "Too big: gusts blow it off exposed bark" (the rest) | "Too big for this trail: the gust takes it on the trunk" | red | A full gust takes it somewhere on this trail. The end names where the worst exposure is: "on the trunk", "on a branch" (limbs and boughs; the game never names those to the player), "on a twig", "on the ground", "at the leaves" (a recruit's walk to a leaf of the line, or the cut spot's leaves). Without a place (no trail known) it reads "Too big for this trail". While the arc is up, the worst stretch of the trail itself shows in the wind map's exposed red. |
+
+The owner approved the three labels as starting wording (27 Nov) and judges them by playing. Still open: "branch" for limbs and boughs, and whether the place belongs in the line (it makes the red line 54 characters, against 39 today). The place is the part that teaches: AutoPlay's test walks touch nearly fully exposed bark somewhere on almost every trail, so most big pieces read red and the line says where.
+
+**For the docs and text pass (not in the game yet):** gusts grow with every day on a tree (about +6% of day 1 per day), so the same size gets a new label the next day: "A piece that was safe yesterday may be too big today." A natural home is the first time the arc shows amber or red on a later day, or the day card's wind line.
+
 ### Leaf read-out, above the prompt (`DrawPatchPreview`)
 
 | Old | New | Why |
