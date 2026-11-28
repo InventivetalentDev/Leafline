@@ -369,12 +369,17 @@ void ALeaflineHUD::DrawHUD()
 		FString Goal;
 		// Leaves grow on boughs and twigs above LowestLeafyHeight, and the first limbs start at LimbStartHeight.
 		const float LeavesFrom = D->GetLowestLeafyHeight();
-		const bool bLow = M && M->GetSurfacePosition().Z < LeavesFrom - 600.f;
-		if (bTreeFirstDay && Ant->GetWorkerIndex() == 0 && D->GetStats().Fragments == 0 && !Ant->IsCarrying() && M && M->GetState() == EAntState::Walking && bLow)
+		// Approved (overseer, 28 Nov): the climb goal holds until the ant is level with the first leafy branch, then the
+		// branch goal for the rest of the first worker's walk until its first cut (one queue slot: the text just changes).
+		const bool bLow = M && M->GetSurfacePosition().Z < LeavesFrom;
+		if (bTreeFirstDay && Ant->GetWorkerIndex() == 0 && D->GetStats().Fragments == 0 && !Ant->IsCarrying() && M && M->GetState() == EAntState::Walking)
 		{
-			Goal = FString::Printf(TEXT("Climb the trunk: the leaves start about %d m up"), FMath::RoundToInt(LeavesFrom / 100.f));
+			Goal = bLow ? FString::Printf(TEXT("Climb the trunk: the leaves start about %d m up"), FMath::RoundToInt(LeavesFrom / 100.f))
+				: FString(TEXT("Walk out along a branch. A leaf you can cut gets an outline."));
 		}
-		else if (D->GetDay() == 1 && Ant->GetWorkerIndex() == 1 && !Ant->IsCarrying() && M && M->GetState() == EAntState::Walking)
+		// Only near the nest (overseer, 28 Nov): at the top of the trail it would tell the ant to ride up what it just rode.
+		else if (D->GetDay() == 1 && Ant->GetWorkerIndex() == 1 && !Ant->IsCarrying() && M && M->GetState() == EAntState::Walking
+			&& D->IsNearNest(M->GetSurfacePosition()))
 		{
 			// A new colony has recruits from day 1: they set out along the first trail while this goal shows.
 			const bool bRecruitsOut = D->AreRecruitsOn() && Lines && (Lines->NumOut() > 0 || Lines->TripsLeft() > 0);
@@ -757,8 +762,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 			GKnotHintShown = true;
 			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown"));
 		}
-		LeafHudLog::Note(TEXT("knot"), TEXT("A knot in the bark. Nothing can reach an ant in there."));
-		DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+		LeafHudLog::Note(TEXT("knot"), TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."));
+		DrawTextPanel(TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 		return true;
 	}
@@ -778,8 +783,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	}
 	bKnotHintWarnSeen = bWarn;
 	if (bBlocked || Now >= KnotHintUntil) return false;
-	LeafHudLog::Note(TEXT("knot"), TEXT("A knot in the bark. Nothing can reach an ant in there."));
-	DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+	LeafHudLog::Note(TEXT("knot"), TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."));
+	DrawTextPanel(TEXT("Gust coming: step into the knot. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 		SecondaryText(Scale), Scale, 0.75f, 700.f);
 	return true;
 }
@@ -2061,7 +2066,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		// O2: the player's own laden ant has a swarm ahead on its way home (it scatters them; a heads-up, logged once per approach; the gust prompts win).
 		else if (!(OwnFlies = OwnFliesPrompt(this, Ant, D)).IsEmpty()) Prompt = OwnFlies;
 		else if (S == EAntState::Returning) Prompt = bWatched
-			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
+			? FString::Printf(TEXT("Worker %d is walking home. Move to take over.%s"), Ant->GetWorkerIndex() + 1,
+				D->CanCycleWorker() ? TEXT("   {Cycle}: next ant") : TEXT(""))
 			: FString(TEXT("Heading home on the trail.   {Cycle}: shift to another ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
@@ -2083,6 +2089,15 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		else if (Ant->IsTrailInReach())
 		{
 			Prompt = TEXT("Hold {Follow}: ride the trail");
+			// At the nest, say whose trail (overseer, 28 Nov): worker 2 with only the first worker's trail out; a later worker
+			// with two or more trails, which one it rides. The same words in the large prompt and the usual one.
+			if (D && M && D->IsNearNest(M->GetSurfacePosition()))
+			{
+				const ALineSystem* RideLines = D->GetLineSystem();
+				const int32 NumLines = RideLines ? RideLines->GetLines().Num() : 0;
+				if (Ant->GetWorkerIndex() == 1 && NumLines == 1 && RideLines->GetLines()[0].Worker == 0) Prompt = TEXT("Hold {Follow}: ride your first worker's trail");
+				else if (Ant->GetWorkerIndex() >= 2 && NumLines >= 2) Prompt = TEXT("Hold {Follow} to ride a trail: the nearest one takes you");
+			}
 			// The first time a later scout (not the day's first) stands at the nest with a trail in reach, once per save.
 			if (!BigRideAnt.IsValid() && D && D->Tuning.bBigRidePrompt && M && S == EAntState::Walking && Ant->GetWorkerIndex() >= 1
 				&& D->IsNearNest(M->GetSurfacePosition()))
