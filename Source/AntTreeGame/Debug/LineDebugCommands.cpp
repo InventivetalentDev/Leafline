@@ -17,6 +17,7 @@
 #include "Tree/TreeField.h"
 #include "Tree/TreeSkeleton.h"
 #include "World/DayDirector.h"
+#include "World/FlySystem.h"
 #include "World/WindSystem.h"
 #include "World/BirdSystem.h"
 
@@ -2121,6 +2122,12 @@ namespace
 					{
 						// Puffballs (N2): AutoPlay never bursts one, so it never buys them (its runs stay comparable).
 						if (u == static_cast<int32>(ELeaflineUpgrade::Puffballs)) continue;
+						// O2b (overseer): Sunday's run reports the economy with and without Guards (Leaf.Tune flies bAutoPlayBuysGuards).
+						if (u == static_cast<int32>(ELeaflineUpgrade::Guards))
+						{
+							const AFlySystem* Flies = AFlySystem::Get(D);
+							if (Flies && !Flies->Tuning.bAutoPlayBuysGuards) continue;
+						}
 						if (!D->IsNestRowVisible(u) || !GI->CanAfford(u)) continue;
 						if (Best == INDEX_NONE || GI->GetUpgradeCost(u) < GI->GetUpgradeCost(Best)) Best = u;
 					}
