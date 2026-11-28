@@ -172,6 +172,7 @@ void ABirdSystem::GrowPuffballs(bool bForce)
 	GWalkSide.Reset();
 	PuffballsBurst = 0;
 	BurstRequest = INDEX_NONE;
+	bLatePuffballDue = false;
 	BurstRequestBy = nullptr;
 	bBurstByCommand = false;
 	++PuffSetSerial;
@@ -419,16 +420,10 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 	TArray<FSpot> Spots;
 	double UsedLo = BandLo, UsedHi = BandHi, UsedReach = Tuning.PuffballBaseReach;
 	int32 Branches = 0, Tried = 0, Thin = 0, Steep = 0, NoProject = 0, Elsewhere = 0, Under = 0, NearBranch = 0, NearLeaf = 0, OnTrail = 0, FarTrail = 0, OutBand = 0;
-	// Widened by 10 m each round should the band leave too few spots.
-	for (int32 Round = 0; Round < 4 && Puffballs.Num() < Goal; ++Round)
+	// One spot per branch in the band (up to Attempts tries), from MinOff to Reach along it from where it leaves its parent
+	// (Reach < 0: anywhere up to its last 20 cm); bNearOnly: only spots within NearTrail of the trail.
+	auto Collect = [&](double Reach, int32 Attempts, bool bNearOnly, TArray<FSpot>& Out)
 	{
-		UsedLo = BandLo - 1000.0 * Round;
-		// Today's first line (bLate): from the third round twice the reach from the branch base, and closer to the others.
-		UsedReach = Tuning.PuffballBaseReach * (bLate && Round >= 2 ? 2.0 : 1.0);
-		const double Reach = UsedReach;
-		const double Spacing = Tuning.PuffballSpacing * (bLate ? 0.4 : 1.0);
-		UsedHi = BandHi + 1000.0 * Round;
-		Spots.Reset();
 		Branches = Tried = Thin = Steep = NoProject = Elsewhere = Under = NearBranch = NearLeaf = OnTrail = FarTrail = OutBand = 0;
 		for (int32 b = 0; b < Br.Num(); ++b)
 		{
@@ -442,12 +437,13 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			int32 First = 0;
 			while (First < NS - 1 && Field.BranchDistance(B.Parent, B.Samples[First]) < 0.0) ++First;
 			const double S0 = B.SampleDist[First];
-			for (int32 Attempt = 0; Attempt < 3; ++Attempt)
+			for (int32 Attempt = 0; Attempt < Attempts; ++Attempt)
 			{
 				const float Dia = R.FRandRange(DiaLo, DiaHi);
 				const float Look = R.FRand();
 				const double MinOff = Tuning.PuffballClear + Dia;
-				const double S = S0 + R.FRandRange(MinOff, FMath::Max(Reach, MinOff + 1.0));
+				const double Hi = Reach < 0.0 ? B.Length() - 20.0 - S0 : Reach;
+				const double S = S0 + R.FRandRange(MinOff, FMath::Max(Hi, MinOff + 1.0));
 				++Tried;
 				if (S >= B.Length() - 20.0) { ++Thin; continue; }
 				int32 Seg = 0;
@@ -463,6 +459,16 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				FVector Q = C + U * (RingR + 20.0), N;
 				if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
 				if (Q.Z < UsedLo || Q.Z > UsedHi) { ++OutBand; continue; }
+				float TrailD = -1.f;
+				if (Trail.Num() > 0)
+				{
+					double Best = TNumericLimits<double>::Max();
+					for (const FVector& P : Trail) Best = FMath::Min(Best, FVector::DistSquared(P, Q));
+					TrailD = (float)FMath::Sqrt(Best);
+					// Beside the trail, never on it (walking into one bursts it).
+					if (TrailD < Tuning.PuffballTrailMin) { ++OnTrail; continue; }
+					if (bNearOnly && TrailD > NearTrail) { ++FarTrail; continue; }
+				}
 				int32 Nearest = INDEX_NONE;
 				Field.Distance(Q, &Nearest);
 				if (Nearest != b || FVector::DistSquared(Q, C + U * RingR) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; continue; }
@@ -487,50 +493,85 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 					}
 				}
 				if (bLeaf) { ++NearLeaf; continue; }
-				float TrailD = -1.f;
-				if (Trail.Num() > 0)
-				{
-					double Best = TNumericLimits<double>::Max();
-					for (const FVector& P : Trail) Best = FMath::Min(Best, FVector::DistSquared(P, Q));
-					TrailD = (float)FMath::Sqrt(Best);
-					// Beside the trail, never on it (walking into one bursts it).
-					if (TrailD < Tuning.PuffballTrailMin) { ++OnTrail; continue; }
-					if (bLate && TrailD > NearTrail) { ++FarTrail; continue; }
-				}
-				Spots.Add({ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD });
+				Out.Add({ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD });
 				break;
 			}
 		}
-		for (int32 i = Spots.Num() - 1; i > 0; --i) Spots.Swap(i, R.RandRange(0, i));
+	};
+	auto Grow = [this, &Field](const FSpot& S)
+	{
+		FPuffball& P = Puffballs.AddDefaulted_GetRef();
+		P.Pos = S.Q;
+		P.Normal = S.N;
+		P.Along = (S.T - S.N * FVector::DotProduct(S.T, S.N)).GetSafeNormal();
+		P.Diameter = S.Dia;
+		P.Bough = S.B;
+		P.Look = S.Look;
+		P.BaseDist = S.Base;
+		P.TrailDist = S.TrailD;
+		LayRing(Field, P.Pos, P.Normal, S.Dia * Tuning.PuffballMapRingInner, S.Dia * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
+	};
+	auto NearOneGrown = [&]()
+	{
+		for (int32 i = Before; i < Puffballs.Num(); ++i)
+		{
+			if (Puffballs[i].TrailDist >= 0.f && Puffballs[i].TrailDist <= NearTrail) return true;
+		}
+		return false;
+	};
+	bool bAlongBranch = false;
+	// Widened by 10 m each round should the band leave too few spots.
+	for (int32 Round = 0; Round < 4 && (Puffballs.Num() < Goal || (Trail.Num() > 0 && !NearOneGrown() && !bAlongBranch)); ++Round)
+	{
+		UsedLo = BandLo - 1000.0 * Round;
+		UsedHi = BandHi + 1000.0 * Round;
+		const double Spacing = Tuning.PuffballSpacing * (bLate ? 0.4 : 1.0);
 		auto Fits = [this, Spacing](const FSpot& S)
 		{
 			for (const FPuffball& P : Puffballs)
 			{
+				if (P.bBurst) continue;
 				if (P.Bough == S.B || FVector::DistSquared(P.Pos, S.Q) < FMath::Square(Spacing)) return false;
 			}
 			return true;
 		};
-		auto Grow = [this, &Field](const FSpot& S)
+		if (Puffballs.Num() < Goal)
 		{
-			FPuffball& P = Puffballs.AddDefaulted_GetRef();
-			P.Pos = S.Q;
-			P.Normal = S.N;
-			P.Along = (S.T - S.N * FVector::DotProduct(S.T, S.N)).GetSafeNormal();
-			P.Diameter = S.Dia;
-			P.Bough = S.B;
-			P.Look = S.Look;
-			P.BaseDist = S.Base;
-			P.TrailDist = S.TrailD;
-			LayRing(Field, P.Pos, P.Normal, S.Dia * Tuning.PuffballMapRingInner, S.Dia * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
-		};
-		// One beside the trail first (when there is one), then those within twice that, then any in the band.
-		const float Passes[3] = { NearTrail, 2.f * NearTrail, TNumericLimits<float>::Max() };
-		for (int32 Pass = Trail.Num() > 0 ? 0 : 2; Pass < 3; ++Pass)
-		{
-			for (const FSpot& S : Spots)
+			// Today's first line (bLate): from the third round twice the reach from the branch base.
+			UsedReach = Tuning.PuffballBaseReach * (bLate && Round >= 2 ? 2.0 : 1.0);
+			Spots.Reset();
+			Collect(UsedReach, 3, bLate, Spots);
+			for (int32 i = Spots.Num() - 1; i > 0; --i) Spots.Swap(i, R.RandRange(0, i));
+			// One beside the trail first (when there is one), then those within twice that, then any in the band.
+			const float Passes[3] = { NearTrail, 2.f * NearTrail, TNumericLimits<float>::Max() };
+			for (int32 Pass = Trail.Num() > 0 ? 0 : 2; Pass < 3; ++Pass)
 			{
-				if (Puffballs.Num() >= Goal || (Pass == 0 && Puffballs.Num() > Before)) break;
-				if (S.TrailD <= Passes[Pass] && Fits(S)) Grow(S);
+				for (const FSpot& S : Spots)
+				{
+					if (Puffballs.Num() >= Goal || (Pass == 0 && NearOneGrown())) break;
+					if (S.TrailD <= Passes[Pass] && Fits(S)) Grow(S);
+				}
+			}
+		}
+		// None beside the trail within the reach of a branch base: the spot within NearTrail of trail bark nearest a branch
+		// base, anywhere along the branches in the band (it takes the last one's place if the day's count is full).
+		if (Trail.Num() > 0 && !NearOneGrown())
+		{
+			TArray<FSpot> Near;
+			Collect(-1.0, 6, true, Near);
+			Near.Sort([](const FSpot& A, const FSpot& B) { return A.Base < B.Base || (A.Base == B.Base && A.B < B.B); });
+			for (const FSpot& S : Near)
+			{
+				const bool bFull = Puffballs.Num() >= Goal && Puffballs.Num() > Before;
+				FPuffball Kept;
+				if (bFull) Kept = Puffballs.Pop();
+				if (Fits(S))
+				{
+					Grow(S);
+					bAlongBranch = true;
+					break;
+				}
+				if (bFull) Puffballs.Add(Kept);
 			}
 		}
 	}
@@ -712,7 +753,7 @@ void ABirdSystem::AdvancePuffballs()
 	}
 	const bool bShift = InShift();
 	// O3: no trail at dawn, so one more grows near today's first line once it is laid (bPuffballNearWork; its own stream).
-	if (bLatePuffballDue && bShift && Lines && Lines->GetLines().Num() > 0)
+	if (bLatePuffballDue && bShift && Lines && Lines->GetLines().Num() > 0 && PuffballLevel() >= 1)
 	{
 		bLatePuffballDue = false;
 		const FColonyLine& First = Lines->GetLines()[0];
