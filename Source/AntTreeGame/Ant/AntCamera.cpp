@@ -588,6 +588,27 @@ void AAntCamera::Tick(float DeltaTime)
 	// Focus on the ant itself: the look-up assist and the slide out of thick wood move the camera off the boom.
 	PP.DepthOfFieldFocalDistance = FMath::Max((float)FVector::Dist(CamPos, AntPos), 10.f);
 	PP.DepthOfFieldFstop = FMath::Max(Tuning.DepthOfFieldFstop, 0.7f);
+	// U1: near the ground (on it, on a root, or low on the trunk) the depth of field eases, so the ground and the ants on
+	// it read within about 10 m. Height from the ground plane under the ant (the field's ground term).
+	{
+		float DofWant = 0.f;
+		if (Tuning.bGroundDofEase && Tuning.DepthOfFieldFstop > 0.f)
+		{
+			const ATreeActor* DofTree = ATreeActor::Get(this);
+			const UAntMovementComponent* DofM = Target.IsValid() ? Target->GetAntMovement() : nullptr;
+			bool bRoot = false;
+			if (DofTree && DofM && DofM->GetCurrentBranch() != INDEX_NONE)
+			{
+				const TArray<FTreeBranch>& Br = DofTree->GetSkeleton().Branches;
+				bRoot = Br.IsValidIndex(DofM->GetCurrentBranch()) && Br[DofM->GetCurrentBranch()].Level < 0;
+			}
+			const float Height = DofTree ? float(DofTree->GetField().GroundDistanceMT(AntPos)) : 1e9f;
+			DofWant = bRoot || (DofM && DofM->GetCurrentBranch() == INDEX_NONE) ? 1.f
+				: 1.f - FMath::Clamp((Height - Tuning.GroundDofHeight) / FMath::Max(Tuning.GroundDofFade, 1.f), 0.f, 1.f);
+		}
+		GroundDof = FMath::FInterpTo(GroundDof, DofWant, (float)Dt, 1.f / FMath::Max(Tuning.GroundDofEase, 0.05f));
+		if (GroundDof > 0.001f) PP.DepthOfFieldFstop = FMath::Lerp(PP.DepthOfFieldFstop, FMath::Max(Tuning.GroundDofFstop, 0.7f), GroundDof);
+	}
 	PP.bOverride_AutoExposureBias = true;
 	PP.AutoExposureBias = Tuning.ExposureBias;
 	const bool bExposureRange = Tuning.ExposureMinEV > -99.f || Tuning.ExposureMaxEV > -99.f;

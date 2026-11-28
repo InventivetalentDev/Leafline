@@ -1,6 +1,7 @@
-// U1 round 2 (overseer, 28 Nov: the nest found in the world matters more than the pointer): a thin file of ants walking
-// between the nest's mound and the trunk's foot all day, along the worn path (World/ForestFloor.cpp, L4) when it is on,
-// else straight. Display only: plain mesh components like the idle ants, no collision, nothing in the walking field or
+// U1 (overseer, 28 Nov: the nest found in the world matters more than the pointer): two thin files of ants round the
+// trunk's foot, one each way from the far side, both walking in to the nest's entrance, so an ant reaching the ground on
+// any side sees ants going the same way round, and following them leads home (round 3; round 2's three walked the short
+// way between the mound and the foot). Display only: plain mesh components like the idle ants, no collision, nothing in the walking field or
 // the colony's logic; the legs move through the ant material's gait parameters. Switch: FDayTuning::bNestFile.
 #include "Colony/NestActor.h"
 #include "AntTreeGame.h"
@@ -19,17 +20,14 @@
 namespace
 {
 	/** The file's tuning (fixed: display only). Ants, their spacing along the loop and their walking pace. */
-	constexpr int32 FileAnts = 3;
+	constexpr int32 FileAnts = 16;         // eight each way round the foot
 	constexpr float FileSpeed = 70.f;      // cm/s, a recruit's unhurried walk
-	constexpr float FileTurnCm = 40.f;     // the turn at each end, as loop length (about half a second)
+	constexpr float FileRingOut = 120.f;   // the ring round the foot: this far outside the trunk's base radius (cm)
+	constexpr float FileEnterCm = 15.f;    // they stop this short of the entrance's centre (in the throat)
+	constexpr float FileFadeCm = 40.f;     // grown in at the far side and shrunk into the entrance over this much walk
 	constexpr float FileStrideCm = 6.f;    // one gait cycle per this much walked
 	constexpr float FileLift = 0.5f;       // above the ground (cm)
 
-	/** The worn path's wander (ForestFloor.cpp PathDistance and ground3_path.hlsl): zero at both ends. */
-	float PathOffset(float S, float L, float Wobble, float Wave, int32 Index)
-	{
-		return Wobble * FMath::Sin(2.f * PI * S / FMath::Max(Wave, 1.f) + Index * 2.39996f) * FMath::Sin(PI * FMath::Clamp(S / FMath::Max(L, 1.f), 0.f, 1.f));
-	}
 }
 
 void ANestActor::BuildNestFile()
@@ -100,7 +98,9 @@ void ANestActor::UpdateNestFile(float DeltaTime)
 		}
 		return;
 	}
-	// The path: from the mound's edge to the trunk's foot on the nest's side (ForestFloor.cpp's first path of this spot).
+	const double T0 = FPlatformTime::Seconds();
+	// U1 round 3: two files round the trunk's foot, one each way from the far side, both ending at the entrance. Each ant
+	// walks one way only (all going the same way round on each side), enters the nest and starts again at the far side.
 	const FTreeSkeleton& Sk = Tree->GetSkeleton();
 	const FVector Trunk = Sk.TrunkBase;
 	float TrunkR = 0.f;
@@ -110,73 +110,77 @@ void ANestActor::UpdateNestFile(float DeltaTime)
 	}
 	const FVector2D Nrel = FVector2D(GetActorLocation()) - FVector2D(Trunk);
 	const float Nd = float(Nrel.Size());
-	const float MoundR = Tree->Params.NestMoundRadius;
-	if (Nd < MoundR + TrunkR + 100.f) return;
-	const FVector2D In = -Nrel / Nd;
-	const FVector2D A = Nrel + In * MoundR, B = -In * (TrunkR + 30.f);
-	const float L = float(FVector2D::Distance(A, B));
-	const FVector2D U = (B - A) / FMath::Max(L, 1.f), Nn(-U.Y, U.X);
-	float Wobble = 0.f, Wave = 700.f;
-	for (TActorIterator<AForestFloor> It(GetWorld()); It; ++It)
-	{
-		if (It->Tuning.bWornPaths) { Wobble = It->Tuning.PathWobble; Wave = It->Tuning.PathWave; }
-		break;
-	}
+	if (Nd < TrunkR + FileRingOut + 100.f) return;
+	const FVector2D ToNest = Nrel / Nd;
+	const float Rr = TrunkR + FileRingOut;          // the ring round the foot, on the ground just outside it
+	const float Arc = PI * Rr;                        // from the far side to the nest's side
+	const float Leg = Nd - Rr - FileEnterCm;          // then out along the nest's side to the entrance
+	const float Total = Arc + Leg;
 	if (FileAntParts.Num() == 0)
 	{
 		BuildNestFile();
-		// Spread along the loop (out and back): the file is never bunched.
-		for (int32 i = 0; i < FileAntS.Num(); ++i) FileAntS[i] = (2.f * L + 2.f * FileTurnCm) * (float(i) + 0.3f) / FMath::Max(FileAntS.Num(), 1);
-		UE_LOG(LogLeafline, Log, TEXT("Nest file: %d ants between the mound and the trunk's foot, %.1f m%s"), FileAntParts.Num(), L / 100.f,
-			Wobble > 0.f ? TEXT(", on the worn path") : TEXT(", straight (no worn paths)"));
+		// Even spacing along each side's walk (two or three in view at once); the two sides half a gap apart.
+		const int32 PerSide = FileAntParts.Num() / 2;
+		for (int32 i = 0; i < FileAntS.Num(); ++i)
+		{
+			const int32 k = i % FMath::Max(PerSide, 1);
+			FileAntS[i] = Total * (float(k) + (i >= PerSide ? 0.5f : 0.f)) / FMath::Max(PerSide, 1);
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Nest file: %d ants round the trunk's foot (%d each way, ring %.1f m from the axis, %.1f m round and %.1f m in to the entrance)"),
+			FileAntParts.Num(), PerSide, Rr / 100.f, Arc / 100.f, Leg / 100.f);
 	}
-	const float Loop = 2.f * L + 2.f * FileTurnCm;
-	auto At = [&](float S, FVector2D& OutDir)
-	{
-		const float Off = PathOffset(S, L, Wobble, Wave, 0);
-		const float Ds = 5.f;
-		const float Off2 = PathOffset(FMath::Min(S + Ds, L), L, Wobble, Wave, 0);
-		OutDir = (U * Ds + Nn * (Off2 - Off)).GetSafeNormal();
-		return A + U * S + Nn * Off;
-	};
+	const int32 PerSide = FileAntParts.Num() / 2;
+	int32 OnRoot = 0;
 	for (int32 i = 0; i < FileAntParts.Num(); ++i)
 	{
 		UStaticMeshComponent* C = FileAntParts[i];
 		if (!C) continue;
-		FileAntS[i] = FMath::Fmod(FileAntS[i] + FileSpeed * DeltaTime, Loop);
+		const float Side = i < PerSide ? 1.f : -1.f;
+		FileAntS[i] = FMath::Fmod(FileAntS[i] + FileSpeed * DeltaTime, Total);
 		const float S = FileAntS[i];
-		FVector2D Dir;
-		FVector2D P;
-		float Yaw;
-		if (S < L)
+		FVector2D P, Face;
+		if (S < Arc)
 		{
-			P = At(S, Dir);   // out to the trunk
-			Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
-		}
-		else if (S < L + FileTurnCm)
-		{
-			P = At(L, Dir);   // turning at the trunk's foot
-			Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)) + 180.f * (S - L) / FileTurnCm;
-		}
-		else if (S < 2.f * L + FileTurnCm)
-		{
-			const float Back = 2.f * L + FileTurnCm - S;   // home to the mound
-			P = At(Back, Dir);
-			Yaw = FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, -Dir.X));
+			// Angle from the nest's side: pi at the far side, down to 0.
+			const float Th = Side * (PI - S / Rr);
+			const FVector2D Dir(ToNest.X * FMath::Cos(Th) - ToNest.Y * FMath::Sin(Th), ToNest.X * FMath::Sin(Th) + ToNest.Y * FMath::Cos(Th));
+			P = Dir * Rr;
+			const FVector2D Tangent(-Dir.Y, Dir.X);
+			Face = Tangent * -Side;   // the way the angle falls toward the nest's side
 		}
 		else
 		{
-			P = At(0.f, Dir);  // turning at the mound
-			Yaw = FMath::RadiansToDegrees(FMath::Atan2(-Dir.Y, -Dir.X)) + 180.f * (S - 2.f * L - FileTurnCm) / FileTurnCm;
+			P = ToNest * (Rr + (S - Arc));
+			Face = ToNest;
 		}
-		FVector W(Trunk.X + P.X, Trunk.Y + P.Y, GetActorLocation().Z + 30.f);
+		// On the walking field: the ground, or over a root where it crosses (the field is where a real ant walks).
+		FVector W(Trunk.X + P.X, Trunk.Y + P.Y, GetActorLocation().Z + 40.f);
 		FVector N = FVector::UpVector;
 		if (!Tree->GetField().Project(W, N, 0.0)) N = FVector::UpVector;
-		C->SetWorldLocationAndRotation(W + N * FileLift, FQuat::FindBetweenNormals(FVector::UpVector, N) * FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)));
+		if (W.Z > GetActorLocation().Z + 15.f) ++OnRoot;
+		// Comes out of the litter at the far side and goes into the entrance: grown and shrunk over the first and last bit.
+		const float Grow = FMath::Clamp(S / FileFadeCm, 0.f, 1.f) * FMath::Clamp((Total - S) / FileFadeCm, 0.f, 1.f);
+		const FVector Fwd = FVector(Face.X, Face.Y, 0.f);
+		const FVector Fp = (Fwd - N * FVector::DotProduct(Fwd, N)).GetSafeNormal();
+		const FQuat Rot = Fp.IsNearlyZero() ? FQuat::FindBetweenNormals(FVector::UpVector, N) : FRotationMatrix::MakeFromXZ(Fp, N).ToQuat();
+		C->SetWorldLocationAndRotation(W + N * FileLift, Rot);
+		C->SetWorldScale3D(FVector(FMath::Max(Grow, 0.01f)));
 		if (FileAntMIDs.IsValidIndex(i) && FileAntMIDs[i])
 		{
 			FileAntMIDs[i]->SetScalarParameterValue(TEXT("GaitPhase"), FMath::Fmod(S / FileStrideCm * 2.f * PI, 2.f * PI));
 		}
+	}
+	// The frame cost, logged every 10 s of play (display only).
+	FileCostSum += FPlatformTime::Seconds() - T0;
+	++FileCostFrames;
+	FileCostClock += DeltaTime;
+	if (FileCostClock >= 10.f)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Nest file: %d ants, %.3f ms a frame on average over %d frames, %d on a root now"), FileAntParts.Num(),
+			1000.0 * FileCostSum / FMath::Max(FileCostFrames, 1), FileCostFrames, OnRoot);
+		FileCostClock = 0.f;
+		FileCostSum = 0.0;
+		FileCostFrames = 0;
 	}
 }
 
