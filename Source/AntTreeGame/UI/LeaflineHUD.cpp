@@ -297,8 +297,8 @@ void ALeaflineHUD::DrawHUD()
 			// A new colony has recruits from day 1: they set out along the first trail while this goal shows.
 			const bool bRecruitsOut = D->AreRecruitsOn() && Lines && (Lines->NumOut() > 0 || Lines->TripsLeft() > 0);
 			Goal = bRecruitsOut
-				? TEXT("Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up")
-				: TEXT("Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up");
+				? TEXT("Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the blue-green trail to ride it up")
+				: TEXT("Your first worker walks home on its own. Hold {Follow} on the blue-green trail to ride it up");
 		}
 		if (!Goal.IsEmpty())
 		{
@@ -409,7 +409,7 @@ void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y
 		UE_LOG(LogLeafline, Log, TEXT("Shift icon %s beside the worker pips"), bShow ? TEXT("shown") : TEXT("hidden"));
 	}
 	if (!bShow) return;
-	const FString Text = TEXT("{Cycle} shift");
+	const FString Text = TEXT("{Cycle}  shift");
 	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
 	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
 }
@@ -1428,8 +1428,17 @@ void ALeaflineHUD::DrawLineRows(const ADayDirector* D, const ALineSystem* Lines,
 		const float Dim = L.IsLive() ? 1.f : 0.7f;
 		const FLinearColor Text(TextColor.R, TextColor.G, TextColor.B, Dim);
 		const FLinearColor LC = Lines->GetLineColor(L.Number, 0.3f); // the line's own colour, as on its trail
-		DrawRect(FLinearColor(LC.R, LC.G, LC.B, Dim), X - 10.f * Scale, Y + 3.f * Scale, 4.f * Scale, 50.f * Scale);
-		DrawTextAt(FString::Printf(TEXT("Trail %d"), L.Number), X, Y, FLinearColor(LC.R, LC.G, LC.B, Dim), SecondaryText(Scale), Font);
+		// A filled swatch in the trail's own colour (owner, 28 Nov: "how do I know which trail is 1?"), edged so the blue
+		// reads on the dark panel; then the name in the lighter text tint.
+		const FLinearColor SC = Lines->GetLineColor(L.Number, 0.f);
+		const float Sw = 16.f * Scale, SwY = Y + 0.5f * (Style.SecondaryHeight * Scale - Sw), SwT = Style.Stroke * Scale;
+		DrawRect(FLinearColor(SC.R, SC.G, SC.B, Dim), X, SwY, Sw, Sw);
+		const FLinearColor Edge(TextColor.R, TextColor.G, TextColor.B, 0.5f * Dim);
+		DrawRect(Edge, X - SwT, SwY - SwT, Sw + 2.f * SwT, SwT);
+		DrawRect(Edge, X - SwT, SwY + Sw, Sw + 2.f * SwT, SwT);
+		DrawRect(Edge, X - SwT, SwY, SwT, Sw);
+		DrawRect(Edge, X + Sw, SwY, SwT, Sw);
+		DrawTextAt(FString::Printf(TEXT("Trail %d"), L.Number), X + Sw + 7.f * Scale, Y, FLinearColor(LC.R, LC.G, LC.B, Dim), SecondaryText(Scale), Font);
 		DrawTextAt(FString::Printf(TEXT("Home %d   Lost %d"), L.PiecesHome, L.PiecesLost), X + 115.f * Scale, Y,
 			L.PiecesLost > 0 ? FLinearColor(StaminaLockedColor.R, StaminaLockedColor.G, StaminaLockedColor.B, Dim) : Text, SecondaryText(Scale), Font);
 		const float BY = Y + Style.Row * Scale, BW = 100.f * Scale, BH = Style.Bar * Scale;
@@ -1450,6 +1459,8 @@ void ALeaflineHUD::DrawLineRows(const ADayDirector* D, const ALineSystem* Lines,
 void ALeaflineHUD::DrawPatchPreview(const AAntPawn* Ant, const ALineSystem* Lines, float Scale)
 {
 	if (Ant->IsCarrying()) return;
+	// The large shift prompt (O4) sits where the read-out goes, for its few seconds.
+	if (GShiftBigAnt.IsValid() && GShiftBigAnt.Get() == Ant) return;
 	int32 Leaf = Ant->GetLeafInReach();
 	if (Leaf == INDEX_NONE && Ant->IsCutting()) Leaf = Ant->GetCuttingLeaf();
 	// The read-out is measured at the mouth, like the cut reach. No cuttable leaf there but a spent one: the bough is stripped.

@@ -13,6 +13,7 @@ This file lists every player-facing string, grouped by screen, with the old text
 | The ant you play (three a day) | **worker** | | Unchanged ("Worker 2 of 3 sets out"). |
 | The automatic helpers (Brood) | **recruits** | "workers" in the idle row | The idle row counted recruits but called them workers. |
 | Your scent trail | **trail** | | Unchanged. |
+| A trail's colour, in order per day (trail 1 first, repeating; `FLineTuning::LineColors`) | **blue-green**, **pink**, **violet**, **blue**, **white** | "cyan", "magenta-pink", "ice white" (code comments) | 28 Nov, overseer: the plain names for any text that names a trail's colour (the flies row, hints). Each trail row starts with a filled swatch of its colour, so the row matches the ribbon on the bark. |
 | A trail that recruits work (internal: *line*) | **trail**, numbered in its colour: "Trail 2" | "Line 2" | The player sees a coloured trail on the bark. The game never explains "line". The number and colour still tie a row to its trail. |
 | The leaves around a cut (internal: *patch*) | **"these leaves"** (they are outlined on screen) | "patch", "Line 2 here" | The game never teaches "patch". |
 | A leaf's value multiplier (internal: *richness*) | **"each worth more"**, **"each worth much more"**, or nothing | "rich ×1.2" | See [Leaf value](#leaf-value). |
@@ -133,6 +134,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Line 1" | "Trail 1" | See the glossary. |
+| a thin bar in the trail's colour left of the row, and the name tinted | a filled square in the trail's colour (edged in faint text colour) before "Trail 1" | 28 Nov, owner: "how do I know which trail is 1?" The tint alone was hard to match to the ribbon on the bark. Numbers unchanged. |
 | "Home 3   Lost 0" | keep | |
 | "5 left   rich ×1.2" | "5 pieces left" ("1 piece left", "Used up") | Counted as the bar is: pieces still on the leaves, including those recruits are on their way to cut. The old number left those out, so a trail could read "0 left" beside a half-full bar. Value is dropped here (see [Leaf value](#leaf-value)). |
 | "2 workers idle: lay a new line" | "2 recruits waiting for a new trail" ("1 recruit waiting…") | These are recruits, not workers. "Lay a new line" is jargon. |
@@ -168,7 +170,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | Old | New | Why |
 |---|---|---|
 | "Climb the trunk: the leaves start about 26 m up" | keep | |
-| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | keep | Trail 1 is cyan, so this stays true. |
+| "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | "... on the blue-green trail to ride it up" (both versions of the hint) | 28 Nov: the trail colours' plain names (glossary); trail 1 is blue-green. |
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up" | A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
