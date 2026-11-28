@@ -68,6 +68,8 @@ private:
 	 * short word each. Leaf.HudIcons 0 draws today's text panel unchanged.
 	 */
 	void DrawWindIcons(const ADayDirector* D, const class AWindSystem* Wind, float Scale);
+	/** U1 (FDayTuning::bLeanWindPanel): the wind panel as icons and at most one urgent line; bIcons false: the text HUD's short words. */
+	void DrawWindLean(const ADayDirector* D, const class AWindSystem* Wind, float Scale, bool bIcons);
 	void DrawCarryIcons(const AAntPawn* Ant, float Scale);
 	/** Icon versions of the day panel (an ant per worker in its state's colour and pose) and the colony counter (a leaf
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */
@@ -80,8 +82,10 @@ private:
 	void DrawCutArc(const AAntPawn* Ant, float Scale);
 	/** O3 (UI/PuffballPointer.cpp): an icon pointing at a world target with its distance, at the screen edge or on the
 	 *  target when it is on screen; Slot stacks several pointers on one edge (0 first). */
-	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr);
+	bool DrawEdgePointer(const TCHAR* IconName, const FVector& Target, float DistanceCm, const FLinearColor& Color, int32 Slot, float Scale, bool* bOutOnScreen = nullptr, bool bForceEdge = false);
 	void DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
+	/** U1 (FDayTuning::bNestPointer): the nest icon at the edge on the way home (UI/PuffballPointer.cpp). */
+	void DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** Outline of the leaf the ant would cut, so the player can see the target before pressing cut. */
 	void DrawLeafTarget(const AAntPawn* Ant, float Scale);
 	/** Outline of one leaf's blade. False (nothing drawn) if part of it is behind the camera. */

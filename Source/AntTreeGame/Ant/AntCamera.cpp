@@ -3,6 +3,8 @@
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "World/BirdSystem.h"
+#include "World/DayDirector.h"
+#include "Colony/NestActor.h"
 #include "Debug/LeafDebug.h"
 #include "Camera/CameraComponent.h"
 #include "Kismet/KismetMaterialLibrary.h"
@@ -67,6 +69,17 @@ void AAntCamera::PublishView(const FVector& CamPos, const FVector& AntFocus, boo
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("BarkCut"), BarkCut);
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("BuriedDepth"), FMath::Max(Tuning.BuriedDepth, 0.f));
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NearFadeEnd"), FMath::Max(Tuning.NearFadeEnd, Tuning.NearFadeStart + 1.f));
+	// U1 (FDayTuning::bNestFindable): the nest's spot, how far round it the trails keep full strength, and the entrance
+	// contrast. Only once MPC_View has the parameters (main adds them from docs/briefs/u1-nest-findability.md).
+	if (ViewCollection->GetScalarParameterByName(TEXT("NestTrailKeep")))
+	{
+		const ADayDirector* Dir = ADayDirector::Get(this);
+		const ANestActor* Nest = Dir ? Dir->GetNest() : nullptr;
+		const bool bOn = Nest && Dir->Tuning.bNestFindable;
+		if (Nest) UKismetMaterialLibrary::SetVectorParameterValue(this, ViewCollection, TEXT("NestPos"), FLinearColor(Nest->GetActorLocation()));
+		UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NestTrailKeep"), bOn ? FMath::Max(Dir->Tuning.NestTrailKeep, 0.f) : 0.f);
+		UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NestContrast"), bOn ? 1.f : 0.f);
+	}
 	// Scent trails fade round the ant only while the camera follows it; elsewhere their radius grows past the whole tree.
 	const bool bAtAnt = !bOverview && !bExternalDrive && Target.IsValid();
 	const float Dt = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;

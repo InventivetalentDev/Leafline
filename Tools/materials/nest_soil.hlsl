@@ -1,6 +1,8 @@
 // M_NestSoil, Custom node "NestSoil" (look pass 2, 13 Nov). Source of truth for the node's Code; the main session pastes
 // it in over unreal-mcp. Material: opaque, default lit, used on slot 0 of SM_Nest (Tools/blender/make_nest.py).
-// Inputs: VC (vertex colour, float4), WP (absolute world position, cm), N (vertex normal WS).
+// Inputs: VC (vertex colour, float4), WP (absolute world position, cm), N (vertex normal WS), Contrast (float: MPC_View
+// NestContrast; U1, 28 Nov, docs/briefs/u1-nest-findability.md: 0 the look as before, 1 a wider black opening, a
+// darker damp ring and paler dug soil on the rim, so the entrance reads against the clearing from the trunk).
 // Returns the base colour; additional outputs Rough, AO and Spec (float each). Wire Spec to Specular: it drops to 0 in
 // the entrance, so the black throat has no sheen under the low day-start camera.
 // Vertex colour (Art/Blender/README.md):
@@ -71,7 +73,9 @@ float patch = S.VN(P / PATCH + 3.0) * 0.6 + S.VN(P / (PATCH * 3.0) + 9.0) * 0.4;
 
 float3 soil = lerp(SOIL_DARK, SOIL_LIGHT, saturate(grain * 0.9 + (patch - 0.5) * 0.7));
 // Fresh spoil round the lip and the edge piles: drier, lighter, more crumbs.
-soil *= 1.0 + 0.25 * spoil;
+float C = saturate(Contrast);
+// U1: the mound a little darker and its spoil rim paler, so the ring of dug soil stands out from the bare clearing.
+soil *= (1.0 - 0.15 * C) * (1.0 + lerp(0.25, 0.75, C) * spoil);
 soil = lerp(soil, CRUMB * (0.8 + 0.4 * g2), crumbs * (0.3 + 0.5 * spoil));
 
 // Pellets: their own tone each, dry tops a little lighter.
@@ -89,8 +93,9 @@ col = lerp(GROUND_TONE * (0.85 + 0.3 * grain), col, soilAmt);
 // from its centre), the damp ring reaches about 17 cm, and the pellets start at 13 cm.
 float entN = S.VN(P / 2.5 + 71.0);
 float damp = smoothstep(0.0, 0.4, ent);
-float throat = smoothstep(0.15, 0.6, ent + (entN - 0.5) * 0.3);
-col *= 1.0 - 0.45 * damp;
+// U1: with Contrast the throat starts further out (black inside about 14 cm instead of 11) and the damp ring is darker.
+float throat = smoothstep(lerp(0.15, 0.04, C), lerp(0.6, 0.42, C), ent + (entN - 0.5) * 0.3);
+col *= 1.0 - lerp(0.45, 0.62, C) * damp;
 col = lerp(col, THROAT, throat);
 
 float ao = lerp(0.85, 1.0, grain);

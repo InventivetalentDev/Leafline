@@ -740,6 +740,8 @@ namespace
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || !PC->GetAntCamera() || Args.Num() < 2) return;
 			if (Args[0].Equals(TEXT("up"), ESearchCase::IgnoreCase)) PC->GetAntCamera()->DebugAimDirection(FVector::UpVector, FCString::Atof(*Args[1]));
+			// Down the trunk, as an ant coming home sees it (U1's nest shots).
+			else if (Args[0].Equals(TEXT("down"), ESearchCase::IgnoreCase)) PC->GetAntCamera()->DebugAimDirection(-FVector::UpVector, FCString::Atof(*Args[1]));
 			else if (Args[0].Equals(TEXT("trunk"), ESearchCase::IgnoreCase) && PC->GetAnt() && ATreeActor::Get(World))
 			{
 				FVector ToTrunk = ATreeActor::Get(World)->GetSkeleton().TrunkBase - PC->GetAnt()->GetActorLocation();
