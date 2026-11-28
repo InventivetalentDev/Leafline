@@ -508,6 +508,24 @@ void AFlySystem::Scatter(int32 Slot, const AAntPawn* By)
 	UE_LOG(LogLeafline, Log, TEXT("Flies: %s scatters swarm %d on Trail %d; it re-forms in %.0f s"), *Describe(By), Slot, Number, Tuning.ScatterSeconds);
 }
 
+void AFlySystem::ScatterNear(const FVector& P, float Radius, const TCHAR* Why)
+{
+	if (!Tuning.bFlies) return;
+	for (int32 i = 0; i < Swarms.Num(); ++i)
+	{
+		FSwarm& S = Swarms[i];
+		if (S.State != ESwarmState::Present) continue;
+		const double D = DistToStretch(S, P);
+		if (D >= Radius) continue;
+		const int32 Number = Lines && Lines->GetLines().IsValidIndex(S.Line) ? Lines->GetLines()[S.Line].Number : 0;
+		S.State = ESwarmState::Scattered;
+		S.Until = Clock + FMath::Max(Tuning.ScatterSeconds, 0.f);
+		++S.ScatterSerial;
+		++Scatters;
+		UE_LOG(LogLeafline, Log, TEXT("Flies: %s scatter swarm %d on Trail %d (%.1f m away); it re-forms in %.0f s"), Why, i, Number, D / 100.0, Tuning.ScatterSeconds);
+	}
+}
+
 void AFlySystem::Clear(int32 Slot)
 {
 	if (!Swarms.IsValidIndex(Slot)) return;

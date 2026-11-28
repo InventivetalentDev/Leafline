@@ -212,6 +212,22 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	}
 	ButtonsPressed = Held & ~ButtonsHeld;
 	ButtonsHeld = Held;
+	// Game Off N2: the cut button beside a puffball bursts it (taken at the bird's next fixed step); that press cuts
+	// nothing, and the held button starts no cut until it is let go.
+	if (!bMenu && (ButtonsPressed & LeafButtons::Cut))
+	{
+		ABirdSystem* Bird = ABirdSystem::Get(this);
+		if (Bird && Bird->RequestBurst(GetAnt()))
+		{
+			bSwallowPuffballCut = true;
+			ButtonsPressed &= ~LeafButtons::Cut;
+		}
+	}
+	if (bSwallowPuffballCut)
+	{
+		if (Held & LeafButtons::Cut) Held &= ~LeafButtons::Cut;
+		else bSwallowPuffballCut = false;
+	}
 
 	int32 Nav = 0;
 	if (bMenu)

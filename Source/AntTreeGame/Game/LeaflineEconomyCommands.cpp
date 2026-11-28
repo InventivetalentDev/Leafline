@@ -38,7 +38,7 @@ namespace
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdBuy(
-		TEXT("Leaf.Buy"), TEXT("Leaf.Buy <0..5>: Mandibles, Strength, Grip, Stamina, Brood, Guards."),
+		TEXT("Leaf.Buy"), TEXT("Leaf.Buy <0..6>: Mandibles, Strength, Grip, Stamina, Brood, Guards, Puffballs."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			TCHAR* End = nullptr;

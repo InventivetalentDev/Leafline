@@ -4,6 +4,9 @@ namespace
 {
 	/** Guards (N3 tier 2): levels 1..3. Priced with Tools/econ_sim.py --flies (docs/economy.md, Flies and guards). */
 	const int32 GuardCosts[] = { 32, 68, 144 };
+	/** Puffballs (N2): one level. Priced with Tools/econ_sim.py --puffball (docs/economy.md, Puffballs): out of reach before
+	 *  the second milestone for the model's player, one saved day buys it after. */
+	const int32 PuffballCosts[] = { 80 };
 	/** Append rows at the end (the save keeps levels by index). A row with fewer levels or its own prices names them:
 	 *  { Name, Description, { effects 0..6 }, top level, costs of levels 1..top }. */
 	const FLeaflineUpgradeInfo Table[] =
@@ -15,6 +18,8 @@ namespace
 		{ TEXT("Brood"),     TEXT("More recruits to fetch pieces along your trails."),  { 2.f, 3.f, 4.f, 6.f, 8.f, 10.f, 12.f } },
 		// Every Nth recruit trip carries a guard (3: every third, 1: all); scouts' pieces from level 1.
 		{ TEXT("Guards"),    TEXT("Tiny guard ants ride the pieces and keep flies off."), { 0.f, 3.f, 2.f, 1.f, 1.f, 1.f, 1.f }, 3, GuardCosts },
+		// Bought or not (1: puffballs grow on bird days).
+		{ TEXT("Puffballs"), TEXT("Puffball fungus takes root on the tree. Burst one and the bird stays away all day."), { 0.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f }, 1, PuffballCosts },
 	};
 	// Recommended by Tools/econ_sim.py; source defaults and estimates are in docs/economy.md.
 	const int32 Costs[] = { 14, 32, 68, 144, 304, 640 };
@@ -27,6 +32,7 @@ namespace
 	const float MilestonesOneTreeByHand[] = { 5.f, 60.f, 95.f };
 	static_assert(UE_ARRAY_COUNT(Table) == LeaflineUpgrades::Count);
 	static_assert(UE_ARRAY_COUNT(GuardCosts) == 3);
+	static_assert(UE_ARRAY_COUNT(PuffballCosts) == 1);
 	static_assert(UE_ARRAY_COUNT(Costs) == LeaflineUpgrades::MaxLevel);
 	static_assert(UE_ARRAY_COUNT(MilestonesWithRecruits) == LeaflineUpgrades::MilestoneCount);
 	static_assert(UE_ARRAY_COUNT(MilestonesByHand) == LeaflineUpgrades::MilestoneCount);

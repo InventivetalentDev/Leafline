@@ -980,6 +980,12 @@ bool ADayDirector::IsNestRowVisible(int32 Upgrade) const
 		const AFlySystem* Flies = AFlySystem::Get(this);
 		return Flies && Flies->AreGuardsOn() && Flies->HasColonyMetFlies();
 	}
+	if (Upgrade == static_cast<int32>(ELeaflineUpgrade::Puffballs))
+	{
+		// Puffballs (N2): with the bird and Leaf.Tune bird bPuffball on.
+		const ABirdSystem* Bird = ABirdSystem::Get(this);
+		return Bird && Bird->ArePuffballsOn();
+	}
 	return Upgrade != static_cast<int32>(ELeaflineUpgrade::Brood) || AreRecruitsOn();
 }
 

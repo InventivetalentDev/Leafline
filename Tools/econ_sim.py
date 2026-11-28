@@ -44,6 +44,9 @@ FLY_LOSS = 0.0
 GUARD_COSTS = (32, 68, 144)          # Upgrades.cpp GuardCosts
 GUARD_SHARE = (0.0, 1 / 3, 1 / 2, 1.0)  # every third trip, every second, all
 FLIES_ON = False
+# Game Off N2: the Puffballs row, one level (Upgrades.cpp PuffballCosts). --puffball reports when it is first affordable;
+# 80 is out of reach before the second milestone for the model's player, and one saved day buys it after (height richness).
+PUFFBALL_COST = 80
 
 # Implemented line-core inputs supplied by the main session.
 TRIPS_PER_RECRUIT = 3
@@ -577,9 +580,77 @@ def check_cpp(costs, on, off, tree_on, tree_off):
     expected = tuple((s.height_multiplier, s.leafy_height * 100, s.richness_multiplier,
                       s.gust_multiplier, s.sparse_spacing, s.sparse_blend_m * 100) for s in STAGES)
     assert actual == expected, f"C++ stage defaults {actual} differ from simulation {expected}"
+    puff = re.search(r"\bPuffballCosts\[\]\s*=\s*\{\s*(\d+)\s*\}", cpp)
+    assert puff and int(puff[1]) == PUFFBALL_COST, "C++ PuffballCosts differs from PUFFBALL_COST"
     gust = re.search(r"\bGustPerDayOnTree\s*=\s*([\d.]+)f", tuning)
     assert gust and float(gust[1]) == GUST_PER_DAY_ON_TREE, "C++ within-tree gust rise differs"
-    print("C++ costs, all four milestone sets, effect ladders, stage defaults and gust rise match.")
+    print("C++ costs, all four milestone sets, effect ladders, Puffballs price, stage defaults and gust rise match.")
+
+
+def puffball_campaign(costs, milestones, price, save_from=None, max_days=MAX_DAYS):
+    """One tree, recruits on, the model's player (buy_upgrades). Puffballs (Game Off N2, one level) add nothing to the
+    expected haul here (the model has no bird), so the plain player never buys them. With save_from (a milestone index,
+    1 = the second) the player buys nothing else from that milestone on until the puffball is affordable, buys it, and
+    then goes on as before. Rows: (day, tree, haul, lifetime, balance at the nest before buying, purchases)."""
+    levels = [0] * len(NAMES)
+    balance = total = 0.0
+    tree = TreeState.fresh()
+    rows = []
+    have = False
+    for day in range(1, max_days + 1):
+        result = simulate_day(day, levels, True, tree=tree)
+        total += result.haul
+        balance += result.haul
+        nest = balance
+        tomorrow = next_tree(tree, result, total, milestones)
+        ended = total >= milestones[-1]
+        purchases = []
+        if not ended:
+            saving = save_from is not None and not have and total >= milestones[save_from]
+            if saving and balance >= price:
+                balance -= price
+                have = True
+                purchases.append(f"Puffballs ({price})")
+            if not saving or have:
+                balance, more = buy_upgrades(day, levels, balance, True, costs, tree=tomorrow)
+                purchases += more
+        rows.append((day, tree, result.haul, total, nest, purchases))
+        if ended:
+            break
+        tree = tomorrow
+    return rows
+
+
+def check_puffball_cpp():
+    """Read-only: Upgrades.cpp's PuffballCosts is PUFFBALL_COST."""
+    cpp = (Path(__file__).resolve().parents[1] / "Source/AntTreeGame/Game/Upgrades.cpp").read_text()
+    match = re.search(r"\bPuffballCosts\[\]\s*=\s*\{\s*(\d+)\s*\}", cpp)
+    assert match and int(match[1]) == PUFFBALL_COST, "C++ PuffballCosts differs from PUFFBALL_COST"
+    print(f"C++ PuffballCosts {{ {match[1]} }} matches PUFFBALL_COST.")
+
+
+def report_puffball(milestones, costs, prices):
+    """Game Off N2: when is a one-level Puffballs row first affordable? Priced so that it is out of reach before the
+    second milestone for the model's player (its balance at the nest stays below the price), and a player who starts
+    saving at the second milestone buys it at that nest or the next one."""
+    plain = puffball_campaign(costs, milestones, 0)
+    second = next(row[0] for row in plain if row[3] >= milestones[1])
+    print(f"\nPuffballs (one level); one tree, recruits on, milestones {milestones}; richness {RICHNESS_MODE}"
+          + (f", height scale {RICHNESS_HEIGHT_SCALE_M:g} m" if RICHNESS_MODE == "height" else ""))
+    print("The model's player (it never buys Puffballs: no bird in the model). Balance at the nest, before buying:")
+    print("day  tree/day    haul  lifetime  nest balance  purchases")
+    for day, tree, haul, total, nest, purchases in plain:
+        print(f"{day:3}  {tree.stage + 1:3}/{tree.day_on_tree:<3}  {haul:6.1f}  {total:8.1f}  {nest:12.1f}  "
+              f"{', '.join(purchases) or ('end card' if day == plain[-1][0] else 'save balance')}")
+    print(f"Second milestone ({milestones[1]:g}) on day {second}; end card after day {plain[-1][0]}.")
+    print("price  first nest it fits (plain player)  bought by a player saving from milestone 2  end card then")
+    for price in prices:
+        fits = next((row[0] for row in plain if row[4] >= price), None)
+        saver = puffball_campaign(costs, milestones, price, save_from=1)
+        bought = next((row[0] for row in saver if any(p.startswith("Puffballs") for p in row[5])), None)
+        print(f"{price:5}  {('day ' + str(fits)) if fits else 'never':>33}  "
+              f"{('day ' + str(bought)) if bought else 'not before the end card':>42}  after day {saver[-1][0]}")
+    check_puffball_cpp()
 
 
 def report_one_tree_fixed(milestones, costs):
@@ -618,6 +689,9 @@ def main():
                         help="with --one-tree: flies from tree 2 take this share of unguarded pieces (e.g. 0.075), "
                              "and Guards are offered (Game Off N3)")
     parser.add_argument("--guard-costs", help="with --flies: Guards level costs, e.g. 20,60,150")
+    parser.add_argument("--puffball", nargs="?", const="", default=None,
+                        help="with --one-tree and --milestones: when a one-level Puffballs row is first affordable "
+                             "(Game Off N2) at the given prices, e.g. 64,80,96 (default: a range)")
     args = parser.parse_args()
     if not 0.0 <= args.clean_rate <= 1.0:
         parser.error("--clean-rate must be between 0 and 1")
@@ -643,6 +717,10 @@ def main():
             print(f"(no automatic recommendation: {error})")
         if args.milestones:
             report_one_tree_fixed(tuple(float(v) for v in args.milestones.split(",")), costs)
+            if args.puffball is not None:
+                prices = (tuple(int(v) for v in args.puffball.split(",")) if args.puffball
+                          else tuple(sorted({48, 56, 64, 72, PUFFBALL_COST, 88, 96, 112, 128, 144})))
+                report_puffball(tuple(float(v) for v in args.milestones.split(",")), costs, prices)
         return
     candidates = []
     for costs in COST_CANDIDATES:

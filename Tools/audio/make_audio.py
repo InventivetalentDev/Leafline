@@ -369,6 +369,26 @@ def flies_hum():
     y = band(y, 200, 6000, 3)
     return norm(y, -12.0)
 
+def puffball_pop():
+    """A puffball bursting (N2), 0.6 s: a soft cork-like pop (a body sliding from 520 to 300 Hz over about 25 ms, gone
+    in 50 ms) and then the spores breathing out (airy noise centred near 900 Hz, easing down to 450 Hz, swelling over
+    20 ms and fading over 0.2 s). Peak -9 dBFS like cut_done. earshot (28 Nov), picked from seven candidates (plain
+    noise bursts read "a snare hit" z +5 and more, with "gunshot" and "explosion" strong): describe "a snare hit" z +4.4
+    (nearest), "a wooden block hit" +3.0, "a cork pop" +2.6 (plausible), "a bubble pop" +2.3, "a gunshot" +2.25 (weak);
+    AudioSet top label "Burst, pop"; match "a soft pop, like a cork popping" weak (z +2.0, the best of the seven);
+    measure -27.7 LUFS, true peak -9.0 dBTP, attack 3 ms, decay 240 ms."""
+    r = rng_for("pe"); n = N(0.6); t = tarr(n); p = t / t[-1]
+    f = 300 + 220 * np.exp(-t / 0.025)
+    pop = np.sin(TAU * np.cumsum(f) / SR) * env_ad(n, 0.002, 0.05, 3.0)
+    air = pink(n, r); breath = np.zeros(n)
+    cen = 900 * 0.5 ** p                                               # the exhale darkens as it fades
+    for c in [250, 450, 800, 1300, 2200]:
+        breath += band(air, c * 0.65, c * 1.5, 2) * np.exp(-0.5 * (np.log2(cen / c) / 0.9) ** 2)
+    breath *= env_ad(n, 0.02, 0.2, 2.0)
+    pk = lambda x: x / (np.max(np.abs(x)) + 1e-12)
+    y = pk(pop) + 0.45 * pk(breath)
+    return norm(fade(y, 0.002, 0.08), -9.0)
+
 # ---------- main ----------
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -387,6 +407,7 @@ def main():
     write("ambient_pad_loop", pad())
     write("bird_call", bird_call()); write("bird_pass", bird_pass())
     write("flies_hum", flies_hum())
+    write("puffball_pop", puffball_pop())
     print("done ->", os.path.abspath(OUT))
 
 if __name__ == "__main__":
