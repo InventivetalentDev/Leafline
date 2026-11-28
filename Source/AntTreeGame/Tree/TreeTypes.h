@@ -167,8 +167,8 @@ struct FTreeParams
 	 *  and leaves; a leaf near the top that the new wood would pass through is left out, which shifts the leaf indices after
 	 *  it, so a one-tree save's bites are dropped when the switch changes mid-stage). Off: the tree as before. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") bool bCrownTop = false;
-	/** Crown top: boughs in the ring, and the leader's length (cm). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") int32 CrownTopBoughs = 6;
+	/** Crown top: boughs in the ring (4 since 28 Nov evening: 6 crowded the follow camera at the ring), and the leader's length (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") int32 CrownTopBoughs = 4;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") float CrownLeaderLength = 1800.f;
 	/** Extra radius at the point where the branch leaves its parent, as a fraction of the branch's base radius (roots and
 	 *  limbs; boughs get 0.8x, twigs 0.5x). */
