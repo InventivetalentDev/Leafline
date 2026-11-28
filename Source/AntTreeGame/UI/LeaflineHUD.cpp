@@ -389,9 +389,9 @@ namespace
 	 *  words, and a shorter form where the panel is too narrow. */
 	const TCHAR* BirdBandWords(int32 Band, bool bShort)
 	{
-		if (Band == 0) return TEXT("watching this bough");
+		if (Band == 0) return TEXT("watching this branch");
 		if (bShort) return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
-		return Band == 1 ? TEXT("watching the boughs below you") : Band == 2 ? TEXT("watching the boughs around you") : TEXT("watching the boughs above you");
+		return Band == 1 ? TEXT("watching the branches below you") : Band == 2 ? TEXT("watching the branches around you") : TEXT("watching the branches above you");
 	}
 }
 
@@ -440,8 +440,8 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 	else if (GBirdHint == 1)
 	{
 		const bool bBait = Bird && Bird->IsBaitOn(), bCover = Bird && Bird->Tuning.bDiveFromAbove;
-		Text = bCover && bBait ? TEXT("{Grip} Grip, get under a bough, or {Drop} drop your piece to draw it away.")
-			: bCover ? TEXT("{Grip} Grip, or get under a bough.")
+		Text = bCover && bBait ? TEXT("{Grip} Grip, get under a branch, or {Drop} drop your piece to draw it away.")
+			: bCover ? TEXT("{Grip} Grip, or get under a branch.")
 			: bBait ? TEXT("{Grip} Grip, or {Drop} drop your piece to draw it away.")
 			: TEXT("{Grip} Grip when it dives.");
 	}
