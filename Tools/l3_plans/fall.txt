@@ -1,0 +1,38 @@
+# L3 fall: the scout on the windward trunk with a big piece; a full gust blows it off. Shots while it falls and lands
+# (shadow on): the disc leaves the bark, then shows on the ground below as the ant nears it.
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.NewDay 517192
+0|Leaf.AntShadow 1
+3|Leaf.Cinematic 1
+4|Leaf.FaceWind exposed
+4.5|Leaf.Carry 1
+4.7|Leaf.Tune cam BoomLength 120
+6.2|Leaf.Gust 1
+8.2|SHOT fall00
+8.6|SHOT fall01
+9|SHOT fall02
+9.4|SHOT fall03
+9.8|SHOT fall04
+10.2|SHOT fall05
+10.6|SHOT fall06
+11|SHOT fall07
+11.4|SHOT fall08
+11.8|SHOT fall09
+12.2|SHOT fall10
+12.6|SHOT fall11
+13|SHOT fall12
+13.4|SHOT fall13
+13.8|SHOT fall14
+14.2|SHOT fall15
+14.6|SHOT fall16
+15|SHOT fall17
+15.4|SHOT fall18
+15.8|SHOT fall19
+16.2|SHOT fall20
+16.6|SHOT fall21
+17|SHOT fall22
+17.4|SHOT fall23
+17.9|Leaf.AntShadow info
+20.9|Leaf.QuitAfter 1

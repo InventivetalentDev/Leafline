@@ -1,0 +1,42 @@
+# L3 contact shadow: each pose shot with Leaf.AntShadow 0 then 1 (seed 517192, day 1 morning, wind calm, no bird).
+# ROOT=<tree> SHOTCMD="HighResShot 1920x1080" Tools/floorfar_shots.sh l3 Tools/l3_plans/shadow.txt
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.NewDay 517192
+3|Leaf.Cinematic 1
+4|Leaf.AntIdle spawn 3
+5|Leaf.Aim 170 -35
+9|SHOT nest-off
+9.5|Leaf.AntShadow 1
+11|SHOT nest-on
+11.5|Leaf.AntShadow info
+12|Leaf.AntShadow 0
+12|Leaf.FaceWind exposed
+13|Leaf.Aim trunk -15
+17|SHOT trunkexp-off
+17.5|Leaf.AntShadow 1
+19|SHOT trunkexp-on
+20|Leaf.AntShadow 0
+20|Leaf.FaceWind sheltered
+21|Leaf.Aim trunk -15
+25|SHOT trunkshel-off
+25.5|Leaf.AntShadow 1
+27|SHOT trunkshel-on
+28|Leaf.AntShadow 0
+28|Leaf.Teleport 55 0.37
+29|Leaf.Aim trunk -35
+33|SHOT bough-off
+33.5|Leaf.AntShadow 1
+35|SHOT bough-on
+36|Leaf.AntShadow 0
+36|Leaf.Teleport 400 0.5
+37|Leaf.Aim 170 -30
+41|SHOT twig-off
+41.5|Leaf.AntShadow 1
+43|SHOT twig-on
+43.5|Leaf.AntShadow info
+44|Leaf.LightInfo
+45|Leaf.QuitAfter 1
