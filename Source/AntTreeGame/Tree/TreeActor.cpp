@@ -716,6 +716,29 @@ void ATreeActor::GrowShape(int32 Seed)
 
 	// Leaves: one mesh section per limb, so a cut rebuilds only a small chunk.
 	Leaves.Build(Skeleton, PlainField.IsValid() ? PlainField : Field);
+	if (Params.bCrownTop)
+	{
+		// L1: the crown top's leaves (on its leader and ring boughs, the only boughs whose parent is the trunk, and their twigs)
+		// against the rest of the tree: is it a patch richer than anything else?
+		TArray<float> Top, Rest;
+		for (int32 i = 0; i < Leaves.Num(); ++i)
+		{
+			const FTreeLeaf& L = Leaves.Get(i);
+			int32 B = L.Branch;
+			while (B != INDEX_NONE && Skeleton.Branches[B].Level > 2) B = Skeleton.Branches[B].Parent;
+			const bool bTop = B != INDEX_NONE && Skeleton.Branches[B].Level == 2 && Skeleton.Branches[B].Parent == 0;
+			(bTop ? Top : Rest).Add(L.Richness);
+		}
+		Top.Sort();
+		Rest.Sort();
+		auto Above = [](const TArray<float>& A, float X) { int32 N = 0; for (float V : A) N += V >= X ? 1 : 0; return N; };
+		if (Top.Num() > 0 && Rest.Num() > 0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Crown top leaves: %d of %d; richness min %.2f, median %.2f, max %.2f (rest of the tree: median %.2f, 95th %.2f, max %.2f); at 2.5 or more: %d of the crown top, %d elsewhere; above the rest's max: %d"),
+				Top.Num(), Leaves.Num(), Top[0], Top[Top.Num() / 2], Top.Last(), Rest[Rest.Num() / 2], Rest[(int32)(Rest.Num() * 0.95f)], Rest.Last(),
+				Above(Top, 2.5f), Above(Rest, 2.5f), Above(Top, Rest.Last() + 1e-4f));
+		}
+	}
 	// Knot dents last: the leaves (and the knots) are placed on the field without them.
 	ApplyKnotDents();
 	if (Field.HasDents())

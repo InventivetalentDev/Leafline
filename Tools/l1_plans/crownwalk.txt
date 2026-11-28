@@ -1,0 +1,96 @@
+# L1: walks over the crown top (Leaf.CrownTop 1) with the follow camera, HUD on; shots and camera positions every 3 s.
+# Branches 973 (the leader) and 974-979 (the ring) on seed 675856; 0 is the trunk.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.CrownTop 1
+0|Leaf.Tune look SunTimeOverride 0.5
+6|Leaf.Teleport 0 0.93
+7|Leaf.Aim up 25
+9|Leaf.AutoMove 1
+12|SHOT trunkup-1
+12|Leaf.LightInfo
+15|SHOT trunkup-2
+15|Leaf.LightInfo
+18|SHOT trunkup-3
+18|Leaf.LightInfo
+21|SHOT trunkup-4
+21|Leaf.LightInfo
+24|SHOT trunkup-5
+24|Leaf.LightInfo
+27|SHOT trunkup-6
+27|Leaf.LightInfo
+30|SHOT trunkup-7
+30|Leaf.LightInfo
+31|Leaf.AutoMove 0
+31|Leaf.AutoStrafe 0
+32|Leaf.Teleport 973 0.15
+33|Leaf.Aim up 25
+35|Leaf.AutoMove 1
+38|SHOT leader-1
+38|Leaf.LightInfo
+41|SHOT leader-2
+41|Leaf.LightInfo
+44|SHOT leader-3
+44|Leaf.LightInfo
+47|SHOT leader-4
+47|Leaf.LightInfo
+50|SHOT leader-5
+50|Leaf.LightInfo
+53|SHOT leader-6
+53|Leaf.LightInfo
+54|Leaf.AutoMove 0
+54|Leaf.AutoStrafe 0
+55|Leaf.Teleport 974 0.1
+57|Leaf.AutoMove 1
+60|SHOT bough-1
+60|Leaf.LightInfo
+63|SHOT bough-2
+63|Leaf.LightInfo
+66|SHOT bough-3
+66|Leaf.LightInfo
+69|SHOT bough-4
+69|Leaf.LightInfo
+72|SHOT bough-5
+72|Leaf.LightInfo
+73|Leaf.AutoMove 0
+73|Leaf.AutoStrafe 0
+74|Leaf.Teleport 977 0.1
+76|Leaf.AutoMove 1
+79|SHOT bough2-1
+79|Leaf.LightInfo
+82|SHOT bough2-2
+82|Leaf.LightInfo
+85|SHOT bough2-3
+85|Leaf.LightInfo
+88|SHOT bough2-4
+88|Leaf.LightInfo
+91|SHOT bough2-5
+91|Leaf.LightInfo
+92|Leaf.AutoMove 0
+92|Leaf.AutoStrafe 0
+93|Leaf.Teleport 0 0.955
+94|Leaf.Aim trunk 0
+96|Leaf.AutoStrafe 1
+99|SHOT ring-1
+99|Leaf.LightInfo
+102|SHOT ring-2
+102|Leaf.LightInfo
+105|SHOT ring-3
+105|Leaf.LightInfo
+108|SHOT ring-4
+108|Leaf.LightInfo
+111|SHOT ring-5
+111|Leaf.LightInfo
+114|SHOT ring-6
+114|Leaf.LightInfo
+117|SHOT ring-7
+117|Leaf.LightInfo
+120|SHOT ring-8
+120|Leaf.LightInfo
+121|Leaf.AutoMove 0
+121|Leaf.AutoStrafe 0
+122|Leaf.QuitAfter 1

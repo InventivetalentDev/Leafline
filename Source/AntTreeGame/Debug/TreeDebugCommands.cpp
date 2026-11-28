@@ -214,9 +214,14 @@ namespace
 		ADayDirector* D = ADayDirector::Get(World);
 		ATreeActor* Tree = ATreeActor::Get(World);
 		ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
-		if (!D || !Tree || !GI) return;
-		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !ATreeActor::IsCrownTopOn(Tree->Params);
+		// The override first, so the command also works at launch (before the tree exists): every tree grown from now on.
+		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !(Tree && ATreeActor::IsCrownTopOn(Tree->Params));
 		ATreeActor::SetCrownTopOverride(bOn);
+		if (!D || !Tree || !GI)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.CrownTop: crown top %s for every tree grown from now on"), bOn ? TEXT("on") : TEXT("off"));
+			return;
+		}
 		Tree->Params.bCrownTop = bOn;
 		UE_LOG(LogLeafline, Log, TEXT("Leaf.CrownTop: crown top %s; growing tree %d again, fresh"), bOn ? TEXT("on") : TEXT("off"), D->GetStage() + 1);
 		// Same as Leaf.Collars: the same stage and seed, saved bites dropped.
