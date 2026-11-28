@@ -3,6 +3,8 @@
 #include "UI/PromptIcons.h"
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
+#include "UI/HudTimeline.h"
+#include "UI/HintQueue.h"
 #include "Misc/App.h"
 #include "CoreGlobals.h"
 #include "Debug/LeafDebug.h"
@@ -136,6 +138,16 @@ namespace
 	/** Leaf.HudIcons: the icon versions of the wind panel and the carry read-out (off: the text HUD exactly as before). */
 	bool GHudIcons = true;
 
+	/** D, the hint queue (FDayTuning::bHintQueue): whether it was on last frame (a change resets it), and the route hints
+	 *  due from the cut arc (amber once per save, tint twice; marked seen when shown) with the tint's queue id. */
+	bool GQueueWasOn = false;
+	bool GAmberDue = false;
+	bool GTintDue = false;
+	bool GTintMarked = false;
+	FString GTintId;
+	/** The large shift prompt drew last frame (the patch read-out stays out of its way). */
+	bool GShiftBigDrawn = false;
+
 	/** P3: the grip prompt for an empty ant while a gust pushes it: on above FWindTuning::EmptyPushPrompt (cm/s of drift),
 	 *  off under half of it, so it does not flicker as the drift eases. */
 	bool GEmptyPushPromptOn = false;
@@ -268,6 +280,7 @@ void ALeaflineHUD::DrawBuildLine(const AAntPawn* Ant, const ADayDirector* D, flo
 void ALeaflineHUD::DrawHUD()
 {
 	MenuHits.Reset();
+	LeafHudLog::BeginFrame();
 	if (bHideAll || !Canvas) return;
 	Super::DrawHUD();
 
@@ -279,11 +292,17 @@ void ALeaflineHUD::DrawHUD()
 
 	if (GetOwningPlayerController() && GetOwningPlayerController()->IsPaused())
 	{
+		LeafHudLog::Note(TEXT("screen"), TEXT("Pause"));
 		DrawPause(Scale);
 		return;
 	}
 	if (D)
 	{
+		static const TCHAR* ScreenNames[] = { TEXT("Title"), TEXT("Recap"), TEXT("EndCard"), TEXT("Nest"), TEXT("Move") };
+		const EDayPhase Ph = D->GetPhase();
+		const int32 Si = Ph == EDayPhase::Title ? 0 : Ph == EDayPhase::Recap ? 1 : Ph == EDayPhase::EndCard ? 2 : Ph == EDayPhase::Nest ? 3 : Ph == EDayPhase::Move ? 4 : -1;
+		if (Si >= 0) LeafHudLog::Note(TEXT("screen"), ScreenNames[Si]);
+		if (D->IsHarvest()) LeafHudLog::Note(TEXT("screen"), TEXT("Harvest"));
 		switch (D->GetPhase())
 		{
 		case EDayPhase::Title: DrawTitle(D, Scale); return;
@@ -359,11 +378,28 @@ void ALeaflineHUD::DrawHUD()
 				? TEXT("Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the blue-green trail to ride it up")
 				: TEXT("Your first worker walks home on its own. Hold {Follow} on the blue-green trail to ride it up");
 		}
-		if (!Goal.IsEmpty())
+		if (!Goal.IsEmpty() && D->Tuning.bHintQueue)
+		{
+			// The queue: a goal is held while true and waits its turn (bGoalShown stays false: it blocks nothing itself).
+			if (LeafHintQueue::Offer(Ant->GetWorkerIndex() == 0 ? TEXT("goal-climb") : TEXT("goal-ride"), LeafHintQueue::EKind::Goal, 0.f))
+			{
+				DrawTextPanel(Goal, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 1.f, 700.f);
+				LeafHudLog::Note(TEXT("goal"), Goal);
+			}
+		}
+		else if (!Goal.IsEmpty())
 		{
 			DrawTextPanel(Goal, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 1.f, 700.f);
+			LeafHudLog::Note(TEXT("goal"), Goal);
 			bGoalShown = true;
 		}
+	}
+	const bool bQueue = D && D->Tuning.bHintQueue;
+	if (bQueue != GQueueWasOn)
+	{
+		GQueueWasOn = bQueue;
+		LeafHintQueue::Reset();
+		UE_LOG(LogLeafline, Log, TEXT("Queue: hint queue %s"), bQueue ? TEXT("on") : TEXT("off"));
 	}
 	// The bird's three hints (overseer, 28 Nov), each once a game session, at the moment it is true (display only).
 	bool bBirdHint = false;
@@ -383,9 +419,23 @@ void ALeaflineHUD::DrawHUD()
 		{
 			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FlyMetres * 100.f, FLinearColor(0.95f, 0.95f, 0.9f, 0.95f), 1, Scale);
 		}
-		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
+		const FString FliesText = Flies && Flies->Tuning.bClingInGust
+			? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
+			: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter.");
+		if (bQueue)
+		{
+			// The queue: danger, for FliesHintSeconds once each hint day, while a swarm is out.
+			if (Flies && Flies->ShouldShowHint() && LeafHintQueue::Offer(FString::Printf(TEXT("flies-d%d"), D->GetDay()), LeafHintQueue::EKind::Danger, D->Tuning.FliesHintSeconds))
+			{
+				bFliesHint = true;
+				LeafHudLog::Note(TEXT("flies"), TEXT("Flies wait where the air is still..."));
+				DrawTextPanel(FliesText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			}
+		}
+		else if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
 			bFliesHint = true;
+			LeafHudLog::Note(TEXT("flies"), TEXT("Flies wait where the air is still..."));
 			DrawTextPanel(Flies->Tuning.bClingInGust
 				? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
 				: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
@@ -395,7 +445,23 @@ void ALeaflineHUD::DrawHUD()
 		// goal has the spot, below the bird's and the flies' hints when they show. Display only.
 		static int32 PuffHintDay = -1;
 		static float PuffHintUntil = 0.f;
-		if (Bird && Bird->ShouldShowPuffballHint() && !bGoalShown)
+		if (bQueue)
+		{
+			// The queue: a tip, 9 s once each puffball day, while a puffball is whole and the bird has not left.
+			if (Bird && Bird->ShouldShowPuffballHint() && LeafHintQueue::Offer(FString::Printf(TEXT("puffball-d%d"), D->GetDay()), LeafHintQueue::EKind::Tip, 9.f))
+			{
+				if (PuffHintDay != D->GetDay())
+				{
+					PuffHintDay = D->GetDay();
+					UE_LOG(LogLeafline, Log, TEXT("Puffball hint shown (day %d, %d puffballs)"), D->GetDay(), Bird->NumPuffballs());
+				}
+				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
+				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
+					160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			}
+		}
+		else if (Bird && Bird->ShouldShowPuffballHint() && !bGoalShown)
 		{
 			const float NowP = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 			if (PuffHintDay != D->GetDay())
@@ -407,6 +473,7 @@ void ALeaflineHUD::DrawHUD()
 			if (NowP < PuffHintUntil)
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
+				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
 				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
 					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
@@ -415,16 +482,45 @@ void ALeaflineHUD::DrawHUD()
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
-	// R1's amber hint: set by the cut arc the first time it reads amber (once per save), drawn like the knot hint.
-	if (GetWorld() && GetWorld()->GetRealTimeSeconds() < AmberHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	// The queue: R1's amber and tint hints are tips, due from the cut arc while the piece is being cut or carried, and
+	// marked seen (amber once per save, tint twice) only when they show.
+	if (bQueue)
 	{
+		ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance());
+		const bool bPiece = Ant && D && D->GetPhase() == EDayPhase::Shift && (Ant->IsCutting() || Ant->IsCarrying());
+		if (GAmberDue && (!bPiece || LeafHintQueue::IsDone(TEXT("amber")) || !HintGI)) GAmberDue = false;
+		if (GAmberDue && LeafHintQueue::Offer(TEXT("amber"), LeafHintQueue::EKind::Tip, 7.f))
+		{
+			if (!HintGI->HasSeenAmberHint()) HintGI->MarkAmberHintSeen();
+			LeafHudLog::Note(TEXT("amber"), TEXT("Your trail keeps out of the wind, so this bigger piece gets home."));
+			DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+				SecondaryText(Scale), Scale, 0.75f, 700.f);
+		}
+		if (GTintDue && (!bPiece || LeafHintQueue::IsDone(GTintId) || !HintGI)) GTintDue = false;
+		if (GTintDue && LeafHintQueue::Offer(GTintId, LeafHintQueue::EKind::Tip, 7.f))
+		{
+			if (!GTintMarked)
+			{
+				GTintMarked = true;
+				HintGI->MarkRouteTintHint();
+			}
+			LeafHudLog::Note(TEXT("tint"), TEXT("The red stretches of your trail are where a gust would take it."));
+			DrawTextPanel(TEXT("The red stretches of your trail are where a gust would take it."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+				SecondaryText(Scale), Scale, 0.75f, 700.f);
+		}
+	}
+	// R1's amber hint: set by the cut arc the first time it reads amber (once per save), drawn like the knot hint.
+	if (!bQueue && GetWorld() && GetWorld()->GetRealTimeSeconds() < AmberHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	{
+		LeafHudLog::Note(TEXT("amber"), TEXT("Your trail keeps out of the wind, so this bigger piece gets home."));
 		DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 	}
 	// R1's tint hint: set by the cut arc the first two times a red cut shows a tint (per save), drawn like the amber hint.
 	if (!Ant || !Ant->IsCutting()) bTintHintCounted = false;
-	if (GetWorld() && GetWorld()->GetRealTimeSeconds() < TintHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	if (!bQueue && GetWorld() && GetWorld()->GetRealTimeSeconds() < TintHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
 	{
+		LeafHudLog::Note(TEXT("tint"), TEXT("The red stretches of your trail are where a gust would take it."));
 		DrawTextPanel(TEXT("The red stretches of your trail are where a gust would take it."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 	}
@@ -440,6 +536,14 @@ void ALeaflineHUD::DrawHUD()
 	DrawDeliveryPops(Lines, Scale);
 	DrawPrompt(Ant, D, Scale);
 	if (D) DrawShiftBanner(D, Scale, Dt);
+	if (bQueue)
+	{
+		LeafHintQueue::FGaps Gaps;
+		Gaps.Reach = D->Tuning.HintGapReach;
+		Gaps.Goal = D->Tuning.HintGapGoal;
+		Gaps.Tip = D->Tuning.HintGapTip;
+		LeafHintQueue::Arbitrate(BannerTime > 0.f, Gaps);
+	}
 }
 
 namespace
@@ -453,6 +557,22 @@ namespace
 	float GBirdHintUntil = 0.f;
 	/** The day hint a showed (hint c waits for a later day). */
 	int32 GBirdHintADay = -1;
+	/** The hint queue (FDayTuning::bHintQueue): the bird's hints due and since when (real seconds); the knot hint due. */
+	bool GBirdHintDue[3] = { false, false, false };
+	float GBirdHintDueAt[3] = { 0.f, 0.f, 0.f };
+	bool GKnotHintDue = false;
+
+	/** The bird's hint text (a: it is out, b: how to answer a dive, c: where it watches). */
+	FString BirdHintText(int32 Kind, const ABirdSystem* Bird)
+	{
+		if (Kind == 0) return TEXT("A bird is out today. It dives from above at ants carrying pieces in the open.");
+		if (Kind == 2) return TEXT("It watches where the colony cut yesterday.");
+		const bool bBait = Bird && Bird->IsBaitOn(), bCover = Bird && Bird->Tuning.bDiveFromAbove;
+		return bCover && bBait ? TEXT("{Grip} Grip, get under a branch, or {Drop} drop your piece to draw it away.")
+			: bCover ? TEXT("{Grip} Grip, or get under a branch.")
+			: bBait ? TEXT("{Grip} Grip, or {Drop} drop your piece to draw it away.")
+			: TEXT("{Grip} Grip when it dives.");
+	}
 
 	/** The HUD bird line while it circles over old lines, for the controlled ant (ABirdSystem::GetHuntBandFor). The short
 	 *  form at every resolution (28 Nov, overseer). */
@@ -479,6 +599,7 @@ void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y
 		UE_LOG(LogLeafline, Log, TEXT("Shift icon %s beside the worker pips"), bShow ? TEXT("shown") : TEXT("hidden"));
 	}
 	if (!bShow) return;
+	LeafHudLog::Note(TEXT("shift-tag"), TEXT("{Cycle} shift"));
 	const FString Text = TEXT("{Cycle}  shift");
 	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
 	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
@@ -487,6 +608,56 @@ void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y
 bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
 {
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	if (D && D->Tuning.bHintQueue)
+	{
+		// The queue: each hint is due at the same moment as before (a goal no longer holds a or c back) and waits its turn;
+		// a and b are danger, c a tip. b stays due 8 s (the dive); a and c while the bird is out. A b that never showed can
+		// come again at the next dive.
+		if (Bird && Bird->IsPresent() && !Bird->IsGoneForDay())
+		{
+			const bool bCircling = Bird->GetState() == EBirdState::Circling;
+			auto Due = [&](int32 Kind, const TCHAR* Why)
+			{
+				GBirdHintShown[Kind] = true;
+				GBirdHintDue[Kind] = true;
+				GBirdHintDueAt[Kind] = Now;
+				if (Kind == 0 && D) GBirdHintADay = D->GetDay();
+				UE_LOG(LogLeafline, Log, TEXT("Bird hint %c due (%s)"), TCHAR('a' + Kind), Why);
+			};
+			if (!GBirdHintShown[1] && (Bird->IsDivingAt(Ant) || D->GetBirdPromptWorker() != INDEX_NONE))
+				Due(1, Bird->IsDivingAt(Ant) ? TEXT("a dive at the player's ant") : TEXT("the shift prompt"));
+			else if (!GBirdHintShown[0] && Bird->IsHintDay() && bCircling)
+				Due(0, TEXT("the first bird day, circling"));
+			else if (!GBirdHintShown[2] && GBirdHintShown[0] && D->GetDay() > GBirdHintADay && Bird->WatchesYesterday() && bCircling)
+				Due(2, TEXT("watching yesterday's lines, circling"));
+		}
+		static const TCHAR* Ids[3] = { TEXT("bird-a"), TEXT("bird-b"), TEXT("bird-c") };
+		static const float Secs[3] = { 9.f, 7.f, 8.f };
+		bool bDrawn = false;
+		for (int32 k = 0; k < 3; ++k)
+		{
+			if (!GBirdHintDue[k]) continue;
+			const bool bOut = Bird && Bird->IsPresent() && !Bird->IsGoneForDay() && (k != 1 || Now - GBirdHintDueAt[1] < 8.f);
+			if (!bOut || LeafHintQueue::IsDone(Ids[k]))
+			{
+				GBirdHintDue[k] = false;
+				if (!LeafHintQueue::HasShown(Ids[k]))
+				{
+					UE_LOG(LogLeafline, Log, TEXT("Queue: %s dropped unshown (no longer true)"), Ids[k]);
+					if (k == 1) GBirdHintShown[1] = false;
+				}
+				continue;
+			}
+			if (!bDrawn && LeafHintQueue::Offer(Ids[k], k == 2 ? LeafHintQueue::EKind::Tip : LeafHintQueue::EKind::Danger, Secs[k]))
+			{
+				const FString Text = BirdHintText(k, Bird);
+				LeafHudLog::Note(Ids[k], Text);
+				DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+				bDrawn = true;
+			}
+		}
+		return bDrawn;
+	}
 	// A puffball sent the bird away (N2): a bird hint still up (grip, drop the piece) would contradict the HUD; it ends.
 	if (Bird && Bird->IsGoneForDay() && GBirdHint >= 0 && Now < GBirdHintUntil)
 	{
@@ -539,6 +710,7 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 		Text = TEXT("It watches where the colony cut yesterday.");
 	}
 	// The box at 75% of the skin's opacity (0.8 x 0.75 = 60%) so the world shows through (owner, 15 Nov).
+	LeafHudLog::Note(GBirdHint == 0 ? TEXT("bird-a") : GBirdHint == 1 ? TEXT("bird-b") : TEXT("bird-c"), Text);
 	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 	return true;
 }
@@ -548,6 +720,41 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
+	if (D && D->Tuning.bHintQueue)
+	{
+		// The queue: due as a warning starts with a knot within 8 m (whatever else shows), danger, while the warning or the
+		// gust lasts; marked shown when it shows, so a missed one comes at a later warning.
+		if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !GKnotHintDue)
+		{
+			const ATreeActor* Tree = ATreeActor::Get(this);
+			const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+			double Dist = -1.0;
+			const int32 Knot = Tree && M ? Tree->FindNearestKnot(M->GetSurfacePosition(), 800.0, &Dist) : INDEX_NONE;
+			if (Knot != INDEX_NONE)
+			{
+				GKnotHintDue = true;
+				UE_LOG(LogLeafline, Log, TEXT("Knot hint due: a gust warning with knot %d %.1f m from the ant"), Knot, Dist / 100.0);
+			}
+		}
+		bKnotHintWarnSeen = bWarn;
+		if (!GKnotHintDue) return false;
+		if (!(bWarn || (Wind && Wind->IsGustActive())) || LeafHintQueue::IsDone(TEXT("knot")))
+		{
+			GKnotHintDue = false;
+			if (!LeafHintQueue::HasShown(TEXT("knot"))) UE_LOG(LogLeafline, Log, TEXT("Queue: knot dropped unshown (the gust is over)"));
+			return false;
+		}
+		if (!LeafHintQueue::Offer(TEXT("knot"), LeafHintQueue::EKind::Danger, 9.f)) return false;
+		if (!GKnotHintShown)
+		{
+			GKnotHintShown = true;
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown"));
+		}
+		LeafHudLog::Note(TEXT("knot"), TEXT("A knot in the bark. Nothing can reach an ant in there."));
+		DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+			SecondaryText(Scale), Scale, 0.75f, 700.f);
+		return true;
+	}
 	// Only as a warning starts (not part-way through one), and not while a goal or the bird's hint has the spot.
 	if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !bBlocked)
 	{
@@ -564,6 +771,7 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	}
 	bKnotHintWarnSeen = bWarn;
 	if (bBlocked || Now >= KnotHintUntil) return false;
+	LeafHudLog::Note(TEXT("knot"), TEXT("A knot in the bark. Nothing can reach an ant in there."));
 	DrawTextPanel(TEXT("A knot in the bark. Nothing can reach an ant in there."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 		SecondaryText(Scale), Scale, 0.75f, 700.f);
 	return true;
@@ -622,17 +830,20 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	}
 	if (!AfterAll.IsEmpty())
 	{
+		LeafHudLog::Note(TEXT("after-all"), AfterAll);
 		DrawTextPanel(AfterAll, CX, Y, Style.CutDanger, SecondaryText(Scale), Scale, 1.f, 900.f, Swatch);
 	}
 	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
 	else if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
 		!D->IsWatchingReturning(Watched))
 	{
+		LeafHudLog::Note(TEXT("heads-home"), FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1));
 		DrawTextPanel(FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1), CX, Y, TextColor,
 			SecondaryText(Scale), Scale);
 	}
 	if (BannerTime <= 0.f) return;
 	BannerTime = FMath::Max(0.f, BannerTime - Dt);
+	LeafHudLog::Note(TEXT("banner"), BannerTitle.IsEmpty() ? BannerLine : BannerTitle + TEXT(" / ") + BannerLine);
 	const float A = FMath::Clamp(BannerTime / 0.6f, 0.f, 1.f);
 	UFont* Font = GEngine->GetMediumFont();
 	const float TitleH = BannerTitle.IsEmpty() ? 0.f : (Style.PrimaryHeight + Style.Gap) * Scale;
@@ -1403,8 +1614,16 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	{
 		if (ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance()); HintGI && !HintGI->HasSeenAmberHint())
 		{
-			HintGI->MarkAmberHintSeen();
-			AmberHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+			if (RouteDir->Tuning.bHintQueue)
+			{
+				if (!GAmberDue) UE_LOG(LogLeafline, Log, TEXT("Queue: amber due (the cut reads amber)"));
+				GAmberDue = true; // the queue marks it seen when it shows
+			}
+			else
+			{
+				HintGI->MarkAmberHintSeen();
+				AmberHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+			}
 		}
 	}
 	// R1 (fallback (a)): the first two cuts that read red with a tint on the scout's trail (per save), once each, the hint
@@ -1415,14 +1634,29 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		bTintHintCounted = true;
 		if (ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance()); HintGI && HintGI->GetRouteTintHints() < 2)
 		{
-			HintGI->MarkRouteTintHint();
-			TintHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+			if (RouteDir->Tuning.bHintQueue)
+			{
+				// Once per cut: a new queue id for each count, so a second red cut can show it again.
+				if (!GTintDue)
+				{
+					GTintDue = true;
+					GTintMarked = false;
+					GTintId = FString::Printf(TEXT("tint-%d-%d"), HintGI->GetRouteTintHints() + 1, Ant->GetCuttingLeaf());
+					UE_LOG(LogLeafline, Log, TEXT("Queue: %s due (a red cut with a tint)"), *GTintId);
+				}
+			}
+			else
+			{
+				HintGI->MarkRouteTintHint();
+				TintHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+			}
 		}
 	}
 	// O5: under the limit, the label says the mark is the limit.
 	const bool bUpToMark = bShowMark && SafeMark > 0.f && SafeMark < Cap && bRoute && Judged.Label == RouteRisk::ELabel::AnyGust;
 	const FString Label = bUpToMark ? FString(TEXT("Safe in any gust up to the mark")) : bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
 		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
+	LeafHudLog::Note(TEXT("cut-label"), Label);
 	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
 }
 
@@ -1658,12 +1892,13 @@ void ALeaflineHUD::DrawPatchPreview(const AAntPawn* Ant, const ALineSystem* Line
 {
 	if (Ant->IsCarrying()) return;
 	// The large shift prompt (O4) sits where the read-out goes, for its few seconds.
-	if (GShiftBigAnt.IsValid() && GShiftBigAnt.Get() == Ant) return;
+	if (GShiftBigAnt.IsValid() && GShiftBigAnt.Get() == Ant && (!ADayDirector::Get(this) || !ADayDirector::Get(this)->Tuning.bHintQueue || GShiftBigDrawn)) return;
 	int32 Leaf = Ant->GetLeafInReach();
 	if (Leaf == INDEX_NONE && Ant->IsCutting()) Leaf = Ant->GetCuttingLeaf();
 	// The read-out is measured at the mouth, like the cut reach. No cuttable leaf there but a spent one: the bough is stripped.
 	auto DrawStripped = [&]()
 	{
+		LeafHudLog::Note(TEXT("patch"), TEXT("No leaf left here. Climb higher for fresh leaves."));
 		DrawTextPanel(TEXT("No leaf left here. Climb higher for fresh leaves."), Canvas->ClipX * 0.5f, Canvas->ClipY - 250.f * Scale, Style.Rich, SecondaryText(Scale), Scale);
 	};
 	if (Leaf == INDEX_NONE)
@@ -1698,6 +1933,7 @@ void ALeaflineHUD::DrawPatchPreview(const AAntPawn* Ant, const ALineSystem* Line
 	const TCHAR* Where = P.Leaves.Num() > 1 ? TEXT("these leaves") : TEXT("this leaf");
 	const FString Text = P.Pieces == 1 ? FString::Printf(TEXT("1 piece left on %s"), Where)
 		: FString::Printf(TEXT("About %d pieces on %s%s"), P.Pieces, Where, ValueWords(P.Richness, TreeMul, PatchTree && PatchTree->Params.RichnessHeightScale > 0.f));
+	LeafHudLog::Note(TEXT("patch"), Text);
 	DrawTextPanel(Text, Canvas->ClipX * 0.5f, Canvas->ClipY - 250.f * Scale, Lines->GetLineColor(Lines->GetNextLineNumber(), 0.3f), SecondaryText(Scale), Scale);
 }
 
@@ -1735,6 +1971,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 {
 	FString Prompt;
 	bool bBigPrompt = false;
+	bool bBigPromptShift = false;
 	if (Ant)
 	{
 		const UAntMovementComponent* M = Ant->GetAntMovement();
@@ -1762,7 +1999,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		if (D && M && D->Tuning.bShiftHints)
 		{
 			const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
-			if (GShiftBigAnt.IsValid() && (GShiftBigAnt.Get() != Ant || Now > GShiftBigUntil || !D->CanCycleWorker()))
+			const bool bQ = D->Tuning.bHintQueue;
+			if (GShiftBigAnt.IsValid() && (GShiftBigAnt.Get() != Ant || (bQ ? LeafHintQueue::IsDone(TEXT("big-shift")) : Now > GShiftBigUntil) || !D->CanCycleWorker()))
 			{
 				GShiftBigAnt.Reset();
 				UE_LOG(LogLeafline, Log, TEXT("Large shift prompt ended"));
@@ -1771,14 +2009,21 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				&& !Ant->IsCutting() && !D->IsNearNest(M->GetSurfacePosition()) && D->CanCycleWorker())
 			{
 				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
-				if (GI && !GI->HasSeenShiftPrompt())
+				if (GI && !GI->HasSeenShiftPrompt() && !(bQ && LeafHintQueue::IsDone(TEXT("big-shift"))))
 				{
-					GI->MarkShiftPromptSeen();
+					if (!bQ) GI->MarkShiftPromptSeen(); // the queue marks it when it shows
 					GShiftBigAnt = Ant;
 					GShiftBigUntil = Now + 7.f;
 				}
 			}
 			bShiftBig = GShiftBigAnt.Get() == Ant;
+			// The queue: in reach, 7 s on screen; until then the patch read-out and the usual prompt keep their place.
+			if (bShiftBig && bQ)
+			{
+				bShiftBig = LeafHintQueue::Offer(TEXT("big-shift"), LeafHintQueue::EKind::Reach, 7.f);
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (bShiftBig && GI && !GI->HasSeenShiftPrompt()) GI->MarkShiftPromptSeen();
+			}
 		}
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
@@ -1819,6 +2064,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		{
 			Prompt = TEXT("{Cycle}: shift to another ant");
 			bBigPrompt = true;
+			bBigPromptShift = true;
 		}
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
@@ -1837,11 +2083,18 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
 				if (GI && !GI->HasSeenRidePrompt())
 				{
-					GI->MarkRidePromptSeen();
+					if (!D->Tuning.bHintQueue) GI->MarkRidePromptSeen(); // the queue marks it when it shows
 					BigRideAnt = Ant;
 				}
 			}
 			bBigPrompt = BigRideAnt.Get() == Ant;
+			// The queue: in reach, held while this ant stands at the nest; until it shows, the usual size.
+			if (bBigPrompt && D && D->Tuning.bHintQueue)
+			{
+				bBigPrompt = LeafHintQueue::Offer(TEXT("big-ride"), LeafHintQueue::EKind::Reach, 0.f);
+				ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+				if (bBigPrompt && GI && !GI->HasSeenRidePrompt()) GI->MarkRidePromptSeen();
+			}
 		}
 	}
 	else if (D && D->GetPhase() == EDayPhase::AllHome)
@@ -1853,6 +2106,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString::Printf(TEXT("The day is over. Everyone is home: %d workers were blown off and walked back empty-handed"), Fell);
 	}
 	if (Prompt.IsEmpty()) return;
+	GShiftBigDrawn = bBigPrompt && bBigPromptShift;
+	LeafHudLog::Note(bBigPrompt ? (bBigPromptShift ? TEXT("big-shift") : TEXT("big-ride")) : TEXT("prompt"), Prompt);
 	if (bBigPrompt)
 	{
 		// Large and in the accent colour, a little higher so the bigger panel fits above the screen's edge.
@@ -2015,6 +2270,8 @@ void ALeaflineHUD::DrawTitle(const ADayDirector* D, float Scale)
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	const FString Intro1 = TEXT("You are a leafcutter ant on an enormous tree.");
 	const FString Intro2 = TEXT("Cut a piece of leaf, send the worker home along your scent trail, and take over the next one.");
+	// D (Game Off, theme SHIFT): the game's own word for switching ants, in one line.
+	const FString Intro3 = TEXT("SHIFT from ant to ant: tap {Cycle} to take over any worker out on the tree.");
 	const TArray<FString> Controls = {
 		TEXT("{Move} move      {Look} look      {Sprint} sprint"),
 		TEXT("{Cut} cut (hold)      {Send} send home      {Follow} ride a trail (hold)"),
@@ -2024,7 +2281,8 @@ void ALeaflineHUD::DrawTitle(const ADayDirector* D, float Scale)
 	const FString CreditsLine = TEXT("{Back}: credits");
 	const FVector2D Size = MeasureText(CreditsLine, Font, SecondaryText(Scale));
 	// The panel fits what is drawn (pad prompts are wider and can wrap a controls row): the same steps as below.
-	float H = 74.f * Scale + WrappedHeight(Intro1, W, SecondaryText(Scale), Scale) + Style.Gap * Scale + WrappedHeight(Intro2, W, SecondaryText(Scale), Scale) + 44.f * Scale;
+	float H = 74.f * Scale + WrappedHeight(Intro1, W, SecondaryText(Scale), Scale) + Style.Gap * Scale + WrappedHeight(Intro2, W, SecondaryText(Scale), Scale)
+		+ Style.Gap * Scale + WrappedHeight(Intro3, W, SecondaryText(Scale), Scale) + 44.f * Scale;
 	for (const FString& C : Controls) H += WrappedHeight(C, W, SecondaryText(Scale), Scale) + Style.Padding * Scale;
 	H += (28.f + 62.f) * Scale + Size.Y;
 	float Y = 220.f * Scale;
@@ -2032,7 +2290,8 @@ void ALeaflineHUD::DrawTitle(const ADayDirector* D, float Scale)
 	DrawTextCentered(TEXT("Leafline"), CX, Y, AccentColor, PrimaryText(Scale), Font);
 	Y += 74.f * Scale;
 	Y += DrawWrappedText(Intro1, CX, Y, W, TextColor, SecondaryText(Scale), Scale) + Style.Gap * Scale;
-	Y += DrawWrappedText(Intro2, CX, Y, W, TextColor, SecondaryText(Scale), Scale) + 44.f * Scale;
+	Y += DrawWrappedText(Intro2, CX, Y, W, TextColor, SecondaryText(Scale), Scale) + Style.Gap * Scale;
+	Y += DrawWrappedText(Intro3, CX, Y, W, AccentColor, SecondaryText(Scale), Scale) + 44.f * Scale;
 	for (const FString& C : Controls)
 	{
 		Y += DrawWrappedText(C, CX, Y, W, Style.Muted, SecondaryText(Scale), Scale) + Style.Padding * Scale;
