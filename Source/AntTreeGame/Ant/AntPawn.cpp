@@ -1146,12 +1146,104 @@ void AAntPawn::GetCutVeinWindows(FCutVeinWindows& Out) const
 	BuildCutVeinWindows(Tree->GetLeaves(), Director->CleanCut, CuttingLeaf, Cap, Out);
 }
 
-float AAntPawn::GetCarriedValueMultiplier() const
+float AAntPawn::GetCarriedValueMultiplier(bool bWithPrize) const
 {
 	// A clean piece cut before the switch went off is credited without the bonus, like every piece after it.
 	const ADayDirector* Director = ADayDirector::Get(this);
 	const bool bCleanOn = Director && Director->CleanCut.bCleanCut;
-	return CarriedRichness * (bCleanOn ? CarriedCutMultiplier : 1.f);
+	const float Base = CarriedRichness * (bCleanOn ? CarriedCutMultiplier : 1.f);
+	return bWithPrize ? Base * GetPrizeMultiplier() : Base;
+}
+
+bool AAntPawn::IsCarryingPrize() const
+{
+	// W1: a prize cut while the switch was on is credited as one only while it is still on (like the clean-cut bonus).
+	const ADayDirector* Director = ADayDirector::Get(this);
+	return bCarriedPrize && !bRecruit && IsCarrying() && Director && Director->CleanCut.bHandCarry;
+}
+
+float AAntPawn::GetPrizeMultiplier() const
+{
+	const ADayDirector* Director = ADayDirector::Get(this);
+	return IsCarryingPrize() ? FMath::Max(Director->CleanCut.PrizeMultiplier, 1.f) : 1.f;
+}
+
+bool AAntPawn::IsOverMark(float Size01) const
+{
+	const AWindSystem* Wind = AWindSystem::Get(this);
+	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	return Wind && Wind->PredictRiskRatio(DiameterForSize(Size01), GI ? GI->GetGripMultiplier() : 1.f) >= 1.f;
+}
+
+float AAntPawn::GetSafeMarkSize() const
+{
+	// The same ratio the arc's mark and the label's green or red come from (ALeaflineHUD::DrawCutArc, O5).
+	if (!AWindSystem::Get(this) || !IsOverMark(1.f)) return 1.f;
+	if (IsOverMark(0.f)) return 0.f;
+	float Lo = 0.f, Hi = 1.f;
+	for (int32 k = 0; k < 24; ++k)
+	{
+		const float Mid = 0.5f * (Lo + Hi);
+		(IsOverMark(Mid) ? Hi : Lo) = Mid;
+	}
+	return Lo;
+}
+
+void AAntPawn::StartHandCarry()
+{
+	// W1: the route home as the arc built it at the cut (RouteCache, Route[0] at the nest): the way come toward the nest is
+	// measured along it. With none built yet (a cut let go before the arc's search ended), the straight-line distance to the
+	// nest stands in.
+	HandRoute.Reset();
+	HandRouteDist.Reset();
+	HandBest = 0.f;
+	HandStartDist = 0.f;
+	HandStartNest = -1.f;
+	if (RouteCache.bRouteBuilt && RouteCache.Route.Num() >= 2)
+	{
+		float D = 0.f;
+		for (int32 k = 0; k < RouteCache.Route.Num(); ++k)
+		{
+			if (k > 0) D += FVector::Dist(RouteCache.Route[k - 1].Pos, RouteCache.Route[k].Pos);
+			HandRoute.Add(RouteCache.Route[k].Pos);
+			HandRouteDist.Add(D);
+		}
+		HandStartDist = D;
+	}
+	const ADayDirector* Director = ADayDirector::Get(this);
+	if (Director && Director->GetNest() && Movement)
+	{
+		HandStartNest = FVector::Dist(Movement->GetSurfacePosition(), Director->GetNest()->GetActorLocation());
+	}
+	UE_LOG(LogLeafline, Log, TEXT("%s: prize piece (over the mark at %.3f): worth x%.1f at the nest; its way home measured %s"), *GetName(),
+		GetSafeMarkSize(), GetPrizeMultiplier(), HandRoute.Num() >= 2
+			? *FString::Printf(TEXT("along the arc's route (%d points, %.1f m)"), HandRoute.Num(), HandStartDist / 100.f)
+			: *FString::Printf(TEXT("by the straight line to the nest (%.1f m; no route built yet)"), HandStartNest / 100.f));
+}
+
+void AAntPawn::UpdateHandCarryProgress()
+{
+	if (!IsCarryingPrize() || !Movement) return;
+	const FVector P = Movement->GetSurfacePosition();
+	float Progress = 0.f;
+	if (HandRoute.Num() >= 2)
+	{
+		// The route point nearest the ant, if it is on or near the route (the player can walk elsewhere: then no progress).
+		double Best = TNumericLimits<double>::Max();
+		int32 BestI = INDEX_NONE;
+		for (int32 k = 0; k < HandRoute.Num(); ++k)
+		{
+			const double D2 = FVector::DistSquared(P, HandRoute[k]);
+			if (D2 < Best) { Best = D2; BestI = k; }
+		}
+		if (BestI != INDEX_NONE && Best <= 150.0 * 150.0) Progress = HandStartDist - HandRouteDist[BestI];
+	}
+	else if (HandStartNest >= 0.f)
+	{
+		const ADayDirector* Director = ADayDirector::Get(this);
+		if (Director && Director->GetNest()) Progress = HandStartNest - FVector::Dist(P, Director->GetNest()->GetActorLocation());
+	}
+	HandBest = FMath::Max(HandBest, Progress);
 }
 
 float AAntPawn::GetCutFlashAlpha() const
@@ -1202,7 +1294,15 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	CarriedCutMultiplier = bClean ? CleanCutValueMultiplier : 1.f;
 	FragmentLeaf = Leaf;
 	FragmentBite = BiteC;
+	// W1: a scout's piece over the mark is a prize (set before the mesh is built: it gets the pale rim).
+	bCarriedPrize = !bRecruit && Director && Director->CleanCut.bHandCarry && IsOverMark(Size);
+	bHandLine = false;
 	SetFragment(Size);
+	if (bCarriedPrize)
+	{
+		StartHandCarry();
+		Director->NotePrize(false);
+	}
 	LastCut.Leaf = Leaf;
 	LastCut.Branch = Movement->GetCurrentBranch();
 	LastCut.Pos = Movement->GetSurfacePosition();
@@ -1590,6 +1690,11 @@ void AAntPawn::UpdateRiding(float Dt)
 		return;
 	}
 	TrailCheckTimer -= Dt;
+	// W1 (FCleanCutTuning::bHandCarry): with a piece, a ride goes toward the nest (the descent home); empty, away from it.
+	const ADayDirector* RideDir = GetDirector();
+	const int32 RideDirection = IsCarrying() && RideDir && RideDir->CleanCut.bHandCarry ? -1 : 1;
+	// Home-bound, its own walk counts too: back down the way it came (a copy is followed, so laying onto it is safe).
+	const int32 RideExclude = RideDirection < 0 ? INDEX_NONE : PathIndex;
 	if (TrailCheckTimer <= 0.f && State == EAntState::Walking)
 	{
 		TrailCheckTimer = 0.15f;
@@ -1597,8 +1702,8 @@ void AAntPawn::UpdateRiding(float Dt)
 		ADayDirector* D = GetDirector();
 		// Only a trail with something left to ride counts (RideMinLeft), so a short spur at a fork never hides a longer
 		// trail in reach, nor shows the ride prompt.
-		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex,
-			RideMinLeft);
+		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, RideExclude,
+			RideMinLeft, RideDirection);
 		// On another worker's trail (not the one this ant is laying under its feet): walk faster.
 		Movement->SetOnTrail(bTrailInReach && Trails->FindRideStart(Movement->GetSurfacePosition(), 22.f, Movement->GetBodyForward(), P, I, PathIndex));
 	}
@@ -1612,10 +1717,10 @@ void AAntPawn::UpdateRiding(float Dt)
 		ADayDirector* D = GetDirector();
 		// Nothing left to ride at a trail's very end (under RideMinLeft along it): holding F there started and finished a
 		// ride every frame (two state changes a frame in the log). The search skips such points before it ranks.
-		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex,
-			RideMinLeft))
+		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, RideExclude,
+			RideMinLeft, RideDirection))
 		{
-			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			Movement->StartFollow(Trails->GetPoints(Path), Index, RideDirection, EAntState::Riding, true);
 			// A speeding-up ride also eases before forks in the trails: where another trail leaves or joins this one.
 			int32 Forks = 0;
 			FString ForkAt;
@@ -1634,8 +1739,9 @@ void AAntPawn::UpdateRiding(float Dt)
 				if (Forks > 0) ForkAt += TEXT(" m");
 				Movement->SetFollowForks(MoveTemp(ForkMask));
 			}
-			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
-				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks%s)"), Forks, *ForkAt) : TEXT(""));
+			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
+				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks%s)"), Forks, *ForkAt) : TEXT(""),
+				RideDirection < 0 ? *FString::Printf(TEXT(", laden toward the nest%s"), IsCarryingPrize() ? TEXT(" with a prize piece") : TEXT("")) : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -2196,8 +2302,52 @@ void AAntPawn::ClearFragment()
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;
 	CarriedCutMultiplier = 1.f;
+	bCarriedPrize = false;
 	if (Movement) Movement->CarriedMass = 0.f;
 	FragmentMesh->SetVisibility(false);
+	if (FragmentMesh->GetNumSections() > 1) FragmentMesh->ClearMeshSection(1);
+}
+
+void AAntPawn::BuildPrizeRim(const TArray<FVector>& Outline)
+{
+	// W1: a band just outside the piece's edge, in the piece's plane, drawn with the trail material (unlit, vertex RGB as
+	// emissive, vertex alpha as opacity): a pale glow on its outline. Both windings, so it shows from either side.
+	static TWeakObjectPtr<UMaterialInterface> RimMaterial;
+	if (!RimMaterial.IsValid()) RimMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Trail.M_Trail"));
+	if (Outline.Num() < 3 || !RimMaterial.IsValid()) return;
+	FVector C = FVector::ZeroVector;
+	for (const FVector& P : Outline) C += P;
+	C /= Outline.Num();
+	TArray<FVector> V, N;
+	TArray<FVector2D> UV;
+	TArray<FLinearColor> Col;
+	TArray<FProcMeshTangent> Tan;
+	TArray<int32> Tri;
+	const FLinearColor Pale(1.f, 0.95f, 0.78f, 0.95f);
+	for (const FVector& P : Outline)
+	{
+		const FVector Out = P - C;
+		const double Len = FMath::Max(Out.Size(), 1.0);
+		const FVector Dir = Out / Len;
+		V.Add(P - Dir * 0.4);
+		V.Add(P + Dir * FMath::Max(0.08 * Len, 1.6));
+		for (int32 k = 0; k < 2; ++k)
+		{
+			N.Add(FVector::RightVector);
+			UV.Add(FVector2D(0.0, k));
+			Col.Add(Pale);
+			Tan.Add(FProcMeshTangent(FVector::ForwardVector, false));
+		}
+	}
+	const int32 M = Outline.Num();
+	for (int32 i = 0; i < M; ++i)
+	{
+		const int32 A0 = 2 * i, A1 = 2 * i + 1, B0 = 2 * ((i + 1) % M), B1 = B0 + 1;
+		Tri.Append({ A0, B0, A1, A1, B0, B1 });
+		Tri.Append({ A0, A1, B0, A1, B1, B0 });
+	}
+	FragmentMesh->CreateMeshSection_LinearColor(1, V, Tri, N, UV, {}, {}, {}, Col, Tan, false, false);
+	FragmentMesh->SetMaterial(1, RimMaterial.Get());
 }
 
 namespace
@@ -2326,6 +2476,17 @@ void AAntPawn::BuildFragmentMesh(float Diameter, bool bKeepShape)
 		else Tri.Append({ 0, A, B });
 	}
 	FragmentMesh->CreateMeshSection_LinearColor(0, V, Tri, N, UV, {}, {}, {}, Col, Tan, false, false);
+	// W1: a prize piece (over the mark) gets a pale rim round its edge, so it reads as something special overhead.
+	if (bCarriedPrize && !bRecruit)
+	{
+		TArray<FVector> Outline;
+		for (int32 i = 1; i <= Segs; ++i) Outline.Add(V[i]);
+		BuildPrizeRim(Outline);
+	}
+	else if (FragmentMesh->GetNumSections() > 1)
+	{
+		FragmentMesh->ClearMeshSection(1);
+	}
 	FragmentMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FragmentRestRotation); // yawed so the camera behind sees its face, not its edge; leans back slightly over the body
 	if (Tree && Tree->GetLeafMaterialInUse())
 	{

@@ -174,6 +174,8 @@ private:
 	float AmberHintUntil = -1.f;
 	/** R1's tint hint: shown until then; whether this cut has been counted already (cleared when no cut is up). */
 	float TintHintUntil = -1.f;
+	/** W1: the prize hint without the hint queue (real time it shows until). */
+	float PrizeHintUntil = -1.f;
 	bool bTintHintCounted = false;
 	/** R1: "Too big for the pink trail after all" (after the trail's swatch), shown for a few seconds once a line is committed
 	 *  worse than its arc showed (the last line announced, its day, the text, its swatch and until when). */

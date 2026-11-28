@@ -355,6 +355,18 @@ void ULeaflineGameInstance::MarkRouteTintHint()
 	UE_LOG(LogLeafline, Log, TEXT("Route tint hint shown (%d of 2 per save; written at day end)"), Colony->RouteTintHintsShown);
 }
 
+bool ULeaflineGameInstance::HasSeenPrizeHint() const
+{
+	return !Colony || Colony->bPrizeHintSeen;
+}
+
+void ULeaflineGameInstance::MarkPrizeHintSeen()
+{
+	if (!Colony || Colony->bPrizeHintSeen) return;
+	Colony->bPrizeHintSeen = true;
+	UE_LOG(LogLeafline, Log, TEXT("Prize hint shown (once per save; written at day end)"));
+}
+
 void ULeaflineGameInstance::ApplyUpgradesToAnt(AAntPawn* Ant)
 {
 	if (!IsValid(Ant) || !IsValid(Ant->GetAntMovement())) return;

@@ -142,7 +142,7 @@ public:
 	 * reach, and at a trail's end there is nothing to ride, not even from a point a little way back).
 	 */
 	bool FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath = INDEX_NONE,
-		float MinLeft = 0.f) const;
+		float MinLeft = 0.f, int32 Direction = 1) const;
 	/**
 	 * A ride's forks (P6): OutForks[i] is 1 at the point of Path where another path (not Path, not ExcludePath) leaves it
 	 * or joins it: the last (or first) point within Radius, if that path gets farther than 1.6 x Radius within 3 m after

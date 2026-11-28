@@ -139,6 +139,8 @@ struct FDeliveryPop
 	double RealTime = 0.0;
 	/** 0 for a lone delivery; counts up while deliveries arrive close together (the chime rises with it). */
 	int32 Chain = 0;
+	/** W1: a prize piece (over the mark) reached the nest: its pop says so. */
+	bool bPrize = false;
 };
 
 UENUM()
@@ -250,7 +252,7 @@ public:
 	int32 GetFallbackCount() const { return Fallbacks; }
 
 	/** Record a delivery (also used by the director for scout deposits): stats, "+N" pop, rising chime. */
-	void RecordDelivery(const FVector& At, float Mass, int32 Line);
+	void RecordDelivery(const FVector& At, float Mass, int32 Line, bool bPrize = false);
 
 	/** Debug: run a console command at the first sim step at or after this sim time (repeatable tests). */
 	void ScheduleAtSim(double Time, const FString& Command) { Scheduled.Add({ Time, Command }); }

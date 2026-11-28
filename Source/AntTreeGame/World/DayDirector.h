@@ -132,6 +132,8 @@ public:
 	void CreditHaul(float Mass, bool bByRecruit);
 	/** A leaf was bitten (scout or recruit): today's cut heights and clean cuts. */
 	void NoteCut(int32 Leaf, bool bClean, bool bByRecruit);
+	/** W1: a scout cut a prize piece (bHome false), or one reached the nest (true): today's "Prize pieces home: N of M". */
+	void NotePrize(bool bHome);
 	bool ShouldTeachCleanCut() const { return CleanCut.bCleanCut && ScoutCutsForHint < 2; }
 	/** Switch the camera between ants that are out or returning (FDayTuning::bShiftToReturning: while the bird hunts an
 	 *  unattended scout, straight to that one; bShiftWalksOn off: a returning one is taken over at once). */
@@ -285,6 +287,10 @@ private:
 	void CheckAllHome();
 	/** Day-end and harvest transitions, evaluated every frame during shifts and the harvest. */
 	void UpdateDayFlow();
+	/** W1 (FCleanCutTuning::bHandCarry): a prize piece the player carries starts its line once the scout has come
+	 *  HandLineStartCm of route toward the nest. */
+	void UpdateHandCarryLines(float DeltaTime);
+	float HandCarryTimer = 0.f;
 	void EnterHarvest();
 	void EndDay();
 	/** Where the harvest camera should be for the current view. */

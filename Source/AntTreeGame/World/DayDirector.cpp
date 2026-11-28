@@ -608,14 +608,16 @@ void ADayDirector::OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause)
 	{
 		// Flies made it let its piece go: it walks on home empty on its route (the roster entry stays as it is), and the
 		// line laid at its send-home loses that piece. Not a fall: the day's "blown off" count is unchanged.
-		if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
+		if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver || Ant->HasHandLine())) Lines->OnScoutPieceResolved(i, false, 0.f);
 		UE_LOG(LogLeafline, Log, TEXT("Worker %d lost its piece to flies (was %s); it walks on home empty-handed"), i, *UEnum::GetValueAsString(Was));
 		return;
 	}
 	Roster[i].State = EWorkerState::BlownOff;
 	Stats.BlownOff += 1;
-	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way).
-	if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
+	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way, and
+	// W1's prize carried by the player whose line started on the way).
+	if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver || Ant->HasHandLine())) Lines->OnScoutPieceResolved(i, false, 0.f);
+	if (Ant->HasHandLine()) UE_LOG(LogLeafline, Log, TEXT("Worker %d: its prize piece is lost; its line stays (the recruits are out)"), i);
 	if (Lines) Lines->AddDrivenAnt(Ant);
 	UE_LOG(LogLeafline, Log, TEXT("Worker %d blown off (was %s); it walks home empty-handed"), i, *UEnum::GetValueAsString(Was));
 	// Let the player watch the fall for a moment before the next worker comes out.
@@ -633,12 +635,20 @@ void ADayDirector::OnAntReachedNest(AAntPawn* Ant)
 	if (Ant->IsCarrying())
 	{
 		const float Mass = Ant->GetCarriedValue();
+		const bool bPrize = Ant->IsCarryingPrize();
 		// Carried all the way home by the scout itself: that also lays a line (a sent-home scout laid it already).
 		if (Lines && Roster[i].State == EWorkerState::Out) Lines->AddLine(Ant, true);
 		CreditHaul(Mass, false);
+		if (bPrize)
+		{
+			NotePrize(true);
+			UE_LOG(LogLeafline, Log, TEXT("Worker %d home with a prize piece: %.1f (x%.1f of %.1f; %s)"), i, Mass, Ant->GetPrizeMultiplier(),
+				Ant->GetCarriedValueMultiplier(false) * Ant->GetCarriedMass(),
+				Roster[i].State == EWorkerState::Out ? TEXT("carried by the player") : TEXT("walked home on its own"));
+		}
 		if (Lines)
 		{
-			Lines->RecordDelivery(Nest ? Nest->GetActorLocation() : Ant->GetActorLocation(), Mass, INDEX_NONE);
+			Lines->RecordDelivery(Nest ? Nest->GetActorLocation() : Ant->GetActorLocation(), Mass, INDEX_NONE, bPrize);
 			Lines->OnScoutPieceResolved(i, true, Mass);
 		}
 		else
@@ -684,6 +694,33 @@ void ADayDirector::CreditHaul(float Mass, bool bByRecruit)
 			LeafSound::Play(this, TEXT("milestone"), 0.8f);
 			UE_LOG(LogLeafline, Log, TEXT("Colony milestone %d reached (%.1f hauled in all)"), GI->GetReachedMilestoneCount(), GI->GetTotalHauled());
 		}
+	}
+}
+
+void ADayDirector::NotePrize(bool bHome)
+{
+	if (bHome) ++Stats.PrizeHome;
+	else ++Stats.PrizeCut;
+	UE_LOG(LogLeafline, Log, TEXT("Prize pieces today: %d home of %d cut"), Stats.PrizeHome, Stats.PrizeCut);
+}
+
+void ADayDirector::UpdateHandCarryLines(float DeltaTime)
+{
+	if (!CleanCut.bHandCarry || !Lines || Phase != EDayPhase::Shift) return;
+	HandCarryTimer -= DeltaTime;
+	if (HandCarryTimer > 0.f) return;
+	HandCarryTimer = 0.1f;
+	for (int32 i = 0; i < Roster.Num(); ++i)
+	{
+		AAntPawn* Ant = Roster[i].Pawn.Get();
+		// The player's own laden scout with its prize, out (not sent home: a sent-home scout laid its line then).
+		if (!Ant || Roster[i].State != EWorkerState::Out || Roster[i].bTakenOver || !Ant->IsPlayerControlled() || !Ant->IsCarryingPrize() ||
+			Ant->IsCutting() || Ant->HasHandLine()) continue;
+		Ant->UpdateHandCarryProgress();
+		if (Ant->GetHandCarryProgress() < CleanCut.HandLineStartCm) continue;
+		Ant->MarkHandLine();
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d carries its prize piece %.1f m toward the nest: its line starts now"), i, Ant->GetHandCarryProgress() / 100.f);
+		Lines->AddLine(Ant, false);
 	}
 }
 
@@ -1405,7 +1442,7 @@ bool ADayDirector::CanSendOnEmpty(const AAntPawn* Ant) const
 void ADayDirector::OnScoutDroppedPiece(AAntPawn* Ant)
 {
 	const int32 i = FindWorker(Ant);
-	if (i == INDEX_NONE || !Roster[i].bTakenOver || !Lines) return;
+	if (i == INDEX_NONE || !(Roster[i].bTakenOver || Ant->HasHandLine()) || !Lines) return;
 	// Sent home with it first, so a line was laid then and was waiting for this piece: it will not arrive now.
 	Lines->OnScoutPieceResolved(i, false, 0.f);
 }
@@ -1539,6 +1576,7 @@ void ADayDirector::Tick(float DeltaTime)
 		if (PendingPossess <= 0.f && Phase == EDayPhase::Shift && (!Watched || Watched == PendingFrom.Get())) PossessNext();
 	}
 	RescueStalledScouts();
+	UpdateHandCarryLines(DeltaTime);
 	// Never leave the player without an ant while scouts still wait in the nest (e.g. the pending hand-off was lost
 	// because the player switched away, and the ant they switched to was then counted home).
 	if (Phase == EDayPhase::Shift && PendingPossess <= 0.f && Player.IsValid() && !Player->GetPawn() && NumWaiting() > 0)
