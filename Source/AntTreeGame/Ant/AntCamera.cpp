@@ -536,6 +536,7 @@ void AAntCamera::Tick(float DeltaTime)
 	}
 	// The cutaway aims at the ant's body, not at the look-at point: that one sits above the ant and lags behind it on a
 	// spring, so the see-through hole in the bark was often beside the ant (owner note).
+	float EasedCut = BarkCut;   // the eased factor, kept for the next frame when the L5 cap lowers what is published
 	{
 		float Depth = OcclusionDepth(CamPos, AntPos + AntUp * 3.0, 10.f);
 		// The ant is drawn on the skirts, so this only matters where that lift failed and the ant is drawn under a skirt:
@@ -548,13 +549,23 @@ void AAntCamera::Tick(float DeltaTime)
 		}
 		const float WantCut = FMath::SmoothStep(2.f, FMath::Max(Tuning.CutawayDepthFull, 3.f), Depth);
 		BarkCut = FMath::FInterpTo(BarkCut, WantCut, (float)Dt, WantCut > BarkCut ? Tuning.CutawayEaseIn : Tuning.CutawayEaseOut);
+		// The camera's clearance from the visible bark (negative inside wood), for the L5 cap and the log.
+		const float CamClear = Tree.IsValid() && Tree->GetVisualField().IsValid() ? (float)Tree->GetVisualField().Distance(CamPos) : 1e6f;
+		EasedCut = BarkCut;
+		if (Tuning.bCutawayClearCap && Tuning.CutawayRadius > 0.f && CamClear > 0.f)
+		{
+			const float MaxR = FMath::Max(CamClear - Tuning.CutawayClearMargin, Tuning.CutawayClearMinRadius);
+			BarkCut = FMath::Min(BarkCut, MaxR / Tuning.CutawayRadius);
+		}
 		if (GCutLog && (CutLogTimer -= (float)Dt) <= 0.f)
 		{
 			CutLogTimer = 0.25f;
-			UE_LOG(LogLeafline, Log, TEXT("Cutaway: line to the ant %.0f cm deep in wood, bark cutaway %.2f"), Depth, BarkCut);
+			UE_LOG(LogLeafline, Log, TEXT("Cutaway: line to the ant %.0f cm deep in wood, bark cutaway %.2f (eased %.2f), camera %.0f cm from bark, boom %.0f cm"),
+				Depth, BarkCut, EasedCut, CamClear, FVector::Dist(CamPos, AntPos));
 		}
 	}
 	PublishView(CamPos, AntPos + AntUp * 3.0, true);
+	BarkCut = EasedCut;
 	Camera->SetFieldOfView(Tuning.FieldOfView);
 	FPostProcessSettings& PP = Camera->PostProcessSettings;
 	PP.bOverride_DepthOfFieldFocalDistance = Tuning.DepthOfFieldFstop > 0.f;

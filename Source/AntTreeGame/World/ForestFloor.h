@@ -46,6 +46,36 @@ struct FForestFloorTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twigs") int32 Twigs = 90;
 	/** Flat leaves' height above the ground (cm): below the trail ribbons (1.2 cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Litter") float FlatLift = 0.15f;
+
+	/** L4 (Game Off, 28 Nov; Leaf.FloorL4, off by default): worn paths from every nest spot to the trunk and to the two roots
+	 *  beside it. Visual only: litter on a path is mostly left out and the rest lies flat, no grass or twigs grow on it, and
+	 *  the ground shows a bare packed tone if M_Ground3 exists (Tools/materials/ground3_path.hlsl). The walking field and
+	 *  everything else on the floor are unchanged (drop decisions use a hash, not the floor's random stream). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") bool bWornPaths = false;
+	/** Half width of a path's bare core (cm); the edge fades over PathEdge beyond it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathHalf = 90.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathEdge = 80.f;
+	/** A path wanders off its straight line by up to this (cm), in waves of PathWave (cm); zero at both ends. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathWobble = 50.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathWave = 700.f;
+	/** Share of the litter left out in a path's core (the rest lies flat); it falls to 0 across the edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathDrop = 0.85f;
+	/** Strength of the ground material's bare tone on the path (M_Ground3's PathAmount). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathTone = 0.8f;
+	/** Length (cm) of the trails out through the litter, from each nest spot away from the trunk and on from each root's end. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathOuter = 2500.f;
+
+	/** L4: low shrubs (no collision) between the grass and the grove's understory, outside the walking boundary (70 m plus
+	 *  8 m), so beyond every corridor, path and route. A few woody stems, a dark core and a shell of leaves each. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") bool bShrubs = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") int32 Shrubs = 44;
+	/** Distance of a shrub's foot from the trunk axis (cm). ShrubMin keeps the whole crown beyond the walking boundary. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") float ShrubMin = 8800.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") float ShrubMax = 16000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") float ShrubHeightMin = 500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") float ShrubHeightMax = 1100.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") int32 ShrubLeaves = 360;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") bool bShrubShadows = true;
 };
 
 /**
@@ -68,6 +98,8 @@ public:
 	FForestFloorTuning Tuning;
 
 	void SetFloorEnabled(bool bOn);
+	/** Rebuild on the next tick (after Leaf.Tune floor or Leaf.FloorL4). */
+	void MarkDirty() { BuiltSeed = INT32_MIN; }
 	bool IsFloorEnabled() const { return bEnabled; }
 
 	/** Debug (Leaf.FloorView): log how many near tufts lie in a 60 degree cone from a world point along a yaw, by 5 m of distance. */
@@ -76,6 +108,8 @@ public:
 private:
 	void Build(const ATreeActor& Tree);
 	void Clear();
+	void BuildShrubs(const ATreeActor& Tree, float ClearR);
+	bool bPathsApplied = false;   // the tree's ground was given this floor's paths (M_Ground3)
 
 	bool bEnabled = true;
 	TArray<FVector2D> NearTufts;   // world XY of the near tufts, for Leaf.FloorView
@@ -83,5 +117,7 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UProceduralMeshComponent>> Sectors;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> Mats;
+	UPROPERTY(Transient) TArray<TObjectPtr<UProceduralMeshComponent>> ShrubComps;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> ShrubMats;
 	UPROPERTY() TObjectPtr<UMaterialInterface> BasicMaterial;
 };

@@ -74,6 +74,13 @@ struct FAntCameraTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float CutawayDepthFull = 25.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float CutawayEaseIn = 8.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float CutawayEaseOut = 3.f;
+	/** L5 (Game Off, 28 Nov; off by default): the bark cutaway's radius at the camera end never reaches deeper than the
+	 *  camera's own clearance from the bark, less CutawayClearMargin (but at least CutawayClearMinRadius), so a camera
+	 *  hovering WoodClearance (30) over the trunk near a junction does not dig a trench into the bark under it and show the
+	 *  unlit wood inside. Done by capping the published BarkCut (bark only; leaves and the near fade unchanged). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") bool bCutawayClearCap = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float CutawayClearMargin = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float CutawayClearMinRadius = 12.f;
 	/** The camera never goes lower than this above the ground (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GroundClearance = 15.f;
 	/** The camera never sits inside wood this thick (radius, cm: the trunk, roots, big limbs); it slides out to
