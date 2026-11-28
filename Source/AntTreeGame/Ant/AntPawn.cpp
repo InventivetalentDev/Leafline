@@ -1,4 +1,5 @@
 #include "Ant/AntPawn.h"
+#include "Game/LeaflinePlayerController.h"
 #include "AntTreeGame.h"
 #include "Debug/LeafDebug.h"
 #include "Colony/LineSystem.h"
@@ -627,6 +628,9 @@ namespace
 		TEXT("Leaf.WindMap <0|1>: show or hide the wind map overlay (what holding Tab shows), for screenshots."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
+			// Through the controller when there is one, so the HUD's legend shows as with Tab held (U1 shots).
+			ALeaflinePlayerController* WindPC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+			if (WindPC) WindPC->ShowWindMap(Args.Num() > 0 && FCString::Atoi(*Args[0]) != 0);
 			if (AExposureOverlay* Overlay = AExposureOverlay::Get(World))
 			{
 				Overlay->SetShown(Args.Num() > 0 && FCString::Atoi(*Args[0]) != 0);

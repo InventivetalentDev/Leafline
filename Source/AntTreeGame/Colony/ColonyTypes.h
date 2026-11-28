@@ -235,6 +235,11 @@ struct FDayTuning
 	 *  switch ants (ADayDirector::CanCycleWorker), and once per save, the first time it does away from the nest, the large
 	 *  prompt "{Cycle}: shift to another ant". False: neither. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftHints = true;
+	/** U1 (owner, 28 Nov: "nobody's gonna read that"): the wind panel, top right, is icons and at most one short line:
+	 *  the gauge and its arrow, an icon row (exposure, the bird with where it watches, a fly icon per swarm with its
+	 *  trail's swatch) and "Bird diving!" or "Flies ahead" only while urgent. The text HUD (Leaf.HudIcons 0) keeps short
+	 *  words, one per row. False: the panel as before (sentences per row). Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bLeanWindPanel = true;
 	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
 	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger
 	 *  first (the bird's dive, a gust with a knot near), then warnings (the bird is out, flies), then the action in reach
