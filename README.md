@@ -1,6 +1,8 @@
 # Leafline
 
-You're a leafcutter ant on an enormous tree. Climb, lay a scent trail and cut a piece from a leaf: a bigger piece is worth more, but it slows you down and catches the wind. Send your ant home, take over the next one, and let your recruits harvest along your trails.
+You're a leafcutter ant on an enormous tree. Climb, lay a scent trail and cut a piece from a leaf: a bigger piece is worth more, but it slows you down and catches the wind. Send your ant home, shift to another, and let your recruits harvest along your trails.
+
+The Game Off theme, SHIFT, in the game's own terms: you shift from ant to ant (Tab takes you to any worker out on the tree, and to a recruit's view in the end-of-day harvest), and the colony shifts to a new, taller tree as it grows.
 
 Made by inventivetalent for the [Epic AI MegaJam 2026](https://itch.io/jam/2026-epic-ai-megajam) (theme: Director's Cut) and [GitHub Game Off 2026](https://itch.io/jam/game-off-2026) (theme: SHIFT), directing AI agents that wrote most of the code.
 
@@ -11,14 +13,16 @@ Made by inventivetalent for the [Epic AI MegaJam 2026](https://itch.io/jam/2026-
 ## How to play
 
 1. Climb from the nest to a leafy branch. Your ant leaves a scent trail as it walks.
-2. Hold Cut at a leaf to choose the size of the piece, then let go.
-3. Send the ant home. It follows the trail by itself while you take over the next worker.
-4. When a gust comes, hold Grip or get into shelter. Hold Tab (LB on a pad) to see which bark is exposed.
-5. At the end of the day, spend leaf mass on upgrades in the nest. Two recruits work your trails from day 1, and Brood adds more.
+2. Hold Cut at a leaf to choose the size of the piece, then let go. The white safe mark on the cut arc shows how big a piece can get before a gust takes it, and letting go on a vein tick makes a clean cut, worth 15% more.
+3. Send the ant home. It follows the trail by itself while you shift to the next worker. Tap Tab (LB on a pad) to shift to any worker out on the tree.
+4. When a gust comes, hold Grip or get into shelter, such as a knot in the bark. Hold Tab to see which bark is exposed.
+5. At the end of the day, spend leaf on upgrades in the nest. Two recruits work your trails from day 1, and Brood adds more. Recruits take the short way: the loops and detours of your walk are cut out.
 
-Cut leaves don't grow back, and leaves higher up are worth more, so the colony climbs into stronger wind until it moves to a new, taller tree.
+Each trail has its own colour (blue-green, pink, violet, blue, white), and yesterday's trails stay for a day as faint old trails. Cut leaves don't grow back, and leaves higher up are worth more, so the colony climbs into stronger wind until it moves to a new, taller tree.
 
-From day 2, a bird swoops at ants carrying pieces on exposed bark. It never touches them; its wing gust knocks them off. Drop your piece in the open (G, or B on a pad) to draw it away.
+From day 2, a bird swoops at ants carrying pieces on exposed bark. It never touches them; its wing gust knocks them off. Drop your piece in the open (G, or B on a pad) to draw it away, or buy Puffballs in the nest: burst one and the bird stays away for the day.
+
+From day 4, flies wait on your trails where the air is still and pester ants until they drop their piece. A gust pins them to the bark: walk past them then, or walk your ant at them and they scatter. Guards, bought in the nest, keep them off the pieces.
 
 The pause menu lists all controls (keyboard and mouse, or any gamepad).
 
