@@ -23,6 +23,7 @@ namespace PrizeTest
 		bool bGrip = true;      // grip from each gust warning until the gust is over
 		bool bRide = false;     // hold the ride button instead of walking (riding does not grip)
 		float GustEvery = 0.f;  // > 0: a full gust after this many seconds of calm
+		bool bGustNow = false;  // a full gust at the start (its warning, then the gust over the first seconds of the trip)
 		double Timeout = 400.0;
 		TWeakObjectPtr<UWorld> World;
 		TWeakObjectPtr<AAntPawn> Ant;
@@ -203,6 +204,7 @@ namespace PrizeTest
 		{
 			if (A.Equals(TEXT("nogrip"), ESearchCase::IgnoreCase)) GRun.bGrip = false;
 			else if (A.Equals(TEXT("grip"), ESearchCase::IgnoreCase)) GRun.bGrip = true;
+			else if (A.Equals(TEXT("gustnow"), ESearchCase::IgnoreCase)) GRun.bGustNow = true;
 			else if (A.StartsWith(TEXT("gust"), ESearchCase::IgnoreCase)) GRun.GustEvery = FMath::Max(2.f, FCString::Atof(*A.Mid(4)));
 			else if (A.IsNumeric()) GRun.Timeout = FMath::Max(10.0, FCString::Atod(*A));
 		}
@@ -223,6 +225,15 @@ namespace PrizeTest
 		GRun.Start = GRun.CalmSince = GRun.ProgressTime = GRun.LastLog = World->GetTimeSeconds();
 		GRun.StartValue = Ant->GetCarriedValue();
 		GRun.bActive = true;
+		if (GRun.bGustNow)
+		{
+			if (AWindSystem* Wind = AWindSystem::Get(World))
+			{
+				Wind->TriggerGust(1.f);
+				++GRun.Gusts;
+				UE_LOG(LogLeafline, Log, TEXT("PrizeTest: gust %d at the start"), GRun.Gusts);
+			}
+		}
 		UE_LOG(LogLeafline, Log, TEXT("PrizeTest: worker %d %s home along %s (%d points), carrying %.1f worth %.1f (%s), %s%s, timeout %.0f s"), GRun.Worker,
 			bRide ? TEXT("rides") : TEXT("walks"), RouteKind, GRun.Route.Num(), Ant->GetCarriedMass(), GRun.StartValue,
 			Ant->IsCarryingPrize() ? TEXT("a prize") : TEXT("no prize"), GRun.bGrip ? TEXT("gripping at each gust warning") : TEXT("never gripping"),

@@ -923,8 +923,9 @@ void AAntPawn::StepLogic(float DeltaSeconds, bool bVisuals)
 			return;
 		}
 	}
-	// Walking home yourself with a fragment also counts.
-	if (IsPlayerControlled() && IsCarrying() && Movement->GetState() == EAntState::Walking &&
+	// Walking home yourself with a fragment also counts (W1: riding home laden too; the ride ends at the nest).
+	const bool bLadenRideHome = Director->CleanCut.bHandCarry && Movement->GetState() == EAntState::Riding && Movement->GetFollowDir() < 0;
+	if (IsPlayerControlled() && IsCarrying() && (Movement->GetState() == EAntState::Walking || bLadenRideHome) &&
 		Director->IsNearNest(Movement->GetSurfacePosition()))
 	{
 		Director->OnAntReachedNest(this);
@@ -1728,7 +1729,9 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		Movement->SetOnTrail(false);
 	}
-	if (bFollowHeld && State == EAntState::Walking && !Movement->HasMoveInput())
+	// W1: no ride home starts at the nest itself (holding F there would start and finish one every frame).
+	const bool bHomeAlready = RideDirection < 0 && RideDir && RideDir->IsNearNest(Movement->GetSurfacePosition());
+	if (bFollowHeld && State == EAntState::Walking && !Movement->HasMoveInput() && !bHomeAlready)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();

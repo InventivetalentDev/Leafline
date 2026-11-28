@@ -3,12 +3,13 @@
 # binaries through the Unreal lock (FOREST_LOCK_DIR / UNREAL_LOCK_SLOTS as set by the caller), each in its own save slot.
 # Usage: Tools/w1_prize_test.sh <case> [label]
 #   carry    a scout cuts 0.9 past the mark on the low band's windward side (Leaf.RouteWalk exposed) and is walked home by a
-#            scripted player gripping at each gust warning (a full gust after every 12 s of calm); the day then runs on, so
+#            scripted player gripping at each gust warning (gusts every few seconds: calm 2 to 4 s); the day then runs on, so
 #            the line's recruits work
-#   qsend    the same piece sent home with Q, a full gust every 12 s: blown off; the line as today's rule gives
+#   nogrip   the same walk without gripping (control: the gusts on the exposed stretches take it)
+#   qsend    the same piece sent home with Q in the same gusty air: blown off; the line as today's rule gives
 #   knot     a prize (size 1) in the windward knot through a full gust without gripping, then 100 cm beside it (control)
-#   bird     day 3: a prize on the lee side, the bird dives at it while it grips, then again while it does not (control)
-#   ride     a size-1 prize ridden home on its own trail (hold F, no grip), a full gust after every 6 s of calm
+#   bird     day 3, no gusts: a prize on the windward side, the bird dives at it while it grips, then again while it does not
+#   ride     a size-1 prize ridden home on its own trail (hold F, no grip), a full gust at the start and after every 4 s of calm
 #   under    a piece under the mark (0.4) walked home: no prize, value, line start and text as before
 #   off      the carry case with the switch off (Leaf.Tune cut bHandCarry 0)
 #   megajam  the MegaJam day-3 save loads and plays a day
@@ -16,21 +17,24 @@ set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
-CASE=${1:?usage: w1_prize_test.sh <carry|qsend|knot|bird|ride|under|off|megajam> [label]}
+CASE=${1:?usage: w1_prize_test.sh <carry|nogrip|qsend|knot|bird|ride|under|off|megajam> [label]}
 LABEL=${2:-$CASE}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
+# Gusts every few seconds (calm 2 to 4 s), so some land on the exposed stretches of the way home; and none at all.
+GUSTY="Leaf.Tune wind CalmMin 2,Leaf.Tune wind CalmMax 4"
+CALM="Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400"
 SLOT=W1Test-$CASE
 case "$CASE" in
-	carry) CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 9 Leaf.PrizeTest mark,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest carry gust12 360"; T=420 ;;
+	carry) CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 9 Leaf.PrizeTest mark,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 10.5 $GUSTY,Leaf.Delay 11 Leaf.PrizeTest carry 360"; T=420 ;;
+	nogrip) CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 10.5 $GUSTY,Leaf.Delay 11 Leaf.PrizeTest carry nogrip 360"; T=420 ;;
 	off)   CMDS="Leaf.Tune cut bHandCarry 0,$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest carry gust12 360"; T=420 ;;
 	under) CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.4,Leaf.Delay 9 Leaf.PrizeTest mark,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest carry gust12 360"; T=420 ;;
 	qsend)
-		CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.SendHome"
-		for s in 14 26 38 50 62 74 86 98 110 122; do CMDS="$CMDS,Leaf.Delay $s Leaf.Gust 1"; done
+		CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 10.5 $GUSTY,Leaf.Delay 11 Leaf.SendHome"
 		T=300 ;;
 	knot)  CMDS="$FRESH,Leaf.Delay 3 Leaf.GoKnot windward,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Gust 1,Leaf.Delay 22 Leaf.GoKnot where,Leaf.Delay 23 Leaf.GoKnot last 100,Leaf.Delay 24 Leaf.PrizeTest give 1,Leaf.Delay 25 Leaf.Gust 1"; T=45 ;;
-	bird)  CMDS="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 3,Leaf.Delay 3 Leaf.FaceWind sheltered,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Hold grip 30,Leaf.Delay 6 Leaf.BirdNow,Leaf.Delay 40 Leaf.BirdInfo,Leaf.Delay 41 Leaf.PrizeTest give 1,Leaf.Delay 42 Leaf.BirdNow,Leaf.Delay 75 Leaf.BirdInfo"; T=85 ;;
-	ride)  CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 1.0,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest ride gust6 200"; T=240 ;;
+	bird)  CMDS="$CALM,Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 3,Leaf.Delay 3 Leaf.FaceWind exposed,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Hold grip 30,Leaf.Delay 6 Leaf.BirdNow,Leaf.Delay 40 Leaf.BirdInfo,Leaf.Delay 41 Leaf.PrizeTest give 1,Leaf.Delay 42 Leaf.BirdNow,Leaf.Delay 75 Leaf.BirdInfo"; T=85 ;;
+	ride)  CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 1.0,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest ride gustnow gust4 200"; T=240 ;;
 	megajam)
 		SLOT=W1Megajam
 		mkdir -p "$ROOT/Saved/SaveGames"
