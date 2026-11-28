@@ -31,6 +31,9 @@ namespace LeafDebug
 	 *  in a 200 ms stall), 3 focus, 4 tap, 5 all four in turn; hold seconds. */
 	extern int32 CutTestRequest;
 	extern float CutTestHold;
+	/** O5 shots (Leaf.CutMark): draw the arc's mark at this size instead of the real limit (below 0: the real one). For the
+	 *  tick and mark collision shot only; the label and the log keep the real limit. */
+	extern float CutMarkAt;
 	/** Prompt icons: -1 follow the device in use, 0 always keyboard and mouse, 1 always pad (Leaf.PadIcons). */
 	extern int32 ForcePadIcons;
 	/** Input view: where each direction would take the ant, the rule in charge, and the control trace in the log (Leaf.InputViz, F3). */
