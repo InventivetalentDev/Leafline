@@ -3207,7 +3207,10 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 			const FFlyRow& R = FlyRows[k];
 			// Round 2: 3 screen px more between the swatch and the fly; only the fly dims while they cling (Codex's review).
 			const float Sws = bLean2 ? FMath::Max(12.f * Scale, 9.f) : 12.f * Scale;
-			const float SX = GX + (72.f + k * 92.f) * Scale, FX = SX + 0.5f * Sws + 0.5f * IconSize + (bLean2 ? 3.f : 0.f) + (bLean2 ? 0.f : 20.f * Scale - 0.5f * Sws - 0.5f * IconSize);
+			// The slots keep their spacing when the icons are held at 24 px (720p): never closer than the icons need.
+			const float Slot0 = bLean2 ? FMath::Max(72.f * Scale, 16.f * Scale + 0.55f * IconSize * 1.1f + ArrowSize + 12.f + 0.5f * Sws) : 72.f * Scale;
+			const float Pitch = bLean2 ? FMath::Max(92.f * Scale, Sws + 3.f + IconSize + ArrowSize + 14.f) : 92.f * Scale;
+			const float SX = GX + Slot0 + k * Pitch, FX = SX + 0.5f * Sws + 0.5f * IconSize + (bLean2 ? 3.f : 0.f) + (bLean2 ? 0.f : 20.f * Scale - 0.5f * Sws - 0.5f * IconSize);
 			const FLinearColor Sw = R.bOld ? FLinearColor(0.55f, 0.55f, 0.52f) : LS->GetLineColor(R.Number, 0.f);
 			const float Dim = R.bDown ? 0.4f : 1.f, OtherDim = bLean2 ? 1.f : Dim;
 			DrawRect(FLinearColor(Sw.R, Sw.G, Sw.B, OtherDim), SX - 0.5f * Sws, IconRowC - 0.5f * Sws, Sws, Sws);
