@@ -7,6 +7,9 @@
 #            the line's recruits work
 #   nogrip   the same walk without gripping (control: the gusts on the exposed stretches take it)
 #   qsend    the same piece sent home with Q in the same gusty air: blown off; the line as today's rule gives
+#   grip     no natural gusts: a 0.9 prize on the windward trunk (exposure about 1) through a full gust while gripping, then
+#            through another without gripping (control)
+#   rideup   the ride case with one full gust that is rising as the ride starts (it holds over the upper part of the descent)
 #   knot     a prize (size 1) in the windward knot through a full gust without gripping, then 100 cm beside it (control)
 #   bird     day 3, no gusts: a prize on the windward side, the bird dives at it while it grips, then again while it does not
 #   ride     a size-1 prize ridden home on its own trail (hold F, no grip), a full gust at the start and after every 4 s of calm
@@ -17,7 +20,7 @@ set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
-CASE=${1:?usage: w1_prize_test.sh <carry|nogrip|qsend|knot|bird|ride|under|off|megajam> [label]}
+CASE=${1:?usage: w1_prize_test.sh <carry|nogrip|qsend|grip|knot|bird|ride|rideup|under|off|megajam> [label]}
 LABEL=${2:-$CASE}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
 # Gusts every few seconds (calm 2 to 4 s), so some land on the exposed stretches of the way home; and none at all.
@@ -32,6 +35,8 @@ case "$CASE" in
 	qsend)
 		CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 10.5 $GUSTY,Leaf.Delay 11 Leaf.SendHome"
 		T=300 ;;
+	grip)  CMDS="$CALM,$FRESH,Leaf.Delay 3 Leaf.FaceWind exposed,Leaf.Delay 4 Leaf.PrizeTest give 0.9,Leaf.Delay 5 Leaf.Hold grip 15,Leaf.Delay 5.5 Leaf.Gust 1,Leaf.Delay 22 Leaf.FaceWind exposed,Leaf.Delay 23 Leaf.Gust 1"; T=40 ;;
+	rideup) CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 1.0,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 10.5 Leaf.Gust 1,Leaf.Delay 13.5 Leaf.PrizeTest ride 200"; T=240 ;;
 	knot)  CMDS="$FRESH,Leaf.Delay 3 Leaf.GoKnot windward,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Gust 1,Leaf.Delay 22 Leaf.GoKnot where,Leaf.Delay 23 Leaf.GoKnot last 100,Leaf.Delay 24 Leaf.PrizeTest give 1,Leaf.Delay 25 Leaf.Gust 1"; T=45 ;;
 	bird)  CMDS="$CALM,Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 3,Leaf.Delay 3 Leaf.FaceWind exposed,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Hold grip 30,Leaf.Delay 6 Leaf.BirdNow,Leaf.Delay 40 Leaf.BirdInfo,Leaf.Delay 41 Leaf.PrizeTest give 1,Leaf.Delay 42 Leaf.BirdNow,Leaf.Delay 75 Leaf.BirdInfo"; T=85 ;;
 	ride)  CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 1.0,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest ride gustnow gust4 200"; T=240 ;;
