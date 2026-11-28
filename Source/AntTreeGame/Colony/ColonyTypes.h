@@ -235,6 +235,21 @@ struct FDayTuning
 	 *  switch ants (ADayDirector::CanCycleWorker), and once per save, the first time it does away from the nest, the large
 	 *  prompt "{Cycle}: shift to another ant". False: neither. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bShiftHints = true;
+	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
+	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger
+	 *  first (the bird's dive, a gust with a knot near), then warnings (the bird is out, flies), then the action in reach
+	 *  (large ride, large shift), then the day's goals, then tips. Danger and warnings interrupt lower kinds; nothing starts while a worker's banner shows; each kind waits its gap after the last large
+	 *  prompt ended. A one-time hint is marked seen when it is shown, not when it was due. False: each hint draws on its
+	 *  own as before (several can stack). Leaf.Tune day bHintQueue 0|1 takes effect at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bHintQueue = true;
+	/** The queue's gaps (s) after the last large prompt ended: tips (amber, tint, puffballs, the bird's "where it watches"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float HintGapTip = 8.f;
+	/** The day's goals (climb, ride). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float HintGapGoal = 5.f;
+	/** The action in reach (the large ride and shift prompts). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float HintGapReach = 3.f;
+	/** With the queue, the flies' hint shows this long (s) instead of all the time a swarm is out on a hint day. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float FliesHintSeconds = 10.f;
 	/** O6 (owner's playtest, 28 Nov): in the harvest and the walk-home fast-forward the cycle key steps through the ants
 	 *  still out (scouts walking home, then one recruit per live line) before the trail views; a scout reached this way
 	 *  can be taken over (bShiftToReturning). False: the old cycle (the nest and the trails only). */

@@ -271,6 +271,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | other control lines | keep | |
 | "Press E or click to continue: day 3" | "Press E or click to start day 3" | The colon read like a log line. A day quit midway restarts at dawn, so "start" is true. |
 | "Press E or click to begin", "{Back}: credits" | keep | |
+| (new, D, 28 Nov) | "SHIFT from ant to ant: tap {Cycle} to take over any worker out on the tree." (accent colour, under the intro) | Game Off: the theme word in the game's own terms, one line. |
 
 ## Nest (`DrawNest`, `Game/Upgrades.cpp`)
 
@@ -316,6 +317,19 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 | Controls | "switch ant (tap), wind map (hold)" | "shift ants (tap), wind map (hold)" | **Approved** (the owner's word "shift", 28 Nov). O4: one verb for Tab (the title screen's list too). |
 | Controls | other rows | keep | |
 | Credits page | "Credits", "Back", "{Choose}: scroll      {Back}: back" | keep | |
+
+## Proposals (D, 28 Nov): the first five minutes, not applied
+
+From the fresh-save timeline (`docs/reviews/first-five-minutes.md`). Text for a Sonnet agent or the owner to take or leave; conditions marked as such change when a hint shows, not its words.
+
+| Where | Now | Proposal | Why |
+|---|---|---|---|
+| Climb goal (`DrawHUD`) | "Climb the trunk: the leaves start about 32 m up", gone 6 m below the leaves | Condition: keep it until the ant is level with the first leafy branch, then for the rest of the first worker's walk (no piece yet): "Walk out along a branch. A leaf you can cut gets an outline" | Between the climb goal and the first leaf in reach nothing is on screen (27.6 s to 46 s in the script, longer for a voter). |
+| Ride goal (`DrawHUD`) | Shows for worker 2 whenever it walks without a piece, also at the top of the trail ("... to ride it up") | Condition: only near the nest (`IsNearNest`); at the trail's end instead: "Cut a leaf near the end of the trail" | It tells the ant to ride up a trail it has just ridden up. |
+| Large ride prompt (`DrawPrompt`) | "Hold {Follow}: ride the trail" | "Hold {Follow}: ride your first worker's trail" | With the queue the ride goal no longer shows beside it, so the large prompt carries the "whose trail" part. The recruits sentence can go in the recap instead (it already counts recruit pieces). |
+| Knot hint | "A knot in the bark. Nothing can reach an ant in there." | "Gust coming: step into the knot. Nothing can reach an ant in there." | It shows as a gust warning starts; an empty ant gets no gust prompt, so the hint is the only place to say what to do. |
+| Prompt on a worker walking home (`DrawPrompt`) | "Worker 1 is walking home. Move to take over." | "Worker 1 is walking home. Move to take over, or {Cycle}: next ant" | After one tap of shift a passive player can stay on that ant (the scripted run did for 100 s). |
+| Day-1 goal at the nest for worker 3 | small prompt "Hold {Follow}: ride the trail" | keep | Either trail works; naming one adds words without changing what the player does. |
 
 ## For the owner (not changed here)
 
