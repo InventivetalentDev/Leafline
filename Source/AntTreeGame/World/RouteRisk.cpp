@@ -277,6 +277,25 @@ namespace RouteRisk
 				Trails->BuildShortRoute(From, N, OwnPath, *Tree, Rules, Cache.Route);
 				Cache.RoutePath = OwnPath;
 				Cache.RouteStart = OwnPointsNow - 1;
+				// The arc judges before the bite; the line is built after it, on the walk with the cut spot added, so its last
+				// steps may differ within a shortcut's reach of the cut. Cover that stretch: every walk point within reach
+				// (with its turn) and the straight step from the cut spot to each, as the follower would walk it.
+				if (const FPathExposure* OwnPE = GetPath(*Trails, OwnPath, *Wind, Tree))
+				{
+					const TArray<FTrailPoint>& Pts = Trails->GetPoints(OwnPath);
+					const double Reach = D->Tuning.ShortcutReach + 10.0;
+					const FTrailPoint CutPt{ From, N };
+					for (int32 j = 0; j < Pts.Num() && j < OwnPE->Num(); ++j)
+					{
+						if (FVector::DistSquared(Pts[j].Pos, From) > Reach * Reach) continue;
+						const float V = FMath::Max(OwnPE->E[j], Chord(*Wind, Tree, CutPt, Pts[j], Cache.NearMax));
+						if (V > Cache.NearMax)
+						{
+							Cache.NearMax = V;
+							Cache.NearPos = Pts[j].Pos;
+						}
+					}
+				}
 			}
 			else
 			{
@@ -333,6 +352,13 @@ namespace RouteRisk
 			J.TrailMax = Cache.RouteMax;
 			J.TrailWorst = Cache.RouteOnPath.IsValidIndex(Cache.RouteWorst) ? Cache.RouteOnPath[Cache.RouteWorst] : INDEX_NONE;
 			J.TrailWorstPos = Cache.Route[Cache.RouteWorst].Pos;
+			if (!bCutLeafBitten && Cache.NearMax > J.TrailMax)
+			{
+				J.TrailMax = Cache.NearMax;
+				J.TrailWorst = INDEX_NONE;
+				J.TrailWorstPos = Cache.NearPos;
+				J.bNearCut = true;
+			}
 		}
 		else if (Trails && Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, StartPath, StartIndex))
 		{
@@ -512,7 +538,7 @@ namespace RouteRisk
 			J.bOnRoute ? *FString::Printf(TEXT("the line's route (%d points, from path %d point %d)"), J.RoutePoints, J.TrailPath, J.TrailEnd)
 				: (J.TrailPath == INDEX_NONE ? TEXT("unknown (counts as 1)") : *FString::Printf(TEXT("path %d to point %d (no route built)"), J.TrailPath, J.TrailEnd)),
 			TEXT(","), J.TrailMax,
-			J.TrailWorst == INDEX_NONE ? TEXT("the cut spot") : *FString::Printf(TEXT("point %d"), J.TrailWorst), J.TrailWorstPos.Z / 100.0,
+			J.bNearCut ? TEXT("the walk near the cut") : (J.TrailWorst == INDEX_NONE ? TEXT("the cut spot") : *FString::Printf(TEXT("point %d"), J.TrailWorst)), J.TrailWorstPos.Z / 100.0,
 			J.PatchLeaves, J.LeafMax, J.LeafWorst == INDEX_NONE ? TEXT("") : *FString::Printf(TEXT(" (walk to leaf %d, %.1f m high)"), J.LeafWorst, J.LeafWorstPos.Z / 100.0),
 			J.RouteRatio, (int32)J.Label, LabelName(J.Label), J.Label == ELabel::TooBig ? TEXT(", ") : TEXT(""),
 			J.Label == ELabel::TooBig ? WhereName(J.Where) : TEXT(""),

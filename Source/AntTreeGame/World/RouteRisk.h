@@ -98,6 +98,8 @@ namespace RouteRisk
 		 *  the cut spot or a straight step the scout did not walk. */
 		bool bOnRoute = false;
 		int32 RoutePoints = 0;
+		/** The arc's trail maximum came from the walk near the cut (the cover for the line's last steps), not the route. */
+		bool bNearCut = false;
 		int32 TrailPath = INDEX_NONE;
 		int32 TrailEnd = INDEX_NONE;
 		float TrailMax = 0.f;
@@ -151,6 +153,10 @@ namespace RouteRisk
 		int32 RouteStart = INDEX_NONE;
 		float RouteMax = 0.f;
 		int32 RouteWorst = INDEX_NONE;
+		/** Short routes: the walk near the cut (points within a shortcut's reach of it, and the straight step from the cut to
+		 *  each), where the line's route, built after the bite on the walk with the cut spot added, can differ from this one. */
+		float NearMax = 0.f;
+		FVector NearPos = FVector::ZeroVector;
 		/** Judgements by leaf and size in hundredths (the arc's steps), for a second. */
 		TMap<int64, FJudgement> BySize;
 		double BySizeTime = -1.0;
@@ -168,6 +174,7 @@ namespace RouteRisk
 			RouteOnPath.Reset();
 			RoutePath = RouteStart = RouteWorst = INDEX_NONE;
 			RouteMax = 0.f;
+			NearMax = 0.f;
 		}
 	};
 
