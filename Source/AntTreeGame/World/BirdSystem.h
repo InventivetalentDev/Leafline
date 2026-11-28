@@ -125,9 +125,10 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffball = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 PuffballsMin = 2;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 PuffballsMax = 3;
-	/** Diameter (cm), drawn per puffball between these. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMin = 10.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMax = 15.f;
+	/** Diameter (cm), drawn per puffball between these (overseer, 28 Nov: about 24; the brief's 10 to 15 was too small to
+	 *  find). The owner's to tune. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMin = 20.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMax = 28.f;
 	/** The body's height over its diameter (a slightly squashed sphere), and the short foot under it over the diameter. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballSquash = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballFoot = 0.18f;
@@ -137,9 +138,10 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballContact = 8.f;
 	/** The upper side of a bough: the bark's normal points at least this far up (z of the unit normal). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMinUp = 0.6f;
-	/** Only where the bough is at least this thick (radius, cm), and this far (cm) from leaf stalks and other branches. */
+	/** Only where the bough is at least this thick (radius, cm), and this far (cm) plus the puffball's diameter from leaf
+	 *  stalks and other branches (20: at 40 a puffball over 30 cm found no spot in the band). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMinBoughRadius = 12.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballClear = 40.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballClear = 20.f;
 	/** Only on boughs whose middle lies from 5 m under the lowest leaf the colony can still cut to this far (cm) above it,
 	 *  where its scouts go (the crown reaches a few hundred metres up). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballBandHeight = 3000.f;
@@ -160,6 +162,11 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballSpentColor = FLinearColor(0.13f, 0.105f, 0.07f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor SporeColor = FLinearColor(0.05f, 0.042f, 0.026f, 0.7f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PopVolume = 0.9f;
+	/** The wind map (hold Tab): a ring round each whole puffball within its reach, like the knots' ring, in this cream
+	 *  (vertex colour on the map's unlit material, so low values), from PuffballMapRingInner to Outer times the diameter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballMapColor = FLinearColor(0.62f, 0.55f, 0.38f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingInner = 0.62f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingOuter = 0.9f;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -348,6 +355,13 @@ public:
 	/** Today a puffball sent the bird away (the recap's line; until the next day starts). */
 	bool LeftAfterPuffball() const { return bGoneForDay; }
 	int32 NumPuffballs() const { return Puffballs.Num(); }
+	/** Changes whenever today's puffballs change (grown, cleared, one burst): the wind map rebuilds its rings. */
+	int32 GetPuffballVersion() const { return PuffSetSerial * 4096 + PuffBurstSerial; }
+	/** The wind map's ring round puffball Index (inner and outer edge, laid on the bark when it grew); false for a burst one
+	 *  or an invalid index. */
+	bool GetPuffballRing(int32 Index, const TArray<FVector>*& OutInner, const TArray<FVector>*& OutOuter, FVector& OutNormal) const;
+	/** The day-start hint ("Puffballs are out on the uncut boughs..."): whole puffballs today and the bird not gone yet. */
+	bool ShouldShowPuffballHint() const { return ArePuffballsOn() && Puffballs.Num() > PuffballsBurst && !bGoneForDay; }
 	/** Leaf.Puffballs grow: grow today's puffballs again by the day's rule (bForce: also without the level or a bird day). */
 	void DebugGrowPuffballs(bool bForce);
 	/** Leaf.PuffballBurst: burst puffball Index at the next fixed step, as if the controlled ant had (state tests). */
@@ -440,6 +454,7 @@ private:
 		float Diameter = 12.f;
 		int32 Bough = INDEX_NONE;
 		float Look = 0.f;                       // 0..1, per puffball (shape and colour wobble)
+		TArray<FVector> RingIn, RingOut;        // the wind map's ring, on the bark (GrowPuffballs)
 		bool bBurst = false;
 		float VisBurst = -1.f;                  // visible: seconds since its burst was shown; < 0 whole
 	};
@@ -457,6 +472,9 @@ private:
 	/** The burst sends the bird away for the day, whatever its state. */
 	void LeaveForDay(int32 Puffball);
 	bool CanBurst(const AAntPawn* Ant) const;
+	/** The ant is on the puffball's side of the wood (bark facing the same way, within 100 degrees); with bCheckWood also
+	 *  no wood on the straight line between them (the cut button's 70 cm reach). */
+	bool IsSameSide(const FVector& AntPos, const FVector& AntN, int32 Index, bool bCheckWood) const;
 	int32 PuffballLevel() const;
 	/** Hands the whole puffballs to the walk-round (World/PuffballAvoid.h). */
 	void PublishPuffballs() const;
@@ -558,6 +576,9 @@ private:
 	int32 BurstRequest = INDEX_NONE;
 	bool bBurstByCommand = false;
 	TWeakObjectPtr<AAntPawn> BurstRequestBy;
+	/** Walking into one: the controlled ant's position at the last check (the path since then is tested). */
+	TWeakObjectPtr<const AAntPawn> LastContactAnt;
+	FVector LastContactPos = FVector::ZeroVector;
 	/** Bumped when today's set changes (grown, cleared) and at each burst, so the visible part follows once. */
 	int32 PuffSetSerial = 0;
 	int32 PuffBurstSerial = 0;
@@ -566,6 +587,8 @@ private:
 	int32 VisPuffBurstSerial = 0;
 	TArray<FSpore> Spores;
 	FRandomStream SporeRand;
+	/** Quads in the spore section as made (it is updated in place while the count stays). */
+	int32 SporeQuadCap = 0;
 
 	// Visible bird (real time).
 	bool bVisShown = false;

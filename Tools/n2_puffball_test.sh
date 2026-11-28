@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # N2 acceptance tests (docs/briefs/gameoff-new-features.md, "N2: The puffball").
-# Usage: Tools/n2_puffball_test.sh <bird|flies|shots|megajam> [label]
+# Usage: Tools/n2_puffball_test.sh <bird|flies|shots|ring|megajam> [label]
 #   bird     a new colony with Puffballs 1 (Leaf.Puffballs 1) and a pool of 6: day 1 grows none (no bird); day 3 grows
 #            two or three. Three day-3 runs, each ending the bird's day from another state: Circling (the cut button
 #            beside puffball 0: Leaf.PuffballGo, Leaf.Hold cut), Diving (a laden ant on the windward trunk, Leaf.BirdNow,
@@ -22,7 +22,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
-MODE=${1:?usage: n2_puffball_test.sh <bird|flies|shots|megajam> [label]}
+MODE=${1:?usage: n2_puffball_test.sh <bird|flies|shots|ring|megajam> [label]}
 LABEL=${2:-t}
 SLOT=N2Test-$MODE
 CMDS=""
@@ -74,10 +74,26 @@ bird)
 	add 97 "Leaf.PuffballOnLine 2 6"
 	add 150 "Leaf.Puffballs"
 	add 151 "Leaf.LineInfo"
+	# Review round (28 Nov): a ride straight through a puffball on the trail bursts it (the path since the last check is
+	# tested); the ant on the bark straight under a puffball's bough gets no prompt and the cut button bursts nothing; a
+	# band with no room falls back to the nearest uncut boughs outside it.
+	add 155 "Leaf.StartDay 3"
+	add 158 "Leaf.TestLines 1 0.4 climb 7"
+	add 159 "Leaf.PuffballOnLine 1 10"
+	add 160 "Leaf.Hold follow 8"
+	add 169 "Leaf.Puffballs"
+	add 171 "Leaf.StartDay 3"
+	add 174 "Leaf.PuffballGo 0 under"
+	add 176 "Leaf.Puffballs"
+	add 177 "Leaf.Hold cut 0.3"
+	add 178.5 "Leaf.Puffballs"
+	add 180 "Leaf.Tune bird PuffballBandHeight 0"
+	add 181 "Leaf.Puffballs grow"
+	add 182 "Leaf.Tune bird PuffballBandHeight 3000"
 	# The switch off mid-day: today's puffballs go at once.
-	add 152 "Leaf.Tune bird bPuffball False"
-	add 153 "Leaf.Puffballs"
-	T=157
+	add 184 "Leaf.Tune bird bPuffball False"
+	add 185 "Leaf.Puffballs"
+	T=189
 	;;
 flies)
 	CMDS="$FRESH,$CALM,Leaf.Tune flies bFlies True,Leaf.StartDay 3"
@@ -94,44 +110,75 @@ shots)
 	CMDS="$FRESH,${PRE:+$PRE,}$CALM,Leaf.Tune wind StreakCount 0,Leaf.Cues 0,Leaf.StartDay 3"
 	add 2 "Leaf.BuildLine 0"
 	add 3 "Leaf.Puffballs"
-	# From the nest: the camera held 1.5 m over the nest, looking at puffball 0.
-	add 4 "Leaf.PuffballLook 0 nest"
-	shot 6 "nest"
-	add 7 "Leaf.PuffballLook 1 nest"
-	shot 9 "nest-b"
+	# The day-start hint (below the bird's first-bird-day hint, which this fresh session also shows).
+	shot 4 "hint"
+	# From the nest: the camera held 1.5 m over the nest, looking at each puffball.
+	add 5 "Leaf.PuffballLook 0 nest"
+	shot 7 "nest"
+	add 8 "Leaf.PuffballLook 1 nest"
+	shot 10 "nest-b"
 	# From 2 m, the ant 40 cm before it (the burst prompt shows).
-	add 10 "Leaf.PuffballGo 0 40"
-	add 11 "Leaf.PuffballLook 0 near 200"
-	shot 13 "2m"
-	add 14 "Leaf.PuffballGo 1 40"
-	add 15 "Leaf.PuffballLook 1 near 200"
-	shot 17 "2m-b"
-	# The burst (the camera stays), and the HUD's "gone for the day".
-	add 18 "Leaf.PuffballBurst 1"
-	shot 18.25 "burst-0.25s"
-	shot 19 "burst-1s"
-	shot 20.5 "burst-2.5s"
-	shot 22.5 "burst-4.5s"
-	add 23 "Leaf.PuffballLook off"
-	shot 25 "gone-for-the-day"
-	# Recruits pass a puffball on their route (a shot every 2 s, the camera held 2.5 m off it).
-	add 27 "Leaf.StartDay 3"
-	add 30 "Leaf.TestLines 1 0.4 climb 7"
-	add 31 "Leaf.PuffballOnLine 1 12"
-	add 32 "Leaf.Puffballs"
-	add 33 "Leaf.PuffballLook last near 250"
-	for k in 0 1 2 3 4 5 6 7 8 9 10 11; do shot $((35 + k * 2)) "route-$k"; done
-	add 59 "Leaf.PuffballLook off"
-	# The recap after a burst, then the nest screen with the Puffballs row (unbought, affordable).
-	add 60 "Leaf.StartDay 3"
-	add 63 "Leaf.PuffballBurst 0"
-	add 65 "Leaf.Harvest"
-	shot 76 "recap"
-	add 78 "Leaf.Puffballs 0"
-	add 79 "Leaf.Give 200"
-	add 80 "Leaf.Hold cut 0.2"
-	shot 84 "nest-screen"
-	T=88
+	add 11 "Leaf.PuffballGo 0 40"
+	add 12 "Leaf.PuffballLook 0 near 200"
+	shot 14 "2m"
+	add 15 "Leaf.PuffballGo 1 40"
+	add 16 "Leaf.PuffballLook 1 near 200"
+	shot 18 "2m-b"
+	# The wind map (what holding Tab shows) with the follow camera, the ant 1.2 m before puffball 1: its cream ring.
+	add 19 "Leaf.PuffballLook off"
+	add 19.5 "Leaf.PuffballGo 1 120"
+	add 21 "Leaf.WindMap 1"
+	shot 25 "windmap"
+	add 25.5 "Leaf.PuffballGo 0 120"
+	shot 29 "windmap-b"
+	add 30 "Leaf.WindMap 0"
+	# The burst (the camera held), and the HUD's "gone for the day".
+	add 31 "Leaf.PuffballGo 1 40"
+	add 32 "Leaf.PuffballLook 1 near 200"
+	add 34 "Leaf.PuffballBurst 1"
+	shot 34.25 "burst-0.25s"
+	shot 35 "burst-1s"
+	shot 36.5 "burst-2.5s"
+	shot 38.5 "burst-4.5s"
+	add 39 "Leaf.PuffballLook off"
+	shot 41 "gone-for-the-day"
+	# Recruits pass a puffball on their route (the camera held 2.5 m off it).
+	add 43 "Leaf.StartDay 3"
+	add 46 "Leaf.TestLines 1 0.4 climb 7"
+	add 47 "Leaf.PuffballOnLine 1 12"
+	add 49 "Leaf.PuffballLook last near 250"
+	for k in 0 1 2 3 4 5; do shot $((51 + k * 2)) "route-$k"; done
+	add 63 "Leaf.PuffballLook off"
+	# The recap after a burst, then the nest screen with the Puffballs row (unbought, affordable), then a row hidden while
+	# selected is not bought (review round).
+	add 64 "Leaf.StartDay 3"
+	add 67 "Leaf.PuffballBurst 0"
+	add 69 "Leaf.Harvest"
+	shot 80 "recap"
+	add 82 "Leaf.Puffballs 0"
+	add 83 "Leaf.Give 200"
+	add 84 "Leaf.Hold cut 0.2"
+	shot 88 "nest-screen"
+	add 89 "Leaf.NestSelect 6"
+	add 90 "Leaf.Tune bird bPuffball False"
+	add 91 "Leaf.Hold cut 0.2"
+	add 92 "Leaf.Upgrades"
+	T=95
+	;;
+ring)
+	# The wind map's cream rings (what holding Tab shows), the camera held 2.6 m off each puffball, the ant 1.2 m before it.
+	CMDS="$FRESH,$CALM,Leaf.Tune wind StreakCount 0,Leaf.Cues 0,Leaf.StartDay 3"
+	add 2 "Leaf.BuildLine 0"
+	add 3 "Leaf.PuffballGo 1 120"
+	add 4 "Leaf.WindMap 1"
+	add 5 "Leaf.PuffballLook 1 near 260"
+	shot 9 "ring"
+	add 10 "Leaf.PuffballGo 0 120"
+	add 11 "Leaf.PuffballLook 0 near 260"
+	shot 15 "ring-b"
+	add 16 "Leaf.PuffballBurst 0"
+	shot 19 "ring-b-burst"
+	T=22
 	;;
 megajam)
 	SLOT=N2Megajam
@@ -159,7 +206,7 @@ for try in 1 2 3 4 5; do
 done
 F=$ROOT/Saved/Logs/$LOG
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
-grep -a "LogLeafline" "$F" | grep -a -E "Puffball|puffball|Bird:|BirdNow|Flies: (the puffball|swarm|.*scatter)|Leaf.Puffball|Recruit [0-9]+ (home|blown)|Colony loaded|Bought|level [0-9]/|AutoPlay|Day [0-9]+ starts|Migrated|Debug:" | sed 's/^.*LogLeafline: //' | cut -c1-260
+grep -a "LogLeafline" "$F" | grep -a -E "Puffball|puffball|Bird:|BirdNow|Flies: (the puffball|swarm|.*scatter)|Leaf.Puffball|Recruit [0-9]+ (home|blown)|Colony loaded|Bought|level [0-9]/|AutoPlay|Day [0-9]+ starts|Migrated|Debug:|Nest:|Vignette:|hint|Leaf.NestSelect" | sed 's/^.*LogLeafline: //' | cut -c1-260
 n=0
 for f in $(find "$SHOTDIR" -maxdepth 1 \( -name 'HighresScreenshot*.png' -o -name 'ScreenShot*.png' \) -newer "$MARK" | sort); do
 	name=${NAMES[$n]:-extra$n}

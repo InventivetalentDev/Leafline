@@ -322,6 +322,26 @@ void ALeaflineHUD::DrawHUD()
 			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
 				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
+		// Puffballs (N2): one line at the start of each puffball day (a bird day with the level bought), 9 s from when no
+		// goal has the spot, below the bird's and the flies' hints when they show. Display only.
+		static int32 PuffHintDay = -1;
+		static float PuffHintUntil = 0.f;
+		if (Bird && Bird->ShouldShowPuffballHint() && !bGoalShown)
+		{
+			const float NowP = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+			if (PuffHintDay != D->GetDay())
+			{
+				PuffHintDay = D->GetDay();
+				PuffHintUntil = NowP + 9.f;
+				UE_LOG(LogLeafline, Log, TEXT("Puffball hint shown (day %d, %d puffballs)"), D->GetDay(), Bird->NumPuffballs());
+			}
+			if (NowP < PuffHintUntil)
+			{
+				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
+				DrawTextPanel(TEXT("Puffballs are out on the uncut boughs. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
+					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			}
+		}
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
@@ -363,6 +383,12 @@ namespace
 bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
 {
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	// A puffball sent the bird away (N2): a bird hint still up (grip, drop the piece) would contradict the HUD; it ends.
+	if (Bird && Bird->IsGoneForDay() && GBirdHint >= 0 && Now < GBirdHintUntil)
+	{
+		GBirdHintUntil = Now;
+		UE_LOG(LogLeafline, Log, TEXT("Bird hint %c ended: the bird left after a puffball"), TCHAR('a' + GBirdHint));
+	}
 	if (Bird && Bird->IsPresent())
 	{
 		const bool bCircling = Bird->GetState() == EBirdState::Circling;

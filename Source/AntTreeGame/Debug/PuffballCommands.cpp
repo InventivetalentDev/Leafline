@@ -9,6 +9,7 @@
 #include "Game/LeaflinePlayerController.h"
 #include "Game/Upgrades.h"
 #include "Tree/TreeActor.h"
+#include "World/DayDirector.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -66,14 +67,15 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPuffballGo(
 		TEXT("Leaf.PuffballGo"),
-		TEXT("Leaf.PuffballGo <n|last> [cm]: put the controlled ant on puffball n's bough (last: the newest, e.g. Leaf.PuffballOnLine's), cm before it (default 40, outside its burst radius), facing it, with the follow camera behind it looking along the bough (forward input, Leaf.AutoMove 1, walks into it)."),
+		TEXT("Leaf.PuffballGo <n|last> [cm|under]: put the controlled ant on puffball n's bough (under: on the bark straight below it, through the bough) (last: the newest, e.g. Leaf.PuffballOnLine's), cm before it (default 40, outside its burst radius), facing it, with the follow camera behind it looking along the bough (forward input, Leaf.AutoMove 1, walks into it)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ABirdSystem* B = PuffBird(World);
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
 			const int32 Index = Args.Num() > 0 ? (Args[0] == TEXT("last") && B ? B->NumPuffballs() - 1 : FCString::Atoi(*Args[0])) : 0;
-			const float Before = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 40.f;
+			const bool bUnder = Args.Num() > 1 && Args[1] == TEXT("under");
+			const float Before = Args.Num() > 1 && !bUnder ? FCString::Atof(*Args[1]) : 40.f;
 			FVector Pos, N, Along;
 			float Dia = 0.f;
 			bool bBurst = false;
@@ -82,11 +84,19 @@ namespace
 				UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballGo: no controlled ant or no puffball %d"), Index);
 				return;
 			}
-			// Along the bough toward the trunk side first (the way an ant comes up it), facing the puffball.
-			const FVector At = Pos - Along * Before + N * 2.0;
+			// Along the bough toward the trunk side first (the way an ant comes up it), facing the puffball. under: on the bark
+			// straight below it, through the bough (the cut button must not reach through wood).
+			FVector At = Pos - Along * Before + N * 2.0;
+			if (bUnder)
+			{
+				const ATreeActor* Tree = ATreeActor::Get(World);
+				double T = 5.0;
+				while (Tree && T < 400.0 && Tree->GetField().Distance(Pos - N * T) < 0.0) T += 2.0;
+				At = Pos - N * (T + 2.0);
+			}
 			Ant->GetAntMovement()->TeleportTo(At, Along);
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballGo: worker %d put %.0f cm before puffball %d (%.0f cm, %s) at %s"), Ant->GetWorkerIndex(), Before, Index, Dia,
-				bBurst ? TEXT("burst") : TEXT("whole"), *At.ToCompactString());
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballGo: worker %d put %s puffball %d (%.0f cm, %s) at %s"), Ant->GetWorkerIndex(),
+				bUnder ? TEXT("under the bough below") : *FString::Printf(TEXT("%.0f cm before"), Before), Index, Dia, bBurst ? TEXT("burst") : TEXT("whole"), *At.ToCompactString());
 			// The follow camera behind the ant, looking along the bough a little down: the puffball ahead, and forward input
 			// (Leaf.AutoMove 1) walks into it.
 			TWeakObjectPtr<ALeaflinePlayerController> WeakPC(PC);
@@ -155,6 +165,21 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (ABirdSystem* B = PuffBird(World)) B->DebugBurst(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdNestSelect(
+		TEXT("Leaf.NestSelect"),
+		TEXT("Leaf.NestSelect <row>: at the nest, select an upgrade row (0..6, 7 the start-day row) as the menu keys would (tests: a row hidden while selected is not bought)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ADayDirector* D = World ? ADayDirector::Get(World) : nullptr;
+			if (!D || D->GetPhase() != EDayPhase::Nest || Args.Num() < 1)
+			{
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.NestSelect: only at the nest, with a row number"));
+				return;
+			}
+			D->SetNestSelection(FCString::Atoi(*Args[0]));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.NestSelect: row %d selected"), D->GetNestSelection());
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPuffballOnLine(

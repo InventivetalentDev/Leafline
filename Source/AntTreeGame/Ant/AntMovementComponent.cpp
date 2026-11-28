@@ -1908,7 +1908,7 @@ void UAntMovementComponent::ApplyTransform()
 	FVector RoundOffset;
 	float RoundYaw = 0.f;
 	if (State != EAntState::Falling && AntOwner && (AntOwner->IsRecruit() || State == EAntState::Returning) && Tree.IsValid()
-		&& LeafPuffballs::WalkRound(GetWorld(), P, Forward, N, RoundOffset, RoundYaw))
+		&& LeafPuffballs::WalkRound(GetWorld(), this, P, Forward, N, RoundOffset, RoundYaw))
 	{
 		FVector RP = P + RoundOffset, RN = N;
 		if (Tree->GetVisualField().Project(RP, RN, Tuning.RideHeight))
