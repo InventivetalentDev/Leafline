@@ -146,8 +146,11 @@ struct FDayTuning
 	/** Recording by turn (Game Off, the third Codex re-review of P2): a worker's trail also gets a point wherever the bark
 	 *  under it has turned more than RecordTurnDegrees since the last point (at least 1 cm on), not only every PathSpacing,
 	 *  so no recorded step spans a thin twig. (Circling a 4 cm twig, points 10 cm apart can lie on opposite sides of it, and
-	 *  a recruit following that step can be put through it.) Off: a point every PathSpacing only, as before. Not part of
-	 *  short routes: every trail is recorded this way. Leaf.Tune day bRecordTurns 0|1. */
+	 *  a recruit following that step can be put through it.) And a recorded step that would come within 0.25 cm of the wood
+	 *  is laid in pieces with their middles projected onto the bark (AAntPawn::AppendSteppedPoints): the recording samples
+	 *  once a frame, so a long frame, or a fast ride, can carry the ant round a thin twig between two samples. Off: a
+	 *  point every PathSpacing only, as before. Not part of short routes: every trail is recorded this way.
+	 *  Leaf.Tune day bRecordTurns 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bRecordTurns = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float RecordTurnDegrees = 30.f;
 	/** How close the ant must be to a trail to ride it (cm). */

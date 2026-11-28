@@ -640,6 +640,40 @@ void AAntPawn::SetWorker(int32 Index, int32 Path)
 	LastRecordNormal = Movement ? Movement->GetSurfaceNormal() : FVector::UpVector;
 }
 
+namespace
+{
+	/** Whether the straight step A-B comes within 0.25 cm of the wood (samples every 1 cm; Height is the trail's). */
+	bool StepTouchesWood(const FTreeField& F, const FVector& A, const FVector& B, double Height)
+	{
+		const int32 N = FMath::Max(2, FMath::CeilToInt(FVector::Dist(A, B)));
+		for (int32 j = 1; j < N; ++j)
+		{
+			if (F.Distance(FMath::Lerp(A, B, double(j) / N)) < Height - 1.25) return true;
+		}
+		return false;
+	}
+
+	void AppendStep(const FTreeField& F, const FVector& A, const FTrailPoint& B, double Height, int32 Depth, TArray<FTrailPoint>& Out)
+	{
+		if (Depth < 3 && StepTouchesWood(F, A, B.Pos, Height))
+		{
+			FVector M = FMath::Lerp(A, B.Pos, 0.5), N;
+			if (F.Project(M, N, Height) && FVector::DistSquared(M, A) > 0.25 && FVector::DistSquared(M, B.Pos) > 0.25)
+			{
+				AppendStep(F, A, FTrailPoint{ M, N }, Height, Depth + 1, Out);
+				AppendStep(F, M, B, Height, Depth + 1, Out);
+				return;
+			}
+		}
+		Out.Add(B);
+	}
+}
+
+void AAntPawn::AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out)
+{
+	AppendStep(F, LastPos, P, Height, 0, Out);
+}
+
 bool AAntPawn::ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
 	bool bTurns, float TurnDegrees)
 {
@@ -1680,14 +1714,7 @@ void AAntPawn::UpdateRecording()
 				if (FVector::DistSquared(Q, LastRecordPos) < 1.0 || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
 				if (!ShouldRecordPoint(Q, N, LastRecordPos, LastRecordNormal, Spacing, true, TurnDeg)) continue;
 			}
-			Trails->AddPoint(PathIndex, Q, N);
-			if (RideLaid >= 0)
-			{
-				++RideLaid;
-				RideLaidLength += FVector::Dist(Q, LastRecordPos);
-			}
-			LastRecordPos = Q;
-			LastRecordNormal = N;
+			LayRecorded(Trails, Q, N, bTurns ? &Tree->GetField() : nullptr);
 		}
 		return;
 	}
@@ -1695,15 +1722,39 @@ void AAntPawn::UpdateRecording()
 	const FVector PN = Movement->GetSurfaceNormal();
 	if (ShouldRecordPoint(P, PN, LastRecordPos, LastRecordNormal, Spacing, bTurns, TurnDeg))
 	{
-		const double Gap = FVector::Dist(P, LastRecordPos);
-		Trails->AddPoint(PathIndex, P, PN);
+		const ATreeActor* StepTree = bTurns ? GetTree() : nullptr;
+		LayRecorded(Trails, P, PN, StepTree ? &StepTree->GetField() : nullptr);
+	}
+}
+
+void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVector& N, const FTreeField* StepField)
+{
+	// With the step check (recording by turn): the step from the last point, in pieces that stay off the wood.
+	TArray<FTrailPoint, TInlineAllocator<8>> Pieces;
+	if (StepField)
+	{
+		TArray<FTrailPoint> Out;
+		AppendSteppedPoints(*StepField, LastRecordPos, FTrailPoint{ P, N }, Movement->Tuning.RideHeight, Out);
+		if (Out.Num() > 1)
+		{
+			UE_LOG(LogLeafline, Verbose, TEXT("%s: a recorded step would touch the wood; laid in %d pieces"), *GetName(), Out.Num());
+		}
+		Pieces.Append(Out);
+	}
+	else
+	{
+		Pieces.Add(FTrailPoint{ P, N });
+	}
+	for (const FTrailPoint& Pt : Pieces)
+	{
+		Trails->AddPoint(PathIndex, Pt.Pos, Pt.Normal);
 		if (RideLaid >= 0)
 		{
 			++RideLaid;
-			RideLaidLength += Gap;
+			RideLaidLength += FVector::Dist(Pt.Pos, LastRecordPos);
 		}
-		LastRecordPos = P;
-		LastRecordNormal = PN;
+		LastRecordPos = Pt.Pos;
+		LastRecordNormal = Pt.Normal;
 	}
 }
 

@@ -1108,7 +1108,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTestCircle(
 		TEXT("Leaf.TestCircle"),
-		TEXT("Leaf.TestCircle [laps] [frame cm] [max radius cm] [seed]: a scout walks to a leaf on a thin twig (radius at most max radius, default 5 cm), circles the twig laps times (default 3; 0: half a turn down to its underside, 30 cm along it, half a turn back up, no loop) as a player sprinting round it would (positions every frame cm, default 6.7: 400 cm/s at 60 fps), its trail recorded by the game's own rule (AAntPawn::ShouldRecordPoint, FDayTuning::bRecordTurns), cuts and is sent home: recruits then follow its line round the twig. Logs the recorded points round the twig and how many recorded steps pass through the wood (with Leaf.FollowDiag 1 the followers are checked)."),
+		TEXT("Leaf.TestCircle [laps] [frame cm] [max radius cm] [seed]: a scout walks to a leaf on a thin twig (radius at most max radius, default 5 cm), circles the twig laps times (default 3; 0: half a turn down to its underside, 30 cm along it, half a turn back up, no loop) as a player sprinting round it would (positions every frame cm, default 6.7: 400 cm/s at 60 fps), its trail recorded by the game's own rule (AAntPawn::ShouldRecordPoint and, by turn, AppendSteppedPoints; FDayTuning::bRecordTurns), cuts and is sent home: recruits then follow its line round the twig. Logs the recorded points round the twig and how many recorded steps pass through the wood (with Leaf.FollowDiag 1 the followers are checked)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			const int32 Laps = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 0, 20) : 3;
@@ -1217,7 +1217,9 @@ namespace
 				NextFrame += FrameStep;
 				if (AAntPawn::ShouldRecordPoint(Path[k].Pos, Path[k].Normal, LastPos, LastN, Spacing, bTurns, TurnDeg))
 				{
-					Recorded.Add(Path[k]);
+					// By turn, the step from the last point in pieces that stay off the wood, as UpdateRecording lays it.
+					if (bTurns) AAntPawn::AppendSteppedPoints(F, LastPos, Path[k], H, Recorded);
+					else Recorded.Add(Path[k]);
 					LastPos = Path[k].Pos;
 					LastN = Path[k].Normal;
 				}
