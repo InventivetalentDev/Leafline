@@ -318,6 +318,7 @@ Pick from `design.md`, "Out of the MegaJam build", after seeing what players say
 - [ ] AutoPlay: schedule line-laying at a sim time (as hold<S> does), so every seed repeats exactly; re-baseline after.
 - [ ] Crown: the thin crown seen from outside (a pole with sparse, evenly spaced limbs; L1, 28 Nov) needs a skeleton redesign: fewer, heavier limbs. Codex's two unequal leaders at the top (a fork) instead of leader plus ring.
 - [ ] The dark band across the trunk cap at the summit (L1, 28 Nov; not investigated).
+- [ ] Camera near thin wood (overseer, 28 Nov; L5 diagnosis by the H agent, joins the low-camera note): where the camera may sit near thin wood. Junction sweeps, 64 walks a run, quarter-second samples: at the default boom 170 cm, 2.0 % trench frames (cutaway reaching past the camera's own bark distance, `WoodClearance` 30 under `CutawayRadius` 55, eased out over ~1 s) and 5.2 % camera-inside-wood frames (thin limbs and fillets the thick-wood rule does not push out of); boom 120: 2.5 / 6.0 %, boom 250: 3.5 / 4.5 %. Thin limbs are worst (30 cm limbs 25 trench samples, 60 cm 13, 120 cm 6, 200 cm 0). `bCutawayClearCap` (off) cuts trench frames to 0.7 % but leaves inside-wood unchanged and is not clearly better on screen. Fixes after the jam: push the camera out of thin wood and fillets; hide buried bark inside the hole (material); mask a parent's bark inside a child (mesh data).
 
 ## If time runs short
 
