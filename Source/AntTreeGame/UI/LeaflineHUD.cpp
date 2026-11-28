@@ -428,9 +428,14 @@ void ALeaflineHUD::DrawHUD()
 		{
 			DrawEdgePointer(TEXT("Icon_Fly"), FlyAt, FlyMetres * 100.f, FLinearColor(0.95f, 0.95f, 0.9f, 0.95f), 1, Scale);
 		}
-		const FString FliesText = Flies && Flies->Tuning.bClingInGust
+		// O8 (bHarmHints, overseer 28 Nov): what flies do and the answer, in the fewest words; the gust line is its own hint.
+		const FString FliesText = Flies && Flies->Tuning.bHarmHints
+			? TEXT("Flies pester ants until they drop their piece. Walk your own ant at them and they scatter.")
+			: Flies && Flies->Tuning.bClingInGust
 			? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
 			: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter.");
+		const TCHAR* GustText = TEXT("A gust pins the flies to the bark. That is the moment to pass.");
+		static bool bGustHintLogged = false;
 		if (bQueue)
 		{
 			// The queue: a warning, for FliesHintSeconds once each hint day, while a swarm is out.
@@ -440,15 +445,42 @@ void ALeaflineHUD::DrawHUD()
 				LeafHudLog::Note(TEXT("flies"), TEXT("Flies wait where the air is still..."));
 				DrawTextPanel(FliesText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}
+			// O8: the gust hint, once a session, while the swarms are down in a gust and one has been in sight.
+			else if (Flies && Flies->ShouldShowGustHint() && LeafHintQueue::Offer(TEXT("flies-gust"), LeafHintQueue::EKind::Warn, D->Tuning.FliesHintSeconds))
+			{
+				bFliesHint = true;
+				if (!bGustHintLogged)
+				{
+					bGustHintLogged = true;
+					UE_LOG(LogLeafline, Log, TEXT("Flies gust hint shown (day %d)"), D->GetDay());
+				}
+				LeafHudLog::Note(TEXT("flies-gust"), GustText);
+				DrawTextPanel(GustText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			}
 		}
 		else if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
 			bFliesHint = true;
 			LeafHudLog::Note(TEXT("flies"), TEXT("Flies wait where the air is still..."));
-			DrawTextPanel(Flies->Tuning.bClingInGust
-				? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
-				: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
-				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			DrawTextPanel(FliesText, Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+		}
+		else if (Flies && Flies->ShouldShowGustHint() && !bGoalShown)
+		{
+			// O8, without the queue: the gust hint for FliesHintSeconds (real time), once a session.
+			static double GustHintUntil = -1.0;
+			const double NowS = FPlatformTime::Seconds();
+			if (GustHintUntil < 0.0) GustHintUntil = NowS + D->Tuning.FliesHintSeconds;
+			if (NowS < GustHintUntil)
+			{
+				bFliesHint = true;
+				if (!bGustHintLogged)
+				{
+					bGustHintLogged = true;
+					UE_LOG(LogLeafline, Log, TEXT("Flies gust hint shown (day %d)"), D->GetDay());
+				}
+				LeafHudLog::Note(TEXT("flies-gust"), GustText);
+				DrawTextPanel(GustText, Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			}
 		}
 		// Puffballs (N2): one line at the start of each puffball day (a bird day with the level bought), 9 s from when no
 		// goal has the spot, below the bird's and the flies' hints when they show. Display only.
@@ -2353,9 +2385,15 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 	// The panel fits what is drawn: the same steps as below (pad prompts are wider and can wrap the hint to two rows).
 	int32 NumRows = 1; // the start-day row
 	for (int32 i = 0; i < LeaflineUpgrades::Count; ++i) NumRows += D->IsNestRowVisible(i) ? 1 : 0;
+	// O8 (bGuardsNote): after the first fly day the flies' recap line stands above the Guards row, so it explains itself.
+	const AFlySystem* NestFlies = AFlySystem::Get(this);
+	const int32 GuardsRow = static_cast<int32>(ELeaflineUpgrade::Guards);
+	const bool bGuardsNote = NestFlies && NestFlies->Tuning.bGuardsNote && NestFlies->IsFirstFlyDay() && D->IsNestRowVisible(GuardsRow);
+	const FString GuardsNote = bGuardsNote ? FString::Printf(TEXT("Pieces lost to flies: %d"), NestFlies->GetPiecesDropped()) : FString();
+	const float NoteH = bGuardsNote ? (Style.Row - 4.f) * Scale : 0.f;
 	const float HintH = WrappedHeight(Hint, W, SecondaryText(Scale), Scale);
 	const float MeterH = (GI ? (GI->IsOneTree() ? Style.MeterBlock : Style.MeterBlockShort) : 0.f) * Scale;
-	const float H = HeadH + SpendH + NumRows * RowH + Style.Gap * Scale + MeterH + (bMoveLine ? Style.Row * Scale : 0.f) + HintH;
+	const float H = HeadH + SpendH + NumRows * RowH + NoteH + Style.Gap * Scale + MeterH + (bMoveLine ? Style.Row * Scale : 0.f) + HintH;
 	const float Margin = (Style.Edge + Style.Padding) * Scale;
 	float Y = FMath::RoundToFloat(FMath::Max(Margin, (Canvas->ClipY - H) * 0.5f));
 	// The colony grows (L6, FNestGrowthTuning, off by default): the fungus garden chamber behind the list.
@@ -2394,6 +2432,17 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 	for (int32 i = 0; i <= LeaflineUpgrades::Count; ++i)
 	{
 		if (i < LeaflineUpgrades::Count && !D->IsNestRowVisible(i)) continue;
+		if (i == GuardsRow && bGuardsNote)
+		{
+			DrawTextAt(GuardsNote, X + Style.Padding * Scale, Y, TextColor, SecondaryText(Scale), Font);
+			static FString LoggedNote;
+			if (LoggedNote != GuardsNote)
+			{
+				LoggedNote = GuardsNote;
+				UE_LOG(LogLeafline, Log, TEXT("Nest screen: \"%s\" above the Guards row (the first fly day)"), *GuardsNote);
+			}
+			Y += NoteH;
+		}
 		AddMenuHit(X, Y, RowW, BoxH, i);
 		const bool bSel = D->GetNestSelection() == i || IsHovered(i);
 		DrawButtonBack(X, Y, RowW, BoxH, Scale, bSel);
