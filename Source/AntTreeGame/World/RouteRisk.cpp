@@ -613,13 +613,26 @@ namespace RouteRisk
 		int32 StartPath = INDEX_NONE, StartIndex = INDEX_NONE;
 		if (Cache.Route.Num() >= 2 && (Cache.RouteDone < Cache.Route.Num() || Cache.NearDone < Cache.NearList.Num()))
 		{
-			// The route's points are still being judged: the safe side until they are.
+			// The route's points are still being judged: the safe side until they are. Only RouteDone points have values yet
+			// (RouteE, RouteOnPath); the worst so far can already prove the piece too big.
 			J.bProvisional = true;
 			J.bOnRoute = true;
 			J.RoutePoints = Cache.Route.Num();
 			J.TrailPath = Cache.RoutePath;
 			J.TrailEnd = Cache.RouteStart;
-			J.TrailMax = FMath::Max(Cache.RouteMax, Cache.NearMax);
+			J.TrailMax = Cache.RouteMax;
+			if (Cache.RouteE.IsValidIndex(Cache.RouteWorst))
+			{
+				J.TrailWorst = Cache.RouteOnPath.IsValidIndex(Cache.RouteWorst) ? Cache.RouteOnPath[Cache.RouteWorst] : INDEX_NONE;
+				J.TrailWorstPos = Cache.Route[Cache.RouteWorst].Pos;
+			}
+			if (Cache.NearMax > J.TrailMax)
+			{
+				J.TrailMax = Cache.NearMax;
+				J.TrailWorst = INDEX_NONE;
+				J.TrailWorstPos = Cache.NearPos;
+				J.bNearCut = true;
+			}
 		}
 		else if (Cache.Route.Num() >= 2)
 		{
@@ -725,10 +738,13 @@ namespace RouteRisk
 			if (J.bOnRoute && J.TrailPath != INDEX_NONE && J.TrailPath == OwnPath && J.TrailMax * J.Ratio >= 1.f)
 			{
 				TArray<int32> Hot;
+				// Only the points judged so far have values (RouteE and RouteOnPath hold RouteDone entries while the judgement is
+				// provisional): the rest are neither tinted nor read.
+				const int32 Judged = FMath::Min3(Cache.Route.Num(), Cache.RouteE.Num(), Cache.RouteOnPath.Num());
 				for (int32 k = 0; k < Cache.Route.Num(); ++k)
 				{
 					if (k > 0) J.TrailLength += FVector::Dist(Cache.Route[k - 1].Pos, Cache.Route[k].Pos);
-					if (Cache.RouteE[k] < NeedR) continue;
+					if (k >= Judged || Cache.RouteE[k] < NeedR) continue;
 					if (k > 0 && Cache.RouteE[k - 1] >= NeedR) J.TintLength += FVector::Dist(Cache.Route[k - 1].Pos, Cache.Route[k].Pos);
 					if (Cache.RouteOnPath[k] != INDEX_NONE) Hot.Add(Cache.RouteOnPath[k]);
 				}
