@@ -32,6 +32,8 @@ public:
 	UPROPERTY(SaveGame) bool bRidePromptSeen = false;
 	/** Set once a cut has read amber with R1's hint shown (once per save; FCleanCutTuning::bRouteAmberHint). */
 	UPROPERTY(SaveGame) bool bAmberHintSeen = false;
+	/** How many cuts have shown R1's tint hint (two per save; FCleanCutTuning::bRouteTintHint). */
+	UPROPERTY(SaveGame) int32 RouteTintHintsShown = 0;
 
 	// One tree per stage (version 3). Written at day end together with the day's haul.
 	/** The colony's tree, 0 for the first. */

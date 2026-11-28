@@ -331,6 +331,23 @@ void FTreeField::SetDents(const TArray<FTreeFieldDent>& InDents)
 	}
 }
 
+bool FTreeField::IsNearDent(const FVector& P, double Reach) const
+{
+	if (Dents.Num() == 0) return false;
+	const double R = DentReach + FMath::Max(Reach, 0.0);
+	int32 Lo = 0, Hi = Dents.Num();
+	while (Lo < Hi)
+	{
+		const int32 Mid = (Lo + Hi) / 2;
+		if (Dents[Mid].Center.Z < P.Z - R) Lo = Mid + 1; else Hi = Mid;
+	}
+	for (int32 i = Lo; i < Dents.Num() && Dents[i].Center.Z <= P.Z + R; ++i)
+	{
+		if (FVector::DistSquared(P, Dents[i].Center) <= R * R) return true;
+	}
+	return false;
+}
+
 double FTreeField::DentOffset(const FVector& P, bool* bOutNear) const
 {
 	if (bOutNear) *bOutNear = false;

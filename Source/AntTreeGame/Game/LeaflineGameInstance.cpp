@@ -331,6 +331,18 @@ void ULeaflineGameInstance::MarkAmberHintSeen()
 	UE_LOG(LogLeafline, Log, TEXT("Amber hint shown (once per save; written at day end)"));
 }
 
+int32 ULeaflineGameInstance::GetRouteTintHints() const
+{
+	return Colony ? Colony->RouteTintHintsShown : 1000;
+}
+
+void ULeaflineGameInstance::MarkRouteTintHint()
+{
+	if (!Colony) return;
+	++Colony->RouteTintHintsShown;
+	UE_LOG(LogLeafline, Log, TEXT("Route tint hint shown (%d of 2 per save; written at day end)"), Colony->RouteTintHintsShown);
+}
+
 void ULeaflineGameInstance::ApplyUpgradesToAnt(AAntPawn* Ant)
 {
 	if (!IsValid(Ant) || !IsValid(Ant->GetAntMovement())) return;

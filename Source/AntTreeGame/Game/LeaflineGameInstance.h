@@ -105,6 +105,9 @@ public:
 	/** R1's amber hint (once per save), written like the ride prompt's flag. */
 	bool HasSeenAmberHint() const;
 	void MarkAmberHintSeen();
+	/** R1's tint hint: how many cuts have shown it in this save (it shows on the first two), and count one more. */
+	int32 GetRouteTintHints() const;
+	void MarkRouteTintHint();
 
 	/** Call after configuring a spawned ant. Captures its original tuning once; repeat calls never stack. */
 	void ApplyUpgradesToAnt(AAntPawn* Ant);

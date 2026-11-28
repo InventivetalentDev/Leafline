@@ -351,6 +351,13 @@ void ALeaflineHUD::DrawHUD()
 		DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 	}
+	// R1's tint hint: set by the cut arc the first two times a red cut shows a tint (per save), drawn like the amber hint.
+	if (!Ant || !Ant->IsCutting()) bTintHintCounted = false;
+	if (GetWorld() && GetWorld()->GetRealTimeSeconds() < TintHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	{
+		DrawTextPanel(TEXT("The red stretches of your trail are where a gust would take it."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+			SecondaryText(Scale), Scale, 0.75f, 700.f);
+	}
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -1198,6 +1205,18 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		{
 			HintGI->MarkAmberHintSeen();
 			AmberHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+		}
+	}
+	// R1 (fallback (a)): the first two cuts that read red with a tint on the scout's trail (per save), once each, the hint
+	// says what the red stretches are. The tint is the one AAntPawn::UpdateRouteTint draws (TintFirst set).
+	if (bRoute && !bAmber && !bTintHintCounted && Judged.bValid && Judged.Label == RouteRisk::ELabel::TooBig && Judged.TintFirst != INDEX_NONE &&
+		RouteDir && RouteDir->CleanCut.bRouteTintHint)
+	{
+		bTintHintCounted = true;
+		if (ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance()); HintGI && HintGI->GetRouteTintHints() < 2)
+		{
+			HintGI->MarkRouteTintHint();
+			TintHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
 		}
 	}
 	const FString Label = bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")

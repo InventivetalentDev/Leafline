@@ -245,6 +245,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		const float Ratio = Wind->PredictRiskRatio(Scout->DiameterForSize(C.Size), GI ? GI->GetGripMultiplier() : 1.f);
 		const float Corridor = Director->CleanCut.RouteCorridor;
 		RouteRisk::SetJunctions(Director->CleanCut.bRouteRiskJunctions);
+		RouteRisk::SetAmber(Director->CleanCut.bRouteRiskAmber);
 		const RouteRisk::FPathExposure* Walk = RouteRisk::GetPath(*Trails, Scout->GetPathIndex(), *Wind, Tree, Corridor);
 		const double CommitT0 = FPlatformTime::Seconds();
 		Committed = RouteRisk::JudgeLine(*Wind, Tree, Ratio, Corridor, L.Route, L.Approach, Walk,
@@ -730,9 +731,18 @@ void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece, EBlowOffCause
 	}
 	ReleaseReservation(R);
 	if (Lines.IsValidIndex(R.Line)) Lines[R.Line].Assigned = FMath::Max(Lines[R.Line].Assigned - 1, 0);
-	UE_LOG(LogLeafline, Log, TEXT("Recruit %d %s while %s on line %d%s; it walks home and loses this trip"),
+	// Where it was (R1's place check): on its walk to or from a leaf ("at the leaves"), else the bark it stood on.
+	FString Where;
+	if (const UAntMovementComponent* M = Ant->GetAntMovement())
+	{
+		const FVector P = M->GetSurfacePosition();
+		const bool bLeafWalk = M->GetFollowIndex() > R.LegStart && R.LegStart >= 0;
+		Where = FString::Printf(TEXT(" at %s (%.1f m high), place %s"), *P.ToCompactString(), P.Z / 100.0,
+			bLeafWalk ? TEXT("leaves") : RouteRisk::WhereName(RouteRisk::PlaceAt(Tree, P)));
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Recruit %d %s while %s on line %d%s%s; it walks home and loses this trip"),
 		i, Cause == EBlowOffCause::Flies ? TEXT("pestered by flies") : TEXT("blown off"), StateName(Was),
-		Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""));
+		Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""), *Where);
 	R.Line = INDEX_NONE;
 	SetState(R, ERecruitState::Fallen);
 	bGlowDirty = true;

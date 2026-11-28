@@ -61,6 +61,11 @@ namespace RouteRisk
 	/** The junction rule's switch (FCleanCutTuning::bRouteRiskJunctions), set from the director's tuning before judging. */
 	void SetJunctions(bool bOn);
 	bool AreJunctionsOn();
+	/** bRouteRiskAmber, set from the director's tuning before judging: off, the label is the strict rule alone (green only
+	 *  when R < 1) and the judged values (the estimate) only place and tint. */
+	void SetAmber(bool bOn);
+	/** The place a point is on (trunk, branch, twig or ground), as the label names it. */
+	EWhere PlaceAt(const ATreeActor* Tree, const FVector& P);
 	/** Points judged inside a junction zone since the last call, and how many of them the band cannot reach (the log). */
 	void TakeJunctionCounts(int32& OutZone, int32& OutLee);
 
@@ -107,7 +112,7 @@ namespace RouteRisk
 	/** A recruit's walk to a leaf as the line joins it (ALineSystem::Depart): the approach, and the steps from the route's end
 	 *  to its first and second points. The arc and the committed line both judge leaves with this, from the same route end. */
 	float ApproachValue(const AWindSystem& Wind, const ATreeActor* Tree, float Corridor, const FTrailPoint& RouteEnd,
-		const TArray<FTrailPoint>& Approach, int32* OutWorst = nullptr);
+		const TArray<FTrailPoint>& Approach, int32* OutWorst = nullptr, TArray<float>* OutSegE = nullptr, TArray<float>* OutSegLen = nullptr);
 
 	/**
 	 * One trail's exposure, point by point, as it is laid: PointE[i] the point, SegE[i] the step from point i-1 (the turn
@@ -148,6 +153,17 @@ namespace RouteRisk
 		/** Not every leaf's approach is judged yet (the per-frame budget): the label is on the safe side ("Too big for a gust"
 		 *  for R >= 1) until it is. */
 		bool bProvisional = false;
+		/** The place (fallback (a)): the over-limit length along the laden walk home in the place named, and how much of that
+		 *  lies under 1 m high (the trunk's base at the nest), for the log. */
+		float PlaceLength = 0.f;
+		float PlaceLowLength = 0.f;
+		/** The place by each candidate rule, for the log (Tools/r1_places.sh scores them against the real losses): the worst
+		 *  point, the longest over-limit length, the first over-limit stretch on the laden walk home (leaves first), and the
+		 *  over-limit length weighted by how far over (exposure x R - 1), the one shown. */
+		EWhere PlaceWorst = EWhere::None;
+		EWhere PlaceLongest = EWhere::None;
+		EWhere PlaceFirst = EWhere::None;
+		EWhere PlaceExcess = EWhere::None;
 		/** JudgeLine: route points whose value came from the arc's judgement of the same route (the log). */
 		int32 ReusedPoints = 0;
 		int32 Leaf = INDEX_NONE;
@@ -201,6 +217,9 @@ namespace RouteRisk
 			FVector LastPos = FVector::ZeroVector;
 			/** The route end the walk was joined from (Max includes the join). */
 			FVector RouteEnd = FVector(1e30);
+			/** Each step's value and length (the join first), for the place: how much of the walk is over the limit. */
+			TArray<float> SegE;
+			TArray<float> SegLen;
 		};
 		TWeakObjectPtr<const ATreeActor> Tree;
 		FVector From = FVector(1e30);

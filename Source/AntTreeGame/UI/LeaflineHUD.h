@@ -163,6 +163,9 @@ private:
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
 	/** R1's amber hint (once per save, the first time a cut reads amber): shown until this real time, top centre. */
 	float AmberHintUntil = -1.f;
+	/** R1's tint hint: shown until then; whether this cut has been counted already (cleared when no cut is up). */
+	float TintHintUntil = -1.f;
+	bool bTintHintCounted = false;
 	/** R1: "Trail N: too big for this trail after all", shown for a few seconds once a line is committed worse than its arc
 	 *  showed (the last line announced, its day, the text and until when). */
 	int32 AfterAllLine = 0;

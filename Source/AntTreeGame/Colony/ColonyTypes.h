@@ -141,17 +141,23 @@ struct FCleanCutTuning
 	/** R1: the colour of the trail's worst stretch while the arc is up (the wind map's exposed hue at full strength; the
 	 *  trail materials show vertex RGB x 1.1 as emissive). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") FLinearColor RouteTintColor = FLinearColor(1.f, 0.143f, 0.071f);
-	/** R1: amber on (the default). Off is the fallback the overseer asked for: a piece too big for open bark whose trail shows
-	 *  no stretch at or over the limit reads "Too big for a gust" in red, with no place and no tint; only a proven exposed
-	 *  stretch gets "Too big for this trail", the place and the tint. Green stays. Leaf.Tune cut bRouteRiskAmber 0|1. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteRiskAmber = true;
+	/** R1: amber, parked until after the jam (overseer, 28 Nov: fallback (a), off by default). Off: the label is the strict
+	 *  rule alone, green ("Safe in any gust") only when R < 1, red ("Too big for a gust", no place) otherwise; the tint
+	 *  comes from the estimate (the band and the corridor, the junction rule off): the stretches at or over the limit on
+	 *  the scout's own trail; the estimate's place is only logged. On: the three
+	 *  labels judged by the bound (with the junction rule). Leaf.Tune cut bRouteRiskAmber 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteRiskAmber = false;
 	/** R1 (re-review high 2): inside a junction zone a route point counts as fully exposed unless the wind band cannot reach
 	 *  any surface blended there (RouteRisk::JunctionAt). Off: the corridor's samples judge junctions as before.
 	 *  Leaf.Tune cut bRouteRiskJunctions 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteRiskJunctions = true;
 	/** R1: the first time a cut reads amber, once per save, a hint says why ("Your trail keeps out of the wind, so this bigger
 	 *  piece gets home."). A proposal the owner judges (docs/ui-text.md). Leaf.Tune cut bRouteAmberHint 0|1. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteAmberHint = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteAmberHint = false;
+	/** R1 (fallback (a)): the first two times a red cut shows a tint (counted per save), a hint says what the red stretches
+	 *  are ("The red stretches of your trail are where a gust would take it."). A proposal the owner judges
+	 *  (docs/ui-text.md). Leaf.Tune cut bRouteTintHint 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteTintHint = true;
 	/** R1: how far a following ant can be from its route's line (cm). The label judges every route point where a follower
 	 *  stands and the bark's normals this far round it (RouteRisk's CorridorFacing). 3: at 1 the strict corridor monitor
 	 *  caught recruits meeting more than their line's judgement on seed 1112; at 3 it stays silent (docs/tech.md). */

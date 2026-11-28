@@ -209,7 +209,9 @@ namespace
 		const bool bGround = G < Reach;
 		if (G < D + KHere + 2.0 * Dl) ++Blending;
 		Out.Surfaces = Blending;
-		Out.bZone = Out.bFilletZone || Blending >= 2;
+		// The nest mound blends with the ground plane (FTreeField::GroundDistance): a junction of its own (Codex bug pass).
+		const bool bMound = S.NestSpots.Num() > 0 && G < D + GK + 2.0 * Dl && FVector::Dist2D(P, S.NestSpots[0]) < S.Params.NestMoundRadius + 50.0 + Dl;
+		Out.bZone = Out.bFilletZone || Blending >= 2 || bMound;
 		if (OutWhy)
 		{
 			*OutWhy += FString::Printf(TEXT("at %s: union %.2f, blend radius here %.1f, fillet zone %d, blending %d, ground %.1f (k %.0f, %s);"), *P.ToCompactString(), D, KHere,
@@ -219,18 +221,9 @@ namespace
 		if (!Out.bZone) return Out;
 
 		auto Open = [&Out]() { Out.bLee = false; Out.Facing = 1.f; return Out; };
-		// A knot dent adds its own offset to the field: no proof near one.
-		if (F.HasDents())
-		{
-			static const FVector Offs[] = { FVector::ZeroVector, FVector::ForwardVector, -FVector::ForwardVector, FVector::RightVector,
-				-FVector::RightVector, FVector::UpVector, -FVector::UpVector };
-			for (const FVector& O : Offs)
-			{
-				bool bNear = false;
-				F.DentOffset(P + O * Dl, &bNear);
-				if (bNear) return Open();
-			}
-		}
+		// A knot dent adds its own offset to the field: no proof wherever one can reach the corridor (Codex bug pass: seven
+		// probes could miss a rim clipping it diagonally).
+		if (F.IsNearDent(P, Dl)) return Open();
 		Out.Facing = 0.f;
 		// One surface's normals: at most 0.5 for every direction of the band (Facing keeps the highest), or no proof.
 		auto Lee = [&Wind, &Out](const FVector& Nrm, double Alpha)
@@ -328,7 +321,11 @@ namespace
 	}
 
 	TWeakObjectPtr<const ATrailNetwork> GTrails;
-	TArray<RouteRisk::FPathExposure> GPaths;
+	/** Every trail's exposure as laid, once with the junction rule off (the estimate: the place and the tint) and once with
+	 *  it on (the bound: the monitors and the parked amber). */
+	TArray<RouteRisk::FPathExposure> GPaths[2];
+	/** bRouteRiskAmber: off (fallback (a), the default since 28 Nov), the label is the strict rule alone. */
+	bool GAmber = false;
 
 	RouteRisk::EWhere WhereAt(const ATreeActor* Tree, const FVector& P)
 	{
@@ -463,6 +460,9 @@ namespace RouteRisk
 
 	void SetJunctions(bool bOn) { GJunctions = bOn; }
 	bool AreJunctionsOn() { return GJunctions; }
+	void SetAmber(bool bOn) { GAmber = bOn; }
+
+	EWhere PlaceAt(const ATreeActor* Tree, const FVector& P) { return WhereAt(Tree, P); }
 
 	void TakeJunctionCounts(int32& OutZone, int32& OutLee)
 	{
@@ -585,17 +585,31 @@ namespace RouteRisk
 	}
 
 	float ApproachValue(const AWindSystem& Wind, const ATreeActor* Tree, float Corridor, const FTrailPoint& RouteEnd,
-		const TArray<FTrailPoint>& A, int32* OutWorst)
+		const TArray<FTrailPoint>& A, int32* OutWorst, TArray<float>* OutSegE, TArray<float>* OutSegLen)
 	{
 		if (OutWorst) *OutWorst = INDEX_NONE;
+		if (OutSegE) OutSegE->Reset();
+		if (OutSegLen) OutSegLen->Reset();
 		if (A.Num() == 0) return 0.f;
-		float M = RouteMax(Wind, Tree, A, 0, A.Num() - 1, Corridor, OutWorst);
+		TArray<float> PointE;
+		float M = RouteMax(Wind, Tree, A, 0, A.Num() - 1, Corridor, OutWorst, &PointE);
 		// The recruit's walk joins the route's end to the approach (ALineSystem::Depart): that step, and the straight step to
 		// the approach's second point (a follower aiming past the first).
 		const FPoint E0 = Exposure(Wind, Tree, RouteEnd.Pos, RouteEnd.Normal, Corridor);
 		const FPoint E1 = Exposure(Wind, Tree, A[0].Pos, A[0].Normal, Corridor);
-		M = FMath::Max(M, FMath::Max(Between(Wind, E0, RouteEnd.Normal, E1, A[0].Normal), Chord(Wind, Tree, RouteEnd, A[0], Corridor)));
-		if (A.Num() > 1) M = FMath::Max(M, Chord(Wind, Tree, RouteEnd, A[1], Corridor));
+		float Join = FMath::Max(Between(Wind, E0, RouteEnd.Normal, E1, A[0].Normal), Chord(Wind, Tree, RouteEnd, A[0], Corridor));
+		if (A.Num() > 1) Join = FMath::Max(Join, Chord(Wind, Tree, RouteEnd, A[1], Corridor));
+		M = FMath::Max(M, Join);
+		if (OutSegE && OutSegLen)
+		{
+			OutSegE->Add(FMath::Max(Join, PointE.Num() ? PointE[0] : 0.f));
+			OutSegLen->Add((float)FVector::Dist(RouteEnd.Pos, A[0].Pos));
+			for (int32 k = 1; k < A.Num() && k < PointE.Num(); ++k)
+			{
+				OutSegE->Add(PointE[k]);
+				OutSegLen->Add((float)FVector::Dist(A[k - 1].Pos, A[k].Pos));
+			}
+		}
 		return M;
 	}
 
@@ -688,11 +702,13 @@ namespace RouteRisk
 		if (GTrails.Get() != &Trails)
 		{
 			GTrails = &Trails;
-			GPaths.Reset();
+			GPaths[0].Reset();
+			GPaths[1].Reset();
 		}
-		if (GPaths.Num() < Trails.NumPaths()) GPaths.SetNum(Trails.NumPaths());
-		GPaths[Path].Update(Trails.GetPoints(Path), Wind, Tree, Corridor);
-		return &GPaths[Path];
+		TArray<FPathExposure>& Set = GPaths[AreJunctionsOn() ? 1 : 0];
+		if (Set.Num() < Trails.NumPaths()) Set.SetNum(Trails.NumPaths());
+		Set[Path].Update(Trails.GetPoints(Path), Wind, Tree, Corridor);
+		return &Set[Path];
 	}
 
 	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised, bool bCutLeafBitten, double BudgetMs)
@@ -707,7 +723,13 @@ namespace RouteRisk
 		if (!Wind || !Tree || !M || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return J;
 		if (bQuantised) Size = FMath::RoundToFloat(Size * 100.f) / 100.f;
 		const float Corridor = D ? D->CleanCut.RouteCorridor : 3.f;
-		if (D) SetJunctions(D->CleanCut.bRouteRiskJunctions);
+		// Fallback (a) (bRouteRiskAmber off, the default): the label is the strict rule alone, and the place and the tint come
+		// from the estimate (the band and the corridor, the junction rule off). With amber on the bound judges, as before.
+		if (D)
+		{
+			SetAmber(D->CleanCut.bRouteRiskAmber);
+			SetJunctions(D->CleanCut.bRouteRiskJunctions && D->CleanCut.bRouteRiskAmber);
+		}
 		// This frame's R1 work so far (the budget is shared by every call in a frame: the label, the arc's steps, the tint).
 		if (Cache.BudgetFrame != GFrameCounter)
 		{
@@ -980,7 +1002,7 @@ namespace RouteRisk
 					if (New.bOk)
 					{
 						int32 Worst = INDEX_NONE;
-						New.Max = ApproachValue(*Wind, Tree, Corridor, RouteEnd, Approach, &Worst);
+						New.Max = ApproachValue(*Wind, Tree, Corridor, RouteEnd, Approach, &Worst, &New.SegE, &New.SegLen);
 						New.WorstPos = Approach.IsValidIndex(Worst) ? Approach[Worst].Pos : From;
 						New.Num = Approach.Num();
 						New.FirstPos = Approach[0].Pos;
@@ -1004,10 +1026,62 @@ namespace RouteRisk
 		J.Label = J.Ratio < 1.f ? ELabel::AnyGust : (J.RouteRatio < 1.f ? ELabel::ThisTrail : ELabel::TooBig);
 		// Leaves not judged yet: a piece too big for open bark is "too big for a gust" until they are (no place, no tint).
 		if (J.bProvisional && J.Ratio >= 1.f && J.Label == ELabel::ThisTrail) J.Label = ELabel::TooBig;
-		if (J.Label == ELabel::TooBig && !(J.bProvisional && J.RouteRatio < 1.f))
+		// Fallback (a): green only when R < 1, red otherwise; these values are the estimate's, and they only place and tint.
+		if (!GAmber) J.Label = J.Ratio < 1.f ? ELabel::AnyGust : ELabel::TooBig;
+		// A place and a tint only where a stretch is at or over the limit (red without one: no place, no tint).
+		if (J.Label == ELabel::TooBig && J.RouteRatio >= 1.f)
 		{
 			J.Where = J.TrailMax >= J.LeafMax ? WhereAt(Tree, J.TrailWorstPos) : EWhere::Leaves;
 			const float NeedR = 1.f / FMath::Max(J.Ratio, 1e-3f);
+			// Fallback (a): the place is the estimate's, where the over-limit stretches weigh most: each stretch's length times how
+			// far over the limit it is (exposure x R - 1), summed by place, the leaves' walks by their mean over the patch (each
+			// trip walks one). Of six rules scored against the place of each line's first wind loss on six seeds (R1b, 28 Nov)
+			// it named 54 of 100 (the worst point 36, the longest over-limit length 51, the wind's own exposure at the day's
+			// middle direction with shelter 56 at a shelter ray per point). The others are logged for Tools/r1_places.sh.
+			if (!GAmber)
+			{
+				J.PlaceWorst = J.Where;
+				float ByPlace[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+				float LowByPlace[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+				float ExcessByPlace[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+				const int32 Judged = FMath::Min(Cache.Route.Num(), Cache.RouteE.Num());
+				int32 FirstK = INDEX_NONE; // the laden walk goes from the route's end (the cut spot) home
+				for (int32 k = 1; k < Judged; ++k)
+				{
+					if (Cache.RouteE[k] < NeedR) continue;
+					FirstK = k;
+					const int32 W = (int32)WhereAt(Tree, Cache.Route[k].Pos);
+					const float Len = (float)FVector::Dist(Cache.Route[k - 1].Pos, Cache.Route[k].Pos);
+					ByPlace[W] += Len;
+					ExcessByPlace[W] += Len * (Cache.RouteE[k] * J.Ratio - 1.f + 0.01f);
+					if (Cache.Route[k].Pos.Z - Tree->GetField().GroundZ < 100.0) LowByPlace[W] += Len;
+				}
+				int32 Walks = 0, WalksOver = 0;
+				float LeafOver = 0.f, LeafExcess = 0.f;
+				for (const TPair<int32, FCutCache::FLeafWalk>& It : Cache.Leaves)
+				{
+					if (!It.Value.bOk) continue;
+					++Walks;
+					bool bOver = false;
+					for (int32 k = 0; k < It.Value.SegE.Num() && k < It.Value.SegLen.Num(); ++k)
+					{
+						if (It.Value.SegE[k] < NeedR) continue;
+						bOver = true;
+						LeafOver += It.Value.SegLen[k];
+						LeafExcess += It.Value.SegLen[k] * (It.Value.SegE[k] * J.Ratio - 1.f + 0.01f);
+					}
+					WalksOver += bOver ? 1 : 0;
+				}
+				ByPlace[(int32)EWhere::Leaves] += Walks ? LeafOver / Walks : 0.f;
+				ExcessByPlace[(int32)EWhere::Leaves] += Walks ? LeafExcess / Walks : 0.f;
+				auto Best = [](const float* By) { int32 B = 0; for (int32 w = 1; w < 6; ++w) if (By[w] > By[B]) B = w; return By[B] > 0.f ? (EWhere)B : EWhere::None; };
+				J.PlaceLongest = Best(ByPlace);
+				J.PlaceExcess = Best(ExcessByPlace);
+				J.PlaceFirst = (Walks && WalksOver * 2 > Walks) ? EWhere::Leaves : (FirstK != INDEX_NONE ? WhereAt(Tree, Cache.Route[FirstK].Pos) : J.PlaceWorst);
+				if (J.PlaceExcess != EWhere::None) J.Where = J.PlaceExcess;
+				J.PlaceLength = ByPlace[(int32)J.Where];
+				J.PlaceLowLength = LowByPlace[(int32)J.Where];
+			}
 			// The tint marks the scout's own trail only (short routes: always; with them off the route may follow another
 			// trail, and then nothing is tinted), by each stretch's own value.
 			if (J.bOnRoute && J.TrailPath != INDEX_NONE && J.TrailPath == OwnPath && J.TrailMax * J.Ratio >= 1.f)
@@ -1068,12 +1142,18 @@ namespace RouteRisk
 
 	FString LabelText(const FJudgement& J, bool bAmber)
 	{
+		if (!bAmber)
+		{
+			// Fallback (a), the overseer's (28 Nov): green or red by the strict rule, no place in the text (it matched the first
+			// loss on 54 lines in 100); the tint shows the stretches at or over the limit, and the place stays in the log.
+			if (J.Label == ELabel::AnyGust) return TEXT("Safe in any gust");
+			if (J.Label == ELabel::None) return FString();
+			return TEXT("Too big for a gust");
+		}
 		switch (J.Label)
 		{
 		case ELabel::AnyGust: return TEXT("Safe in any gust");
-		// With amber off (bRouteRiskAmber, the fallback): too big for open bark, but no stretch of this trail is proven over
-		// the limit, so no place and no tint.
-		case ELabel::ThisTrail: return bAmber ? TEXT("Safe on this trail") : TEXT("Too big for a gust");
+		case ELabel::ThisTrail: return TEXT("Safe on this trail");
 		case ELabel::TooBig:
 			if (J.bProvisional && J.RouteRatio < 1.f) return TEXT("Too big for a gust"); // the leaves' walks not judged yet
 			switch (J.Where)
@@ -1095,7 +1175,7 @@ namespace RouteRisk
 		{
 		case ELabel::AnyGust: return TEXT("safe in any gust");
 		case ELabel::ThisTrail: return TEXT("safe on this trail");
-		case ELabel::TooBig: return TEXT("too big for this trail");
+		case ELabel::TooBig: return GAmber ? TEXT("too big for this trail") : TEXT("too big for a gust");
 		default: return TEXT("none");
 		}
 	}
@@ -1116,7 +1196,7 @@ namespace RouteRisk
 	FString Describe(const FJudgement& J)
 	{
 		if (!J.bValid) return TEXT("no judgement (no wind, tree or leaf)");
-		return FString::Printf(TEXT("size %.2f, arc %.3f; trail home %s%s max %.3f at %s (%.1f m high); leaves %d, max %.3f%s; route ratio %.3f: label %d (%s%s%s)%s%s"),
+		return FString::Printf(TEXT("size %.2f, arc %.3f; trail home %s%s max %.3f at %s (%.1f m high); leaves %d, max %.3f%s; route ratio %.3f: label %d (%s%s%s)%s%s%s%s"),
 			J.Size, J.Ratio,
 			J.bOnRoute ? *FString::Printf(TEXT("the line's route (%d points, from path %d point %d)"), J.RoutePoints, J.TrailPath, J.TrailEnd)
 				: (J.TrailPath == INDEX_NONE ? TEXT("unknown (counts as 1)") : *FString::Printf(TEXT("path %d to point %d (no route built)"), J.TrailPath, J.TrailEnd)),
@@ -1124,10 +1204,13 @@ namespace RouteRisk
 			J.bNearCut ? TEXT("the walk near the cut") : (J.TrailWorst == INDEX_NONE ? TEXT("the cut spot") : *FString::Printf(TEXT("point %d"), J.TrailWorst)), J.TrailWorstPos.Z / 100.0,
 			J.PatchLeaves, J.LeafMax, J.LeafWorst == INDEX_NONE ? TEXT("") : *FString::Printf(TEXT(" (walk to leaf %d, %.1f m high)"), J.LeafWorst, J.LeafWorstPos.Z / 100.0),
 			J.RouteRatio, (int32)J.Label, LabelName(J.Label), J.Label == ELabel::TooBig ? TEXT(", ") : TEXT(""),
-			J.Label == ELabel::TooBig ? WhereName(J.Where) : TEXT(""),
+			J.Label == ELabel::TooBig ? (J.Where == EWhere::None ? TEXT("no place") : WhereName(J.Where)) : TEXT(""),
 			J.TintFirst != INDEX_NONE ? *FString::Printf(TEXT("; worst stretch points %d to %d; over the line %d stretches, %.1f m of the trail's %.1f m"),
 				J.TintFirst, J.TintLast, J.TintStretches.Num(), J.TintLength / 100.0, J.TrailLength / 100.0) : TEXT(""),
-			J.bProvisional ? TEXT("; provisional (leaves still being judged)") : TEXT(""));
+			J.bProvisional ? TEXT("; provisional (leaves still being judged)") : TEXT(""),
+			J.PlaceLength > 0.f ? *FString::Printf(TEXT("; the place: %.1f m of the walk home over the limit there, %.1f m of it under 1 m high"), J.PlaceLength / 100.0, J.PlaceLowLength / 100.0) : TEXT(""),
+			J.PlaceWorst != EWhere::None ? *FString::Printf(TEXT("; places worst %s, longest %s, first %s, excess %s"), WhereName(J.PlaceWorst), WhereName(J.PlaceLongest),
+				WhereName(J.PlaceFirst), WhereName(J.PlaceExcess)) : TEXT(""));
 	}
 
 	FJudgement JudgeLine(const AWindSystem& Wind, const ATreeActor* Tree, float Ratio, float Corridor, const TArray<FTrailPoint>& Route,
@@ -1139,8 +1222,12 @@ namespace RouteRisk
 		J.bOnRoute = true;
 		J.RoutePoints = Route.Num();
 		int32 Worst = INDEX_NONE;
-		const bool bArc = Cache && Cache->Tree.Get() == Tree && Tree && Cache->TreeShape == Tree->GetShapeVersion() &&
-			Cache->Yaw == Wind.GetBaseYaw() && Cache->Corridor == Corridor && Cache->RouteDone >= Cache->Route.Num() && Cache->Route.Num() >= 2;
+		// The arc's values are reused only if they were judged under the same rules: the tree, the wind's direction and wander,
+		// the corridor and the junction rule (with amber off the arc judges the estimate and the line the bound: no reuse).
+		const bool bSameRules = Cache && Cache->Tree.Get() == Tree && Tree && Cache->TreeShape == Tree->GetShapeVersion() &&
+			Cache->Yaw == Wind.GetBaseYaw() && Cache->Wander == Wind.Tuning.DirectionWanderDeg && Cache->Corridor == Corridor &&
+			Cache->Junctions == (AreJunctionsOn() ? 1 : 0);
+		const bool bArc = bSameRules && Cache->RouteDone >= Cache->Route.Num() && Cache->Route.Num() >= 2;
 		J.TrailMax = Route.Num() ? RouteValues(Wind, Tree, Route, Corridor, Walk, WalkPoints, nullptr, &Worst, nullptr, bArc ? Cache : nullptr, &J.ReusedPoints) : 1.f;
 		J.TrailWorstPos = Route.IsValidIndex(Worst) ? Route[Worst].Pos : FVector::ZeroVector;
 		J.PatchLeaves = Approaches.Num();
@@ -1153,7 +1240,7 @@ namespace RouteRisk
 			FVector MPos = A[0].Pos;
 			const FTrailPoint RouteEnd = Route.Num() ? Route.Last() : A[0];
 			// The arc judged this leaf's walk, joined from the same route end: reuse it if it is the same walk, point for point.
-			if (Cache && Patch && Patch->IsValidIndex(a))
+			if (bSameRules && Patch && Patch->IsValidIndex(a))
 			{
 				if (const FCutCache::FLeafWalk* LW = Cache->Leaves.Find((*Patch)[a]); LW && LW->bOk && LW->Num == A.Num() &&
 					LW->FirstPos.Equals(A[0].Pos, 0.01) && LW->LastPos.Equals(A.Last().Pos, 0.01) && LW->RouteEnd.Equals(RouteEnd.Pos, 0.01))
@@ -1177,7 +1264,8 @@ namespace RouteRisk
 		}
 		J.RouteRatio = J.Ratio * FMath::Max(J.TrailMax, J.LeafMax);
 		J.Label = J.Ratio < 1.f ? ELabel::AnyGust : (J.RouteRatio < 1.f ? ELabel::ThisTrail : ELabel::TooBig);
-		if (J.Label == ELabel::TooBig) J.Where = J.TrailMax >= J.LeafMax ? WhereAt(Tree, J.TrailWorstPos) : EWhere::Leaves;
+		if (!GAmber) J.Label = J.Ratio < 1.f ? ELabel::AnyGust : ELabel::TooBig; // fallback (a): the strict rule alone
+		if (J.Label == ELabel::TooBig && J.RouteRatio >= 1.f) J.Where = J.TrailMax >= J.LeafMax ? WhereAt(Tree, J.TrailWorstPos) : EWhere::Leaves;
 		J.bValid = true;
 		return J;
 	}

@@ -1954,8 +1954,19 @@ void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVecto
 	if (IsRouteRiskOn())
 	{
 		const ADayDirector* RD = ADayDirector::Get(this);
-		if (RD) RouteRisk::SetJunctions(RD->CleanCut.bRouteRiskJunctions);
-		if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree(), RD ? RD->CleanCut.RouteCorridor : 3.f);
+		if (const AWindSystem* Wind = AWindSystem::Get(this))
+		{
+			// Both judgements as laid: the estimate (the arc's place and tint) and, with the junction rule on, the bound (the
+			// line's monitors), so neither has to catch the walk up at the cut or the send-home.
+			const float Corridor = RD ? RD->CleanCut.RouteCorridor : 3.f;
+			RouteRisk::SetJunctions(false);
+			RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree(), Corridor);
+			if (!RD || RD->CleanCut.bRouteRiskJunctions)
+			{
+				RouteRisk::SetJunctions(true);
+				RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree(), Corridor);
+			}
+		}
 	}
 }
 
