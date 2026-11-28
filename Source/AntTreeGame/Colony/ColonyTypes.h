@@ -248,6 +248,13 @@ struct FDayTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerRange = 4000.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerOnScreenSeconds = 2.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerFadeSeconds = 0.6f;
+	/** U1, the nest found in the world (docs/briefs/u1-nest-findability.md): every trail keeps full strength within
+	 *  NestTrailKeep (cm) of the nest whatever the distance fade from the ant says, so the trails visibly converge on the
+	 *  entrance, and the entrance's dark opening and the rim's pale dug soil get more contrast against the clearing.
+	 *  Published to MPC_View (NestPos, NestTrailKeep, NestContrast) by AAntCamera::PublishView; M_Trail, M_TrailSmoke and
+	 *  M_NestSoil read them (main builds those from the brief). False: both as before. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bNestFindable = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestTrailKeep = 1000.f;
 	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
 	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger
 	 *  first (the bird's dive, a gust with a knot near), then warnings (the bird is out, flies), then the action in reach
