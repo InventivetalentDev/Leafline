@@ -95,6 +95,7 @@ void AFlySystem::EndPlay(const EEndPlayReason::Type Reason)
 bool AFlySystem::HasColonyMetFlies() const
 {
 	if (!Director) return false;
+	if (Tuning.bFliesFromDay) return Director->GetDay() >= Tuning.FirstFlyDay;
 	return Director->IsOneTree() ? Director->GetStage() >= Tuning.FirstFlyStage : Director->GetDay() >= Tuning.FirstFlyDayNoOneTree;
 }
 
@@ -118,8 +119,10 @@ void AFlySystem::StartDay()
 	const bool bOneTree = Director->IsOneTree();
 	const int32 Stage = Director->GetStage();
 	bFlyDay = HasColonyMetFlies();
-	bFirstFlyDay = bFlyDay && (bOneTree ? (Stage == Tuning.FirstFlyStage && Director->GetDayOnTree() == 1) : Day == Tuning.FirstFlyDayNoOneTree);
-	const int32 Index = bOneTree ? Stage : Tuning.FirstFlyStage;
+	bFirstFlyDay = bFlyDay && (Tuning.bFliesFromDay ? Day == Tuning.FirstFlyDay
+		: bOneTree ? (Stage == Tuning.FirstFlyStage && Director->GetDayOnTree() == 1) : Day == Tuning.FirstFlyDayNoOneTree);
+	// One swarm until tree 3, two there: with the day rule a fly day on tree 1 takes the tree-2 entry (old: FirstFlyStage).
+	const int32 Index = bOneTree ? (Tuning.bFliesFromDay ? FMath::Max(Stage, 1) : Stage) : Tuning.FirstFlyStage;
 	const int32 ByStage = Tuning.SwarmsByStage.Num() > 0 ? Tuning.SwarmsByStage[FMath::Clamp(Index, 0, Tuning.SwarmsByStage.Num() - 1)] : 1;
 	SwarmsToday = !bFlyDay ? 0 : FMath::Max(bFirstFlyDay ? Tuning.FirstDaySwarms : ByStage, 0);
 	Swarms.SetNum(SwarmsToday);
@@ -146,6 +149,7 @@ void AFlySystem::StartDay()
 	else
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Flies: day %d, no flies (%s)"), Day,
+			Tuning.bFliesFromDay ? *FString::Printf(TEXT("tree %d; they come from day %d"), Stage + 1, Tuning.FirstFlyDay) :
 			bOneTree ? *FString::Printf(TEXT("tree %d; they come from tree %d"), Stage + 1, Tuning.FirstFlyStage + 1)
 			: *FString::Printf(TEXT("one tree off; they come from day %d"), Tuning.FirstFlyDayNoOneTree));
 	}
@@ -178,12 +182,58 @@ bool AFlySystem::ShouldShowHint() const
 void AFlySystem::GetSwarmLines(TArray<int32>& Out) const
 {
 	Out.Reset();
-	// While a gust hides the swarms ants pass freely, so the row says nothing then.
-	if (!Tuning.bFlies || IsHiddenByWind()) return;
+	// While a gust hides the swarms ants pass freely, so the row says nothing then; clinging (O2) they stay in sight and
+	// the row stays ("down in the gust", GetSwarmRowText).
+	if (!Tuning.bFlies || (IsHiddenByWind() && !Tuning.bClingInGust)) return;
 	for (const FSwarm& S : Swarms)
 	{
 		if (S.State == ESwarmState::Present && S.Line != INDEX_NONE) Out.AddUnique(S.Line);
 	}
+}
+
+FString AFlySystem::GetSwarmRowText(int32 Number, bool bShort) const
+{
+	if (!AreSwarmsDown()) return FString::Printf(TEXT("Flies on Trail %d"), Number);
+	return bShort ? FString::Printf(TEXT("Flies on Trail %d: down"), Number) : FString::Printf(TEXT("Flies on Trail %d: down in the gust"), Number);
+}
+
+float AFlySystem::GetOwnAntSecondsToSwarm(const AAntPawn* Ant) const
+{
+	if (!Tuning.bFlies || !IsActiveToday() || !Ant || !IsPlayersAnt(Ant) || !Ant->IsCarrying() || Ant->IsVanishing() || !Lines) return -1.f;
+	if (IsHiddenByWind() && !Tuning.bClingInGust) return -1.f;
+	const UAntMovementComponent* M = Ant->GetAntMovement();
+	if (!M || M->GetState() == EAntState::Falling || M->GetState() == EAntState::WalkingHome) return -1.f;
+	// Following a route (the watched scout walking on by itself, P1): the same look ahead as a scout nobody controls.
+	if (M->GetState() == EAntState::Returning) return SecondsToSwarm(Ant, Tuning.PromptSeconds);
+	const FVector P = M->GetSurfacePosition();
+	const double Speed = FMath::Max(M->GetVelocity().Size(), 150.0);
+	const double MaxDist = Speed * Tuning.PromptSeconds;
+	float Best = -1.f;
+	for (const FSwarm& S : Swarms)
+	{
+		if (S.State != ESwarmState::Present || !Lines->GetLines().IsValidIndex(S.Line)) continue;
+		if (FVector::Dist(P, S.BoundsCenter) - S.BoundsRadius > MaxDist + 200.0) continue;
+		const TArray<FTrailPoint>& R = Lines->GetLines()[S.Line].Route;
+		// The ant on this trail (within 1.5 m of a route point) on the patch side of the stretch's nest end: home lies through it.
+		int32 Near = INDEX_NONE;
+		double NearD = 150.0 * 150.0;
+		for (int32 k = 0; k < R.Num(); ++k)
+		{
+			const double D = FVector::DistSquared(P, R[k].Pos);
+			if (D < NearD)
+			{
+				NearD = D;
+				Near = k;
+			}
+		}
+		if (Near == INDEX_NONE || Near < S.From) continue;
+		double Dist = 0.0;
+		for (int32 k = Near; k > S.To && Dist <= MaxDist; --k) Dist += FVector::Dist(R[k].Pos, R[k - 1].Pos);
+		if (Dist > MaxDist) continue;
+		const float T = (float)(Dist / Speed);
+		if (Best < 0.f || T < Best) Best = T;
+	}
+	return Best;
 }
 
 FString AFlySystem::Describe(const AAntPawn* A) const
@@ -1027,7 +1077,9 @@ void AFlySystem::Advance(float Dt)
 	{
 		bWasHidden = bGustHidden;
 		HiddenSeen.Reset();
-		if (bAnyPresent) UE_LOG(LogLeafline, Log, TEXT("Flies: %s"), bGustHidden ? TEXT("a gust is coming: the swarms sink out of sight") : TEXT("calm again: the swarms are back"));
+		if (bAnyPresent) UE_LOG(LogLeafline, Log, TEXT("Flies: %s"), Tuning.bClingInGust
+			? (bGustHidden ? TEXT("a gust is coming: the swarms drop to the bark (harmless while down)") : TEXT("calm again: the swarms lift off"))
+			: (bGustHidden ? TEXT("a gust is coming: the swarms sink out of sight") : TEXT("calm again: the swarms are back")));
 	}
 	if (bAnyPresent && bGustHidden)
 	{
@@ -1158,7 +1210,10 @@ void AFlySystem::Tick(float DeltaTime)
 void AFlySystem::UpdateHum(FSwarm& S, bool bShown)
 {
 	ULeaflineAudioLoop* Hum = S.Hum.Get();
-	const float Vol = Tuning.HumVolume * S.VisAlpha;
+	// Down on the bark (bClingInGust): faint and lower, so the lift-off is heard.
+	const float Down = Tuning.bClingInGust ? S.VisDown : 0.f;
+	const float Vol = Tuning.HumVolume * S.VisAlpha * FMath::Lerp(1.f, Tuning.ClingHumShare, Down);
+	const float Pitch = FMath::Lerp(1.f, Tuning.ClingHumPitch, Down);
 	if (bShown && Vol > 0.005f)
 	{
 		if (!Hum)
@@ -1176,6 +1231,7 @@ void AFlySystem::UpdateHum(FSwarm& S, bool bShown)
 		if (Hum)
 		{
 			Hum->SetVolume(Vol);
+			Hum->SetPitch(Pitch);
 			Hum->SetLocation(S.VisCenter);
 		}
 	}
@@ -1292,11 +1348,20 @@ void AFlySystem::UpdateVisual(float Dt)
 		{
 			Target = 1.f;
 		}
+		else if (bPlaced && bPhase && bGustHidden && Tuning.bClingInGust)
+		{
+			// O2: a gust pins them to the bark of their stretch; they stay in sight (the specks go to their crawl spots below).
+			Target = 1.f;
+		}
 		else if (bPlaced && bPhase && bGustHidden)
 		{
 			// A gust: the ball sinks toward the bark's lee and fades.
 			CenterTarget = S.Center + N * (Tuning.MinSpeckHeight * 0.3f) + LeeOnBark * 60.f;
 		}
+		// Down on the bark (bClingInGust) or flying: eased, about a second down and a second up.
+		const float DownTarget = Tuning.bClingInGust && bPlaced && bPhase && bGustHidden && S.VisScatter < 0.f ? 1.f : 0.f;
+		S.VisDown = Ease(S.VisDown, DownTarget, DownTarget > S.VisDown ? 2.5f : 2.f, Dt);
+		const bool bCling = Tuning.bClingInGust && S.VisDown > 0.001f;
 		const float Rate = Target > S.VisAlpha ? 3.f / FMath::Max(Tuning.FadeInSeconds, 0.05f) : 3.f / FMath::Max(Tuning.FadeOutSeconds, 0.05f);
 		S.VisAlpha = S.VisScatter >= 0.f ? Ease(S.VisAlpha, 0.f, 2.5f, Dt) : Ease(S.VisAlpha, Target, Rate, Dt);
 		S.VisCenter = EaseV(S.VisCenter, CenterTarget, 2.5f, Dt);
@@ -1330,8 +1395,38 @@ void AFlySystem::UpdateVisual(float Dt)
 			continue;
 		}
 		UpdateHum(S, true);
+		const FTreeField* Field = Tree ? &Tree->GetField() : nullptr;
 		for (FSwarm::FSpeck& K : S.Specks)
 		{
+			if (bCling && K.SpotSerial != S.Serial)
+			{
+				// Its crawl spot for this placement: somewhere over the middle of the stretch, either side of the trail, on the bark.
+				K.SpotSerial = S.Serial;
+				const float Spread = FMath::Clamp(Tuning.ClingSpread, 0.f, 1.f);
+				K.Along = VisRand.FRandRange(0.5f - 0.5f * Spread, 0.5f + 0.5f * Spread);
+				K.Across = VisRand.FRandRange(-1.f, 1.f) * Tuning.ClingWidth;
+				K.Spot = S.Center;
+				K.SpotN = S.CenterN;
+				if (S.Pts.Num() >= 2 && S.Normals.Num() == S.Pts.Num())
+				{
+					const int32 Ki = FMath::Clamp(FMath::RoundToInt(K.Along * (S.Pts.Num() - 1)), 0, S.Pts.Num() - 1);
+					const FVector Tan = (S.Pts[FMath::Min(Ki + 1, S.Pts.Num() - 1)] - S.Pts[FMath::Max(Ki - 1, 0)]).GetSafeNormal();
+					const FVector Nk = S.Normals[Ki].GetSafeNormal();
+					const FVector SideK = FVector::CrossProduct(Nk, Tan).GetSafeNormal();
+					FVector P = S.Pts[Ki] + SideK * K.Across + Nk * 10.0;
+					FVector Nn = Nk;
+					if (Field && Field->Project(P, Nn, 2.f))
+					{
+						K.Spot = P;
+						K.SpotN = Nn.GetSafeNormal();
+					}
+					else
+					{
+						K.Spot = S.Pts[Ki];
+						K.SpotN = Nk;
+					}
+				}
+			}
 			FVector Want;
 			if (S.VisScatter >= 0.f)
 			{
@@ -1346,11 +1441,22 @@ void AFlySystem::UpdateVisual(float Dt)
 				Want = Ball + Off * R;
 				// Never below MinSpeckHeight over the bark plane at the stretch (the sinking ball goes lower).
 				const double H = FVector::DotProduct(Want - S.Center, N);
-				const double Floor = bGustHidden ? 3.0 : Tuning.MinSpeckHeight;
+				const double Floor = bGustHidden && !Tuning.bClingInGust ? 3.0 : Tuning.MinSpeckHeight;
 				if (H < Floor) Want += N * (Floor - H);
+				if (bCling)
+				{
+					// Down: crawling slowly round its spot, just over the bark.
+					const FVector SN = K.SpotN;
+					const FVector S1 = FVector::CrossProduct(SN, FMath::Abs(SN.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+					const FVector S2 = FVector::CrossProduct(SN, S1);
+					const float Tc = (float)Now * Tuning.ClingSpeed * 0.35f;
+					const FVector Crawl = K.Spot + SN * Tuning.ClingHeight
+						+ (S1 * FMath::Sin(Tc * K.Freq.X + K.Phase.X) + S2 * FMath::Sin(Tc * K.Freq.Y + K.Phase.Y)) * Tuning.ClingWander;
+					Want = FMath::Lerp(Want, Crawl, (double)S.VisDown);
+				}
 			}
 			const FVector Prev = K.Pos;
-			K.Pos = S.VisScatter >= 0.f ? Want : EaseV(K.Pos, Want, 5.f, Dt);
+			K.Pos = S.VisScatter >= 0.f ? Want : EaseV(K.Pos, Want, bCling ? 3.f : 5.f, Dt);
 			K.Vel = Dt > 1e-4f ? (K.Pos - Prev) / Dt : K.Vel;
 			K.Wing += Dt * K.WingHz * 2.f * PI;
 			if (!bCam) continue;
@@ -1368,14 +1474,18 @@ void AFlySystem::UpdateVisual(float Dt)
 			const float Grow = FMath::Max(1.f, 0.5f * Tuning.MinBodyPixels * Pix / FMath::Max(Tuning.BodyWidth * 0.5f, 0.01f));
 			AddQuad(K.Pos - Axis * Tuning.BodyLength * 0.5f * Grow, K.Pos + Axis * Tuning.BodyLength * 0.5f * Grow, Tuning.BodyWidth * 0.5f * Grow, BodyC, 0.f);
 			// Wings: two pale quads out to the sides, a little behind the middle; they beat (length) and glint (alpha).
-			const float Beat = FMath::Abs(FMath::Cos(K.Wing));
+			// Down (VisDown 1): folded back along the body, no beat, the glint only now and then (a twitch).
+			const float Dn = bCling ? S.VisDown : 0.f;
+			const float Beat = FMath::Lerp(FMath::Abs(FMath::Cos(K.Wing)), 0.75f, Dn);
 			const float Len = Tuning.WingLength * (0.55f + 0.45f * Beat) * Grow;
 			FLinearColor WingC = Tuning.WingColor;
-			WingC.A = FMath::Clamp(WingC.A + Tuning.WingGlint * FMath::Pow(FMath::Max(0.f, FMath::Sin(K.Wing)), 6.f), 0.f, 1.f) * A;
+			const float Glint = Tuning.WingGlint * FMath::Pow(FMath::Max(0.f, FMath::Sin(Dn > 0.5f ? K.Wing * 0.05f : K.Wing)), Dn > 0.5f ? 40.f : 6.f);
+			WingC.A = FMath::Clamp(WingC.A + Glint, 0.f, 1.f) * A;
 			for (const float Sgn : { -1.f, 1.f })
 			{
 				const FVector Root = K.Pos + (Side * Sgn * Tuning.BodyWidth * 0.35f - Axis * Tuning.BodyLength * 0.12f) * Grow;
-				AddQuad(Root, Root + (Side * Sgn - Axis * 0.35f).GetSafeNormal() * Len, Tuning.WingWidth * 0.5f * Grow, WingC, 0.f);
+				const FVector Dir = FMath::Lerp((Side * Sgn - Axis * 0.35f).GetSafeNormal(), (Side * Sgn * 0.3f - Axis).GetSafeNormal(), (double)Dn).GetSafeNormal();
+				AddQuad(Root, Root + Dir * Len, Tuning.WingWidth * 0.5f * Grow, WingC, 0.f);
 			}
 		}
 	}
@@ -1428,7 +1538,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			break;
 		}
 	}
-	BuildHatch(bMap && !bGustHidden);
+	BuildHatch(bMap && (!bGustHidden || Tuning.bClingInGust));
 }
 
 void AFlySystem::BuildHatch(bool bShown)

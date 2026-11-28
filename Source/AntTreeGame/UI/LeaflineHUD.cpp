@@ -153,6 +153,28 @@ namespace
 		return GEmptyPushPromptOn;
 	}
 
+	/** O2: the player's own laden ant has a swarm ahead on its way home (AFlySystem::GetOwnAntSecondsToSwarm). Display
+	 *  only; logged once each time it comes on. Empty when none. */
+	bool GOwnFliesPromptOn = false;
+	FString OwnFliesPrompt(const UObject* Context, const AAntPawn* Ant, const ADayDirector* D)
+	{
+		const AFlySystem* Flies = D && D->GetPhase() == EDayPhase::Shift ? AFlySystem::Get(Context) : nullptr;
+		const float T = Flies ? Flies->GetOwnAntSecondsToSwarm(Ant) : -1.f;
+		if (T < 0.f)
+		{
+			GOwnFliesPromptOn = false;
+			return FString();
+		}
+		if (!GOwnFliesPromptOn)
+		{
+			GOwnFliesPromptOn = true;
+			UE_LOG(LogLeafline, Log, TEXT("Prompt: flies ahead on the trail of worker %d (yours), %.1f s ahead%s"), Ant->GetWorkerIndex(), T,
+				Flies->AreSwarmsDown() ? TEXT(", down in the gust") : TEXT(""));
+		}
+		return Flies->AreSwarmsDown() ? TEXT("Flies ahead on this trail, down in the gust.   Walk past them now")
+			: TEXT("Flies ahead on this trail.   Walk at them and they scatter");
+	}
+
 	FAutoConsoleCommand CmdHudIcons(
 		TEXT("Leaf.HudIcons"),
 		TEXT("Leaf.HudIcons [0|1]: animated icons in the wind panel and the carry read-out (1, default) or the text HUD as before (0); no argument toggles."),
@@ -319,7 +341,9 @@ void ALeaflineHUD::DrawHUD()
 		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
 			bFliesHint = true;
-			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
+			DrawTextPanel(Flies->Tuning.bClingInGust
+				? TEXT("Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them.")
+				: TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
 				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 		// Puffballs (N2): one line at the start of each puffball day (a bird day with the level bought), 9 s from when no
@@ -1085,7 +1109,9 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			{
 				if (!Lines->GetLines().IsValidIndex(FlyLines[k])) continue;
 				const int32 Number = Lines->GetLines()[FlyLines[k]].Number;
-				DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, Lines->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
+				FString FlyText = Flies->GetSwarmRowText(Number);
+				if (MeasureText(FlyText, Font, SecondaryText(Scale)).X > GW) FlyText = Flies->GetSwarmRowText(Number, true);
+				DrawTextAt(FlyText, GX, FlyY + k * Style.Row * Scale, Lines->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 			}
 		}
 	}
@@ -1511,6 +1537,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
 		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
 		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
+		FString OwnFlies;
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
 			: Pestered != INDEX_NONE
@@ -1537,6 +1564,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		}
 		// An empty ant gets the grip prompt only while a gust pushes it along the bark (P3, FWindTuning::bEmptyPush).
 		else if (EmptyPushPrompt(Ant, Wind, S)) Prompt = TEXT("The gust is pushing you: hold {Grip} to grip");
+		// O2: the player's own laden ant has a swarm ahead on its way home (it scatters them; a heads-up, logged once per approach; the gust prompts win).
+		else if (!(OwnFlies = OwnFliesPrompt(this, Ant, D)).IsEmpty()) Prompt = OwnFlies;
 		else if (S == EAntState::Returning) Prompt = bWatched
 			? FString::Printf(TEXT("Worker %d is walking home. Move to take over."), Ant->GetWorkerIndex() + 1)
 			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
@@ -2325,7 +2354,9 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		{
 			if (!FlyLineSys->GetLines().IsValidIndex(FlyLines[k])) continue;
 			const int32 Number = FlyLineSys->GetLines()[FlyLines[k]].Number;
-			DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, FlyLineSys->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
+			FString FlyText = Flies->GetSwarmRowText(Number);
+			if (MeasureText(FlyText, Font, SecondaryText(Scale)).X > GW) FlyText = Flies->GetSwarmRowText(Number, true);
+			DrawTextAt(FlyText, GX, FlyY + k * Style.Row * Scale, FlyLineSys->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 		}
 	}
 }
