@@ -1155,6 +1155,54 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		return Style.CutSafe;
 	};
 	DrawArc(CX, CY, R, 0.f, Ant->GetCutCap(), Style.Track, Style.Bar * Scale);
+	// O5: the size where the piece stops being safe in any gust (ratio 1 at today's full gust on exposed bark, with this
+	// ant's grip: the same ratio the label's green or red comes from), marked on the arc from the cut's first frame; the
+	// track before it green, beyond it red. SafeMark < 0: safe up to the cap (no mark); 0: never safe.
+	const float Cap = Ant->GetCutCap();
+	const bool bMarkOn = RouteDir && RouteDir->CleanCut.bCutSafeMark && Wind;
+	float SafeMark = -1.f;
+	if (bMarkOn)
+	{
+		auto RatioAt = [&](float S) { return Wind->PredictRiskRatio(Ant->DiameterForSize(S), GripMul); };
+		if (RatioAt(0.f) >= 1.f) SafeMark = 0.f;
+		else if (RatioAt(Cap) >= 1.f)
+		{
+			float Lo = 0.f, Hi = Cap;
+			for (int32 k = 0; k < 24; ++k)
+			{
+				const float Mid = 0.5f * (Lo + Hi);
+				(RatioAt(Mid) >= 1.f ? Hi : Lo) = Mid;
+			}
+			SafeMark = Hi;
+		}
+		const float SafeEnd = SafeMark < 0.f ? Cap : SafeMark;
+		// Darker and thinner than the cut's own fill, so the fill still shows how far the cut has come.
+		FLinearColor SafeTrack = Style.CutSafe * 0.55f, RedTrack = Style.CutDanger * 0.55f;
+		SafeTrack.A = RedTrack.A = 0.9f;
+		const float TrackW = Style.Bar * 0.4f * Scale;
+		if (SafeEnd > 0.f) DrawArc(CX, CY, R, 0.f, SafeEnd, SafeTrack, TrackW);
+		if (SafeEnd < Cap) DrawArc(CX, CY, R, SafeEnd, Cap, RedTrack, TrackW);
+		// The log, once per cut: where the mark is, and (below) the size the label turns red at.
+		static int32 LoggedLeaf = INDEX_NONE;
+		static const AAntPawn* LoggedAnt = nullptr;
+		static bool bLoggedRed = false;
+		if (LoggedLeaf != Ant->GetCuttingLeaf() || LoggedAnt != Ant || Size < 0.005f)
+		{
+			if (LoggedLeaf != Ant->GetCuttingLeaf() || LoggedAnt != Ant)
+			{
+				UE_LOG(LogLeafline, Log, TEXT("Cut arc: %s on leaf %d: safe in any gust up to %s (cap %.3f)"), *Ant->GetName(), Ant->GetCuttingLeaf(),
+					SafeMark < 0.f ? TEXT("the cap") : *FString::Printf(TEXT("size %.3f, the mark"), SafeMark), Cap);
+			}
+			LoggedLeaf = Ant->GetCuttingLeaf();
+			LoggedAnt = Ant;
+			bLoggedRed = false;
+		}
+		if (!bLoggedRed && RatioAt(Size) >= 1.f)
+		{
+			bLoggedRed = true;
+			UE_LOG(LogLeafline, Log, TEXT("Cut arc: %s: the label turns to \"Too big for a gust\" at size %.3f (the mark at %.3f)"), *Ant->GetName(), Size, SafeMark);
+		}
+	}
 	const int32 Steps = 24;
 	float Ratio = 0.f;
 	for (int32 i = 0; i < Steps; ++i)
@@ -1165,16 +1213,43 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	FCutVeinWindows Veins;
 	Ant->GetCutVeinWindows(Veins);
 	const float VeinR = R + (Style.Bar * 0.5f + 5.f) * Scale;
+	// O5: where the mark is drawn (Leaf.CutMark can move it for the collision shot), and whether a vein tick sits on it.
+	float MarkShown = SafeMark;
+	if (bMarkOn && LeafDebug::CutMarkAt >= 0.f)
+	{
+		MarkShown = LeafDebug::CutMarkAt;
+		if (LeafDebug::CutMarkAt > 1.f && Veins.Num())
+		{
+			const float Ref = SafeMark > 0.f ? SafeMark : 0.5f;
+			MarkShown = Veins[0].Center;
+			for (const FCutVeinWindow& Vein : Veins) if (FMath::Abs(Vein.Center - Ref) < FMath::Abs(MarkShown - Ref)) MarkShown = Vein.Center;
+		}
+	}
+	const bool bShowMark = bMarkOn && MarkShown > 0.f && MarkShown < Cap;
+	constexpr float MarkCollide = 0.02f; // sizes: about 7 px on the arc at 1080p
+	bool bMarkCollides = false;
 	for (const FCutVeinWindow& Vein : Veins)
 	{
+		const bool bOnMark = bShowMark && FMath::Abs(Vein.Center - MarkShown) < MarkCollide;
+		bMarkCollides |= bOnMark;
 		const bool bInWindow = Vein.Contains(Size);
 		const FLinearColor Mark = bInWindow ? FLinearColor::White : Style.Rich;
 		DrawArc(CX, CY, VeinR, Vein.Start, Vein.End, Mark, (bInWindow ? 4.f : 2.f) * Scale);
 		const float Angle = 2.f * PI * Vein.Center - 0.5f * PI;
 		const float X = FMath::Cos(Angle), Y = FMath::Sin(Angle);
 		const float Tick = 4.f * Scale;
+		if (bOnMark) continue; // the mark wins; it is drawn longer below
 		DrawLine(CX + X * (VeinR - Tick), CY + Y * (VeinR - Tick),
 			CX + X * (VeinR + Tick), CY + Y * (VeinR + Tick), Mark, 2.f * Scale);
+	}
+	if (bShowMark)
+	{
+		// A bar across the track; where a vein tick was, a longer one out past the ticks.
+		const float Angle = 2.f * PI * MarkShown - 0.5f * PI;
+		const float X = FMath::Cos(Angle), Y = FMath::Sin(Angle);
+		const float In = R - (Style.Bar * 0.5f + 4.f) * Scale;
+		const float Out = bMarkCollides ? VeinR + 9.f * Scale : R + (Style.Bar * 0.5f + 4.f) * Scale;
+		DrawLine(CX + X * In, CY + Y * In, CX + X * Out, CY + Y * Out, FLinearColor::White, (bMarkCollides ? 3.5f : 3.f) * Scale);
 	}
 	const RouteRisk::FJudgement Judged = bRoute ? Ant->JudgeRoute(Ant->GetCuttingLeaf(), Size, false, false, 4.0) : RouteRisk::FJudgement();
 	const FLinearColor Now = bRoute ? RouteColor(Judged) : RiskColor(Size, Ratio);
@@ -1221,7 +1296,9 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 			TintHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
 		}
 	}
-	const FString Label = bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
+	// O5: under the limit, the label says the mark is the limit.
+	const bool bUpToMark = bShowMark && SafeMark > 0.f && SafeMark < Cap && bRoute && Judged.Label == RouteRisk::ELabel::AnyGust;
+	const FString Label = bUpToMark ? FString(TEXT("Safe in any gust up to the mark")) : bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
 		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
 	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
 }

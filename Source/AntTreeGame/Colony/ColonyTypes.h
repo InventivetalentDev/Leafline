@@ -174,6 +174,12 @@ struct FCleanCutTuning
 	/** O7: losing the window's focus (alt-tab) or pausing ends a cut at the size held, and the button counts again only once
 	 *  let go. Off: as before. Leaf.Tune cut bCutEndOnFocusLoss 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutEndOnFocusLoss = true;
+	/** O5 (Game Off): the cut arc shows the limit before the player reaches it: a mark at the size where the piece stops
+	 *  being safe in any gust (ratio 1 at today's full gust on exposed bark, with this ant's grip), the track before it in
+	 *  green and beyond it in red from the cut's first frame, and the label under the limit reads "Safe in any gust up to
+	 *  the mark". A clean-cut vein tick on the mark gives way to it (the mark then is a longer bar). No sim change.
+	 *  Leaf.Tune cut bCutSafeMark 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutSafeMark = true;
 };
 
 /** Day structure numbers. */

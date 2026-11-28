@@ -40,6 +40,7 @@ namespace LeafDebug
 	bool bCutTestActive = false;
 	int32 CutTestRequest = 0;
 	float CutTestHold = 0.6f;
+	float CutMarkAt = -1.f;
 	int32 ForcePadIcons = -1;
 	bool bInputViz = false;
 	TArray<FString> InputVizLines;
@@ -287,6 +288,16 @@ namespace
 			LeafDebug::CutTestRequest = M == TEXT("lost") ? 1 : M == TEXT("stall") ? 2 : M == TEXT("focus") ? 3 : M == TEXT("tap") ? 4 : 5;
 			LeafDebug::CutTestHold = Args.Num() > 1 ? FMath::Max(0.1f, FCString::Atof(*Args[1])) : 0.6f;
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutInputTest %s, hold %.2f s"), *M, LeafDebug::CutTestHold);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdCutMark(
+		TEXT("Leaf.CutMark"),
+		TEXT("Leaf.CutMark <size|vein|off>: O5 shots. Draws the cut arc's safe mark at that size (vein: on the clean-cut vein tick nearest the real mark) instead of the real limit; the label and the log keep the real limit. off: the real mark."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
+		{
+			const FString A = Args.Num() ? Args[0].ToLower() : FString(TEXT("off"));
+			LeafDebug::CutMarkAt = A == TEXT("off") ? -1.f : A == TEXT("vein") ? 100.f : FCString::Atof(*A);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutMark %s"), *A);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdQuitAfter(

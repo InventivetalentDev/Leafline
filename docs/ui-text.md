@@ -111,6 +111,12 @@ On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three l
 | "Too big for a gust" | red | Ratio 1 or more. While the arc is up, every stretch of the scout's own trail where the estimate (the worst bark facing over the day's wind band, 3 cm round where a follower walks) is at or over the limit shows in the wind map's exposed red. No place in the text: the best place rule named the place of the first wind loss on 54 lines in 100 (`docs/tech.md`, R1), so the overseer dropped it. |
 | (new proposal, the overseer's) a hint, top centre, the first two times a red cut shows a tint (counted per save; `Leaf.Tune cut bRouteTintHint 0` turns it off) | "The red stretches of your trail are where a gust would take it." | the usual hint style, 7 s | Ties the red ribbon to the label. The owner judges it by playing. Shot: `Saved/RefShots/r1b-hint-1.png` in R1b's worktree. |
 
+**The safe mark (O5, Game Off, 28 Nov; `Leaf.Tune cut bCutSafeMark 0` turns it off).** The cut arc shows the limit from the cut's first frame: a white bar across the arc at the size where the piece stops being safe in any gust, the arc's track green before it and red beyond it. While the piece is under the mark the label reads:
+
+| Text | Colour | When |
+|---|---|---|
+| "Safe in any gust up to the mark" | green | The piece is still under the limit and the arc shows a mark (the leaf allows a piece bigger than the limit). Past the mark the label is "Too big for a gust" as before; where the whole leaf is under the limit there is no mark and the label stays "Safe in any gust". |
+
 The labels speak for the recruits and for the scout sent home straight from the cut and left to walk. A scout the player takes over again, rides or walks off the trail is the player's to steer; no label can promise that, and the wording does not try.
 
 The owner approved the three labels as starting wording (27 Nov) and judges them by playing. Still open: "branch" for limbs and boughs, and whether the place belongs in the line (it makes the red line 54 characters, against 39 today). The place is the part that teaches: AutoPlay's test walks touch nearly fully exposed bark somewhere on almost every trail, so most big pieces read red and the line says where.
