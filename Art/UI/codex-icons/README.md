@@ -5,6 +5,11 @@ Codex worktree. All are 128 x 128 white masks on transparent; the game tints the
 `prompt-set.txt` (the first placeholder pack, which gave the ant and the leaf) and `prompt-set-hud-icons.txt` (the other
 eight). The pack's panels, buttons and meter images were not used (the panels are Cookiehero's, `Art/UI/cookiehero/`).
 
+Codex generated the second set on 28 Nov 2026 with the same tool and style references. The
+[prompts](prompt-set-hud-icons-2.txt) record the references and the [PNG sources](set2/) match the game copies byte
+for byte. The [contact sheet](set2-sheet.png) shows the masks at 128, 32 and 20 px, in white on dark and with a dark
+tint on light.
+
 | File in the game (`Content/Leafline/UIRaw/`) | What it is |
 |---|---|
 | `Icon_Ant.pngraw` | side-profile ant facing right; returning workers draw it mirrored |
@@ -14,5 +19,13 @@ eight). The pack's panels, buttons and meter images were not used (the panels ar
 | `Icon_Sheltered.pngraw`, `Icon_Partly.pngraw`, `Icon_Exposed.pngraw` | a leaf windbreak: full, short, none |
 | `Icon_BirdGlide.pngraw`, `Icon_BirdDive.pngraw` | the bird circling, and stooping |
 | `Icon_Wind.pngraw` | wind stream with an arrowhead, turned to the wind's direction on screen (the drawn arrow is the fallback) |
+| `Icon_Fly.pngraw`, `Icon_FlyCling.pngraw` | fly in flight and the same fly gripping the bark with its wings folded |
+| `Icon_Knot.pngraw` | hollow in the bark where ants can shelter |
+| `Icon_Puffball.pngraw` | puffball fungus with a top pore, also used by the puffball pointer |
+| `Icon_Nest.pngraw` | low ant-nest mound with an entrance hole for the way-home pointer |
+| `Icon_ArrowUp.pngraw`, `Icon_ArrowDown.pngraw` | leaf-tip arrows for above and below |
+| `Icon_Ring.pngraw` | open ring for the bird's “this branch” status, with a transparent centre for the bird |
+| `Icon_BirdAway.pngraw` | the bird in an upward wingbeat as it flies away |
+| `Icon_Shift.pngraw` | two ants linked by a curved arrow for the worker shift prompt |
 
 `Tools/ui_icons.py` still makes the original procedural icons and would overwrite these if run.
