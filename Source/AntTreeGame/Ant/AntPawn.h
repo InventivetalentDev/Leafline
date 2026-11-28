@@ -317,6 +317,10 @@ public:
 	/** Wind (or the bird's wing gust) knocked the ant off: it drops its fragment, falls and walks home. With the cause
 	 *  Flies the ant only lets its piece go and walks on home empty (same callbacks: the roster, the line's counts). */
 	void BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause = EBlowOffCause::Wind);
+	/** O8 (FFliesTuning::bShowPester), visual only: flies are pestering this laden ant, Share of the way to dropping its
+	 *  piece (0..1); set every frame by AFlySystem while it is so. The ant shakes its head and the piece wobbles harder as
+	 *  Share grows, and the shake as it lets go is longer and larger. Lapses on its own when no longer set. */
+	void SetFliesPester(float Share) { PesterShare = FMath::Clamp(Share, 0.f, 1.f); PesterSetAt = VisTime; bStrongFliesShake = true; }
 	/** Guards (World/FlySystem.*, tier 2): the piece carried now has a tiny guard ant on it and passes a swarm untouched. */
 	bool IsPieceGuarded() const { return bPieceGuarded && IsCarrying(); }
 	void SetPieceGuarded(bool bGuarded);
@@ -495,6 +499,13 @@ private:
 	bool bPieceGuarded = false;
 	/** Flies: the ant shakes its head as it lets its piece go (seconds since, < 0 none; visual only). */
 	float FliesShakeTime = -1.f;
+	/** O8: the pester shown (SetFliesPester), when it was last set (VisTime), and the stronger let-go shake. */
+	float PesterShare = 0.f;
+	float PesterSetAt = -10.f;
+	float PesterShown = 0.f;
+	bool bStrongFliesShake = false;
+	/** O8: VisTime when a pestered ant let its piece go (the body's shudder runs 1.3 s from it). */
+	float PesterDropAt = -10.f;
 	bool bSimDriven = false;
 	bool bAutoCut = false;
 	float AutoCutCleanRoll = 1.f;

@@ -3,6 +3,8 @@
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "World/BirdSystem.h"
+#include "World/DayDirector.h"
+#include "Colony/NestActor.h"
 #include "Debug/LeafDebug.h"
 #include "Camera/CameraComponent.h"
 #include "Kismet/KismetMaterialLibrary.h"
@@ -67,6 +69,17 @@ void AAntCamera::PublishView(const FVector& CamPos, const FVector& AntFocus, boo
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("BarkCut"), BarkCut);
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("BuriedDepth"), FMath::Max(Tuning.BuriedDepth, 0.f));
 	UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NearFadeEnd"), FMath::Max(Tuning.NearFadeEnd, Tuning.NearFadeStart + 1.f));
+	// U1 (FDayTuning::bNestFindable): the nest's spot, how far round it the trails keep full strength, and the entrance
+	// contrast. Only once MPC_View has the parameters (main adds them from docs/briefs/u1-nest-findability.md).
+	if (ViewCollection->GetScalarParameterByName(TEXT("NestTrailKeep")))
+	{
+		const ADayDirector* Dir = ADayDirector::Get(this);
+		const ANestActor* Nest = Dir ? Dir->GetNest() : nullptr;
+		const bool bOn = Nest && Dir->Tuning.bNestFindable;
+		if (Nest) UKismetMaterialLibrary::SetVectorParameterValue(this, ViewCollection, TEXT("NestPos"), FLinearColor(Nest->GetActorLocation()));
+		UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NestTrailKeep"), bOn ? FMath::Max(Dir->Tuning.NestTrailKeep, 0.f) : 0.f);
+		UKismetMaterialLibrary::SetScalarParameterValue(this, ViewCollection, TEXT("NestContrast"), bOn ? 1.f : 0.f);
+	}
 	// Scent trails fade round the ant only while the camera follows it; elsewhere their radius grows past the whole tree.
 	const bool bAtAnt = !bOverview && !bExternalDrive && Target.IsValid();
 	const float Dt = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
@@ -538,6 +551,7 @@ void AAntCamera::Tick(float DeltaTime)
 	}
 	// The cutaway aims at the ant's body, not at the look-at point: that one sits above the ant and lags behind it on a
 	// spring, so the see-through hole in the bark was often beside the ant (owner note).
+	float EasedCut = BarkCut;   // the eased factor, kept for the next frame when the L5 cap lowers what is published
 	{
 		float Depth = OcclusionDepth(CamPos, AntPos + AntUp * 3.0, 10.f);
 		// The ant is drawn on the skirts, so this only matters where that lift failed and the ant is drawn under a skirt:
@@ -550,13 +564,23 @@ void AAntCamera::Tick(float DeltaTime)
 		}
 		const float WantCut = FMath::SmoothStep(2.f, FMath::Max(Tuning.CutawayDepthFull, 3.f), Depth);
 		BarkCut = FMath::FInterpTo(BarkCut, WantCut, (float)Dt, WantCut > BarkCut ? Tuning.CutawayEaseIn : Tuning.CutawayEaseOut);
+		// The camera's clearance from the visible bark (negative inside wood), for the L5 cap and the log.
+		const float CamClear = Tree.IsValid() && Tree->GetVisualField().IsValid() ? (float)Tree->GetVisualField().Distance(CamPos) : 1e6f;
+		EasedCut = BarkCut;
+		if (Tuning.bCutawayClearCap && Tuning.CutawayRadius > 0.f && CamClear > 0.f)
+		{
+			const float MaxR = FMath::Max(CamClear - Tuning.CutawayClearMargin, Tuning.CutawayClearMinRadius);
+			BarkCut = FMath::Min(BarkCut, MaxR / Tuning.CutawayRadius);
+		}
 		if (GCutLog && (CutLogTimer -= (float)Dt) <= 0.f)
 		{
 			CutLogTimer = 0.25f;
-			UE_LOG(LogLeafline, Log, TEXT("Cutaway: line to the ant %.0f cm deep in wood, bark cutaway %.2f"), Depth, BarkCut);
+			UE_LOG(LogLeafline, Log, TEXT("Cutaway: line to the ant %.0f cm deep in wood, bark cutaway %.2f (eased %.2f), camera %.0f cm from bark, boom %.0f cm"),
+				Depth, BarkCut, EasedCut, CamClear, FVector::Dist(CamPos, AntPos));
 		}
 	}
 	PublishView(CamPos, AntPos + AntUp * 3.0, true);
+	BarkCut = EasedCut;
 	Camera->SetFieldOfView(Tuning.FieldOfView);
 	FPostProcessSettings& PP = Camera->PostProcessSettings;
 	PP.bOverride_DepthOfFieldFocalDistance = Tuning.DepthOfFieldFstop > 0.f;

@@ -57,6 +57,9 @@ AFlySystem::AFlySystem()
 	Mesh->SetBoundsScale(1.f);
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Soft(TEXT("/Game/Leafline/Materials/M_Exposure.M_Exposure"));
 	if (Soft.Succeeded()) SoftMaterial = Soft.Object;
+	// O8: the swarm's shadow darkens the bark (Modulate, as the ants' contact shadows); M_Exposure if it is missing.
+	ShadowMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_ContactShadow.M_ContactShadow"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!ShadowMaterial) ShadowMaterial = SoftMaterial;
 }
 
 AFlySystem* AFlySystem::Get(const UObject* WorldContext)
@@ -140,6 +143,7 @@ void AFlySystem::StartDay()
 	Placements = Scatters = PiecesDropped = RecruitPiecesDropped = GuardedPasses = HiddenPasses = QuickPasses = 0;
 	bSummaryLogged = false;
 	bEarlyDone = false;
+	DayStartBall.Reset();
 	bHintSeen = false;
 	if (IsActiveToday() && SwarmsToday > 0 && GFlyHintSessionDay < 0) GFlyHintSessionDay = Day;
 	bHintDay = IsActiveToday() && GFlyHintSessionDay == Day;
@@ -215,6 +219,38 @@ int32 AFlySystem::NearestRoutePoint(const TArray<FTrailPoint>& R, const FVector&
 
 void AFlySystem::UpdateHintSeen()
 {
+	// O8: the gust hint's sight test, through every gust while the swarms are down.
+	if (!AreSwarmsDown())
+	{
+		bGustSeen = false;
+	}
+	else if (!bGustSeen && Tuning.bHarmHints && IsActiveToday() && InSimPhase())
+	{
+		const APlayerController* GPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+		const AAntPawn* GAnt = GPC ? Cast<AAntPawn>(GPC->GetPawn()) : nullptr;
+		if (GAnt && GAnt->GetAntMovement() && GPC->PlayerCameraManager)
+		{
+			const FVector P = GAnt->GetAntMovement()->GetSurfacePosition();
+			const FVector Cam = GPC->PlayerCameraManager->GetCameraLocation();
+			int32 SizeX = 0, SizeY = 0;
+			GPC->GetViewportSize(SizeX, SizeY);
+			for (int32 i = 0; i < Swarms.Num() && !bGustSeen; ++i)
+			{
+				const FSwarm& S = Swarms[i];
+				if (S.State != ESwarmState::Present || S.VisAlpha < 0.5f || S.VisDown < 0.5f) continue;
+				const FVector C = S.Center;
+				FVector2D Scr;
+				const bool bOnScreen = FVector::Dist(Cam, C) <= Tuning.HintSeeDistance && GPC->ProjectWorldLocationToScreen(C, Scr) &&
+					Scr.X >= 0.0 && Scr.Y >= 0.0 && Scr.X <= SizeX && Scr.Y <= SizeY;
+				if (FVector::Dist(P, C) <= Tuning.HintNearDistance || bOnScreen)
+				{
+					bGustSeen = true;
+					UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d seen down in a gust (day %d, %s, %.0f m from the controlled ant): the gust hint is due"), i, Day,
+						bOnScreen ? TEXT("on screen") : TEXT("near"), FVector::Dist(P, C) / 100.0);
+				}
+			}
+		}
+	}
 	if (bHintSeen || !Tuning.bEarlySwarm || !IsActiveToday() || !(bFirstFlyDay || bHintDay) || !InSimPhase() || IsHiddenByWind() && !Tuning.bClingInGust) return;
 	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
@@ -360,7 +396,8 @@ FString AFlySystem::GetRowText(const FFlyRow& Row)
 bool AFlySystem::GetPointerTarget(const AAntPawn* Ant, FVector& OutPos, float& OutMetres) const
 {
 	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-	if (!M || !IsActiveToday() || (IsHiddenByWind() && !Tuning.bClingInGust)) return false;
+	// O8: no screen-edge pointer unless bFlyPointer (the swarm is found by its look and its hum).
+	if (!Tuning.bFlyPointer || !M || !IsActiveToday() || (IsHiddenByWind() && !Tuning.bClingInGust)) return false;
 	const FVector P = M->GetSurfacePosition();
 	double Best = 1e18;
 	for (const FSwarm& S : Swarms)
@@ -684,6 +721,15 @@ void AFlySystem::PlaceWaitingOnOld(const TCHAR* Why)
 		}
 		if (BestPath != INDEX_NONE) PlaceOnRoute(i, Trails->GetPoints(BestPath), Best, BestPath, Why);
 		else UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d finds no stretch on yesterday's trails (%s; %d of them)"), i, Why, Trails->NumYesterdayPaths());
+	}
+	// O8, log only: where the swarms are out at the day's start (the seen check of the day's first line).
+	if (FCString::Strcmp(Why, TEXT("the day starts")) == 0)
+	{
+		DayStartBall.Reset();
+		for (const FSwarm& S : Swarms)
+		{
+			if (S.State == ESwarmState::Present && S.bOld) DayStartBall.Add(S.Center + S.CenterN * Tuning.HoverHeight);
+		}
 	}
 }
 
@@ -1232,6 +1278,69 @@ void AFlySystem::LogDaySummary()
 		Day, Placements, Scatters, PiecesDropped, RecruitPiecesDropped, PiecesDropped - RecruitPiecesDropped, GuardedPasses, HiddenPasses, QuickPasses);
 }
 
+void AFlySystem::LogSeenCheck(int32 LineIdx) const
+{
+	if (!Lines || !Lines->GetLines().IsValidIndex(LineIdx) || !Director || !Tree) return;
+	const FColonyLine& L = Lines->GetLines()[LineIdx];
+	const TArray<FTrailPoint>& R = L.Route;
+	if (R.Num() < 2) return;
+	const double SeeDist = 1200.0;
+	double RouteLen = 0.0;
+	for (int32 k = 1; k < R.Num(); ++k) RouteLen += FVector::Dist(R[k - 1].Pos, R[k].Pos);
+	// One ball against the way up: the nearest approach, and whether any point within 12 m has a clear line from about
+	// where the follow camera looks from (80 cm off the bark over the trail) to the ball.
+	auto Check = [&](const FVector& Ball, const FString& Where)
+	{
+		double Along = 0.0, Best = 1e18, BestAlong = 0.0, BestZ = 0.0, FirstSeen = -1.0;
+		bool bBestSight = false;
+		for (int32 k = 0; k < R.Num(); ++k)
+		{
+			if (k > 0) Along += FVector::Dist(R[k - 1].Pos, R[k].Pos);
+			const double D = FVector::Dist(R[k].Pos, Ball);
+			if (D > SeeDist && D > Best) continue;
+			const FVector Eye = R[k].Pos + R[k].Normal.GetSafeNormal() * 80.0;
+			double Hit = 1.0;
+			const bool bSight = !Tree->GetField().March(Eye, Ball, 5.0, Hit);
+			if (D < Best)
+			{
+				Best = D;
+				BestAlong = Along;
+				BestZ = R[k].Pos.Z;
+				bBestSight = bSight;
+			}
+			if (D <= SeeDist && bSight && FirstSeen < 0.0) FirstSeen = Along;
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Flies: seen check: day %d, tree %d, Trail %d (route %.1f m): %s at %.1f m up: nearest %.1f m, %.1f m along the way up (%.1f m up), sight %s; within 12 m with sight: %s"),
+			Director->GetDay(), Director->GetStage() + 1, L.Number, RouteLen / 100.0, *Where, Ball.Z / 100.0, Best / 100.0, BestAlong / 100.0, BestZ / 100.0,
+			bBestSight ? TEXT("yes") : TEXT("no"),
+			FirstSeen >= 0.0 ? *FString::Printf(TEXT("yes (from %.1f m along)"), FirstSeen / 100.0) : TEXT("no"));
+	};
+	bool bAny = false;
+	// The day's first line: its scout walked up while the swarm was still on yesterday's trail (AutoPlay lays every line
+	// in one frame, after the shift start has already moved the swarm).
+	if (L.Number == 1)
+	{
+		for (int32 b = 0; b < DayStartBall.Num(); ++b)
+		{
+			bAny = true;
+			Check(DayStartBall[b], FString::Printf(TEXT("swarm on yesterday's trail at the day's start (%d), its scout's walk up"), b));
+		}
+	}
+	for (int32 si = 0; si < Swarms.Num(); ++si)
+	{
+		const FSwarm& S = Swarms[si];
+		if (S.State != ESwarmState::Present || S.bFixed) continue;
+		bAny = true;
+		const int32 OnNumber = S.bOld ? 0 : (Lines->GetLines().IsValidIndex(S.Line) ? Lines->GetLines()[S.Line].Number : 0);
+		Check(S.Center + S.CenterN * Tuning.HoverHeight, FString::Printf(TEXT("swarm %d now on %s"), si,
+			S.bOld ? TEXT("yesterday's trail") : *FString::Printf(TEXT("Trail %d"), OnNumber)));
+	}
+	if (!bAny)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Flies: seen check: day %d, tree %d, Trail %d: no swarm out while it was laid"), Director->GetDay(), Director->GetStage() + 1, L.Number);
+	}
+}
+
 void AFlySystem::LogInfo() const
 {
 	UE_LOG(LogLeafline, Log, TEXT("Flies: %s, day %d (%s%s), %d swarm slots, hidden by the wind %d, clock %.1f s; today %d dropped (%d recruits'), %d scattered"),
@@ -1248,6 +1357,10 @@ void AFlySystem::LogInfo() const
 		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d look: alpha %.2f, %d specks round %s (%.0f cm from the camera)%s; %d quads drawn last frame"), i,
 			S.VisAlpha, S.Specks.Num(), *S.VisCenter.ToCompactString(), FVector::Dist(S.VisCenter, LastCamPos),
 			S.Specks.Num() > 0 ? *FString::Printf(TEXT(", first speck at %s"), *S.Specks[0].Pos.ToCompactString()) : TEXT(""), LastUsedQuads);
+		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d hum: %s, %.1f m from the listener, volume %.3f (%s)"), i, S.Hum.IsValid() ? TEXT("playing") : TEXT("silent"),
+			S.HumDist / 100.f, S.HumVol, S.bHumCarry ? TEXT("carries, bHumCarries") : TEXT("O2 falloff"));
+		UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d shadow: %d disc(s) drawn last frame, material %s, %d points at %s"), i, LastShadows,
+			ShadowMaterial ? *ShadowMaterial->GetName() : TEXT("none"), S.ShadowPts.Num(), *S.ShadowAt.ToCompactString());
 	}
 }
 
@@ -1304,7 +1417,11 @@ void AFlySystem::Advance(float Dt)
 	{
 		if (IsActiveToday())
 		{
-			for (int32 k = FMath::Max(LastLineCount, 0); k < NumLines; ++k) LogLineCheck(k);
+			for (int32 k = FMath::Max(LastLineCount, 0); k < NumLines; ++k)
+			{
+				LogSeenCheck(k); // before the swarms move to it: where they were while its scout walked up
+				LogLineCheck(k);
+			}
 		}
 		LastLineCount = NumLines;
 		if (IsActiveToday() && NumLines > 0)
@@ -1491,20 +1608,43 @@ void AFlySystem::Tick(float DeltaTime)
 void AFlySystem::UpdateHum(FSwarm& S, bool bShown)
 {
 	ULeaflineAudioLoop* Hum = S.Hum.Get();
+	if (Hum && S.bHumCarry != Tuning.bHumCarries)
+	{
+		// The switch changed: restart with the other attenuation.
+		Hum->Stop();
+		HumRefs.Remove(Hum);
+		S.Hum = nullptr;
+		Hum = nullptr;
+	}
 	// Down on the bark (bClingInGust): faint and lower, so the lift-off is heard.
 	const float Down = Tuning.bClingInGust ? S.VisDown : 0.f;
-	const float Vol = Tuning.HumVolume * S.VisAlpha * FMath::Lerp(1.f, Tuning.ClingHumShare, Down);
+	float Vol = Tuning.HumVolume * S.VisAlpha * FMath::Lerp(1.f, Tuning.ClingHumShare, Down);
 	const float Pitch = FMath::Lerp(1.f, Tuning.ClingHumPitch, Down);
+	// The listener is the camera.
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const FVector Ear = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : S.VisCenter;
+	S.HumDist = (float)FVector::Dist(Ear, S.VisCenter);
+	const float MaxD = FMath::Max(Tuning.HumCarryMax, 1.f);
+	if (Tuning.bHumCarries)
+	{
+		// O8: flat attenuation (the engine still places it left and right), the distance curve here: about -6 dB per
+		// doubling past HumCarryRef, gone at HumCarryMax.
+		const float G = FMath::Min(1.f, Tuning.HumCarryRef / FMath::Max(S.HumDist, 1.f)) * FMath::Clamp((MaxD - S.HumDist) / (0.3f * MaxD), 0.f, 1.f);
+		Vol = FMath::Min(Tuning.HumCarryVolume * G, 4.f) * S.VisAlpha * FMath::Lerp(1.f, Tuning.ClingHumShare, Down);
+	}
+	S.HumVol = bShown ? Vol : 0.f;
 	if (bShown && Vol > 0.005f)
 	{
 		if (!Hum)
 		{
 			if (ULeaflineAudioSubsystem* Audio = LeafSound::Get(this))
 			{
-				Hum = Audio->StartLoopAt(FName(TEXT("flies_hum")), S.VisCenter, Vol, Tuning.HumInner, Tuning.HumFalloff);
+				Hum = Tuning.bHumCarries ? Audio->StartLoopAt(FName(TEXT("flies_hum")), S.VisCenter, Vol, MaxD, 1.f)
+					: Audio->StartLoopAt(FName(TEXT("flies_hum")), S.VisCenter, Vol, Tuning.HumInner, Tuning.HumFalloff);
 				if (Hum)
 				{
 					S.Hum = Hum;
+					S.bHumCarry = Tuning.bHumCarries;
 					HumRefs.Add(Hum);
 				}
 			}
@@ -1537,15 +1677,45 @@ void AFlySystem::UpdateVisual(float Dt)
 
 	TArray<AAntPawn*> Laden;
 	if (bPhase) GatherLaden(Laden);
+	// O8 (bShowPester): each pestered ant shows how far it is toward dropping its piece (the sim's own timers, read only).
+	if (bPhase && Tuning.bShowPester && !bGustHidden)
+	{
+		TMap<AAntPawn*, float> Share;
+		for (const TPair<TPair<TWeakObjectPtr<AAntPawn>, int32>, float>& E : Dwell)
+		{
+			AAntPawn* A = E.Key.Key.Get();
+			if (!A || !A->IsCarrying() || E.Value <= 0.f) continue;
+			float& V = Share.FindOrAdd(A);
+			V = FMath::Max(V, E.Value / FMath::Max(Tuning.PesterSeconds, 0.1f));
+		}
+		for (const TPair<AAntPawn*, float>& E : Share) E.Key->SetFliesPester(E.Value);
+	}
 
 	// Quads: per speck a body and two wings.
 	TArray<FVector> V;
 	TArray<FLinearColor> C;
 	int32 Used = 0;
-	const int32 PerSwarm = FMath::Max(Tuning.SpecksMax, 1) * 3;
+	// O8 (bSwarmReads): the values that make a swarm read at play distance.
+	const bool bReads = Tuning.bSwarmReads;
+	const float BallR = bReads ? Tuning.ReadBallRadius : Tuning.BallRadius;
+	const float Hover = bReads ? Tuning.ReadHoverHeight : Tuning.HoverHeight;
+	const float SizeK = bReads ? FMath::Max(Tuning.ReadBodyScale, 0.1f) : 1.f;
+	const float MinPx = bReads ? Tuning.ReadMinBodyPixels : Tuning.MinBodyPixels;
+	const float CircleK = bReads ? Tuning.ReadCircleSpeed : Tuning.CircleSpeed;
+	const float GlintAmt = bReads ? Tuning.ReadWingGlint : Tuning.WingGlint;
+	const int32 PerSwarm = FMath::Max(FMath::Max(Tuning.SpecksMax, Tuning.ReadSpecksMax), 1) * 3;
 	const int32 Capacity = FMath::Max(Swarms.Num(), 1) * PerSwarm;
 	V.SetNumZeroed(Capacity * 4);
 	C.SetNumZeroed(Capacity * 4);
+	// O8: the shadow discs (a centre and two rings of 16 per swarm), section 1.
+	constexpr int32 ShadowRing = 16;
+	constexpr int32 ShadowVerts = 1 + 2 * ShadowRing;
+	const int32 ShadowCap = FMath::Max(Swarms.Num(), 1) * ShadowVerts;
+	TArray<FVector> SV;
+	TArray<FLinearColor> SC;
+	SV.SetNumZeroed(ShadowCap);
+	SC.Init(FLinearColor(0.f, 0.f, 0.f, 0.f), ShadowCap);
+	int32 ShadowsUsed = 0;
 	// Centimetres per pixel at 1 cm from the camera (times the distance: the size of a pixel there).
 	float PixelAngle = 0.001f;
 	if (bCam && GEngine && GEngine->GameViewport)
@@ -1655,7 +1825,8 @@ void AFlySystem::UpdateVisual(float Dt)
 			S.VisAlpha = 0.f;
 			S.VisN = S.CenterN;
 			S.VisCenter = S.Center + S.CenterN * Tuning.HoverHeight * 0.3f;
-			const int32 N = VisRand.RandRange(FMath::Max(Tuning.SpecksMin, 1), FMath::Max(Tuning.SpecksMax, Tuning.SpecksMin));
+			const int32 N = bReads ? VisRand.RandRange(FMath::Max(Tuning.ReadSpecksMin, 1), FMath::Max(Tuning.ReadSpecksMax, Tuning.ReadSpecksMin))
+				: VisRand.RandRange(FMath::Max(Tuning.SpecksMin, 1), FMath::Max(Tuning.SpecksMax, Tuning.SpecksMin));
 			S.Specks.SetNum(N);
 			for (FSwarm::FSpeck& K : S.Specks)
 			{
@@ -1663,7 +1834,8 @@ void AFlySystem::UpdateVisual(float Dt)
 				K.Freq = FVector(VisRand.FRandRange(0.35f, 0.75f), VisRand.FRandRange(0.45f, 0.9f), VisRand.FRandRange(0.6f, 1.3f)) * (VisRand.FRand() < 0.5f ? -1.f : 1.f);
 				K.WingHz = VisRand.FRandRange(9.f, 14.f);
 				K.Wing = VisRand.FRandRange(0.f, 2.f * PI);
-				K.Pos = S.VisCenter + VisRand.VRand() * Tuning.BallRadius * 0.5f;
+				K.Pos = S.VisCenter + VisRand.VRand() * BallR * 0.5f;
+				K.DartT = 0.f;
 				K.Vel = FVector::ZeroVector;
 			}
 		}
@@ -1685,7 +1857,7 @@ void AFlySystem::UpdateVisual(float Dt)
 		const FVector LeeOnBark = (Lee - N * FVector::DotProduct(Lee, N)).GetSafeNormal();
 
 		float Target = 0.f;
-		FVector CenterTarget = S.Center + N * Tuning.HoverHeight;
+		FVector CenterTarget = S.Center + N * Hover;
 		if (S.bVisFadeMove)
 		{
 			// Fading out where it was (the new stretch is elsewhere): hold the ball, alpha to 0.
@@ -1753,14 +1925,15 @@ void AFlySystem::UpdateVisual(float Dt)
 				{
 					Best = D;
 					Chase = M->GetShownPosition() + M->GetSurfaceNormal() * 18.0;
-					ChaseW = FMath::Clamp(Tuning.ChaseShare, 0.f, 1.f);
+					ChaseW = Tuning.bShowPester ? 1.f : FMath::Clamp(Tuning.ChaseShare, 0.f, 1.f);
 				}
 			}
 		}
 		S.VisChaseW = Ease(S.VisChaseW, ChaseW, 3.f, Dt);
 		if (ChaseW > 0.f) S.VisChase = Chase;
 		const FVector Ball = FMath::Lerp(S.VisCenter, S.VisChase, (double)S.VisChaseW);
-		const float R = Tuning.BallRadius * FMath::Lerp(1.f, 0.45f, S.VisChaseW);
+		// O8 (bShowPester): the flies close in tight round the piece.
+		const float R = BallR * FMath::Lerp(1.f, Tuning.bShowPester ? Tuning.PesterBallShare : 0.45f, S.VisChaseW);
 
 		if (S.VisAlpha < 0.004f)
 		{
@@ -1769,6 +1942,35 @@ void AFlySystem::UpdateVisual(float Dt)
 		}
 		UpdateHum(S, true);
 		const FTreeField* Field = Tree ? &Tree->GetField() : nullptr;
+		const float ShadowA = bReads && S.VisScatter < 0.f && !S.bVisFadeMove ? Tuning.ReadShadowAlpha * S.VisAlpha * (1.f - S.VisDown) : 0.f;
+		if (ShadowA > 0.004f && Tuning.ReadShadowRadius > 1.f)
+		{
+			// The ball's shadow straight under it on the bark, each vertex projected onto the bark (again only when the ball
+			// has moved), so it lies on a trunk or wraps a branch instead of floating.
+			const FVector Pc = Ball - N * FVector::DotProduct(Ball - S.Center, N);
+			if (S.ShadowPts.Num() != ShadowVerts || FVector::DistSquared(Pc, S.ShadowAt) > 8.0 * 8.0)
+			{
+				S.ShadowAt = Pc;
+				S.ShadowPts.SetNum(ShadowVerts);
+				for (int32 v = 0; v < ShadowVerts; ++v)
+				{
+					const int32 Ring = v == 0 ? 0 : (v <= ShadowRing ? 1 : 2);
+					const float Ang = 2.f * PI * ((v - 1) % ShadowRing) / ShadowRing + (Ring == 2 ? PI / ShadowRing : 0.f);
+					const float Rr = Tuning.ReadShadowRadius * (Ring == 0 ? 0.f : (Ring == 1 ? 0.5f : 1.f));
+					FVector P = Pc + (T1 * FMath::Cos(Ang) + T2 * FMath::Sin(Ang)) * Rr + N * 20.0;
+					FVector Nn = N;
+					if (!(Field && Field->Project(P, Nn, 1.0))) P = Pc + (T1 * FMath::Cos(Ang) + T2 * FMath::Sin(Ang)) * Rr + N * 1.0;
+					S.ShadowPts[v] = P;
+				}
+			}
+			const int32 B0 = ShadowsUsed * ShadowVerts;
+			for (int32 v = 0; v < ShadowVerts; ++v)
+			{
+				SV[B0 + v] = S.ShadowPts[v];
+				SC[B0 + v] = FLinearColor(0.f, 0.f, 0.f, v == 0 ? ShadowA : (v <= ShadowRing ? ShadowA * 0.75f : 0.f));
+			}
+			++ShadowsUsed;
+		}
 		for (FSwarm::FSpeck& K : S.Specks)
 		{
 			if (bCling && K.SpotSerial != S.Serial)
@@ -1808,7 +2010,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			}
 			else
 			{
-				const float Tm = (float)Now * Tuning.CircleSpeed;
+				const float Tm = (float)Now * CircleK;
 				const FVector Off = T1 * FMath::Sin(Tm * K.Freq.X + K.Phase.X) + T2 * FMath::Sin(Tm * K.Freq.Y + K.Phase.Y)
 					+ N * (0.45f * FMath::Sin(Tm * K.Freq.Z + K.Phase.Z));
 				Want = Ball + Off * R;
@@ -1816,6 +2018,23 @@ void AFlySystem::UpdateVisual(float Dt)
 				const double H = FVector::DotProduct(Want - S.Center, N);
 				const double Floor = bGustHidden && !Tuning.bClingInGust ? 3.0 : Tuning.MinSpeckHeight;
 				if (H < Floor) Want += N * (Floor - H);
+				if (bReads && Tuning.ReadDartDistance > 0.f && Tuning.ReadDartSeconds > 0.01f)
+				{
+					// O8: now and then a fly darts out of the ball and back (not while down or chasing a laden ant).
+					if (K.DartT <= 0.f && !bCling && S.VisChaseW < 0.2f && VisRand.FRand() < Tuning.ReadDartRate * Dt)
+					{
+						K.DartT = Tuning.ReadDartSeconds;
+						K.DartDir = ((Want - Ball).GetSafeNormal() + VisRand.VRand() * 0.6f + N * 0.3f).GetSafeNormal();
+					}
+					if (K.DartT > 0.f)
+					{
+						K.DartT = FMath::Max(0.f, K.DartT - Dt);
+						const float Ph = 1.f - K.DartT / Tuning.ReadDartSeconds;
+						Want += K.DartDir * Tuning.ReadDartDistance * FMath::Sin(PI * Ph);
+						const double Hd = FVector::DotProduct(Want - S.Center, N);
+						if (Hd < Floor) Want += N * (Floor - Hd);
+					}
+				}
 				if (bCling)
 				{
 					// Down: crawling slowly round its spot, just over the bark.
@@ -1829,7 +2048,7 @@ void AFlySystem::UpdateVisual(float Dt)
 				}
 			}
 			const FVector Prev = K.Pos;
-			K.Pos = S.VisScatter >= 0.f ? Want : EaseV(K.Pos, Want, bCling ? 3.f : 5.f, Dt);
+			K.Pos = S.VisScatter >= 0.f ? Want : EaseV(K.Pos, Want, bCling ? 3.f : (K.DartT > 0.f ? 14.f : 5.f), Dt);
 			K.Vel = Dt > 1e-4f ? (K.Pos - Prev) / Dt : K.Vel;
 			K.Wing += Dt * K.WingHz * 2.f * PI;
 			if (!bCam) continue;
@@ -1844,7 +2063,7 @@ void AFlySystem::UpdateVisual(float Dt)
 			BodyC.A *= A;
 			// The same growth for body and wings, so a far swarm keeps its shape.
 			const float Pix = (float)FVector::Dist(CamPos, K.Pos) * PixelAngle;
-			const float Grow = FMath::Max(1.f, 0.5f * Tuning.MinBodyPixels * Pix / FMath::Max(Tuning.BodyWidth * 0.5f, 0.01f));
+			const float Grow = SizeK * FMath::Max(1.f, 0.5f * MinPx * Pix / FMath::Max(Tuning.BodyWidth * SizeK * 0.5f, 0.01f));
 			AddQuad(K.Pos - Axis * Tuning.BodyLength * 0.5f * Grow, K.Pos + Axis * Tuning.BodyLength * 0.5f * Grow, Tuning.BodyWidth * 0.5f * Grow, BodyC, 0.f);
 			// Wings: two pale quads out to the sides, a little behind the middle; they beat (length) and glint (alpha).
 			// Down (VisDown 1): folded back along the body, no beat, the glint only now and then (a twitch).
@@ -1852,7 +2071,15 @@ void AFlySystem::UpdateVisual(float Dt)
 			const float Beat = FMath::Lerp(FMath::Abs(FMath::Cos(K.Wing)), 0.75f, Dn);
 			const float Len = Tuning.WingLength * (0.55f + 0.45f * Beat) * Grow;
 			FLinearColor WingC = Tuning.WingColor;
-			const float Glint = Tuning.WingGlint * FMath::Pow(FMath::Max(0.f, FMath::Sin(Dn > 0.5f ? K.Wing * 0.05f : K.Wing)), Dn > 0.5f ? 40.f : 6.f);
+			const float Glint = GlintAmt * FMath::Pow(FMath::Max(0.f, FMath::Sin(Dn > 0.5f ? K.Wing * 0.05f : K.Wing)), Dn > 0.5f ? 40.f : 6.f);
+			if (bReads && GlintAmt > 0.f)
+			{
+				// O8: the glint is a flash of light, not only a denser grey.
+				const float Gk = FMath::Clamp(Glint / GlintAmt, 0.f, 1.f);
+				WingC.R = FMath::Lerp(WingC.R, Tuning.ReadGlintColor.R, Gk);
+				WingC.G = FMath::Lerp(WingC.G, Tuning.ReadGlintColor.G, Gk);
+				WingC.B = FMath::Lerp(WingC.B, Tuning.ReadGlintColor.B, Gk);
+			}
 			WingC.A = FMath::Clamp(WingC.A + Glint, 0.f, 1.f) * A;
 			for (const float Sgn : { -1.f, 1.f })
 			{
@@ -1861,6 +2088,42 @@ void AFlySystem::UpdateVisual(float Dt)
 				AddQuad(Root, Root + Dir * Len, Tuning.WingWidth * 0.5f * Grow, WingC, 0.f);
 			}
 		}
+	}
+
+	// O8: the shadow section (rebuilt only when its size changes; parked at alpha 0 when unused).
+	{
+		const FVector ParkS = Swarms.Num() > 0 ? Swarms[0].Center : GetActorLocation();
+		for (int32 i = ShadowsUsed * ShadowVerts; i < ShadowCap; ++i) SV[i] = ParkS;
+		if (ShadowsUsed == 0 && (BuiltShadowVerts == 0 || bShadowParked))
+		{
+			// Nothing to draw and already parked.
+		}
+		else if (BuiltShadowVerts != ShadowCap || !Mesh->GetProcMeshSection(1))
+		{
+			TArray<int32> Tri;
+			TArray<FVector> Nrm;
+			Nrm.Init(FVector::UpVector, ShadowCap);
+			for (int32 d = 0; d < ShadowCap / ShadowVerts; ++d)
+			{
+				const int32 B = d * ShadowVerts;
+				for (int32 j = 0; j < ShadowRing; ++j)
+				{
+					const int32 J1 = (j + 1) % ShadowRing;
+					const int32 A1 = B + 1 + j, A2 = B + 1 + J1, O1 = B + 1 + ShadowRing + j, O2 = B + 1 + ShadowRing + J1;
+					Tri.Append({ B, A2, A1 });
+					Tri.Append({ A1, A2, O1, A2, O2, O1 });
+				}
+			}
+			Mesh->CreateMeshSection_LinearColor(1, SV, Tri, Nrm, {}, {}, {}, {}, SC, {}, false, false);
+			if (ShadowMaterial) Mesh->SetMaterial(1, ShadowMaterial);
+			BuiltShadowVerts = ShadowCap;
+		}
+		else
+		{
+			Mesh->UpdateMeshSection_LinearColor(1, SV, {}, {}, {}, {}, {}, SC, {}, false);
+		}
+		bShadowParked = ShadowsUsed == 0;
+		LastShadows = ShadowsUsed;
 	}
 
 	const bool bWasEmpty = LastUsedQuads == 0;

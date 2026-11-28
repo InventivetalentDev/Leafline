@@ -27,5 +27,10 @@ tint on light.
 | `Icon_Ring.pngraw` | open ring for the bird's “this branch” status, with a transparent centre for the bird |
 | `Icon_BirdAway.pngraw` | the bird in an upward wingbeat as it flies away |
 | `Icon_Shift.pngraw` | two ants linked by a curved arrow for the worker shift prompt |
+| `Icon_Shift_Small.pngraw` | chunkier ants and a bolder curved arrow for the worker shift prompt at 18–24 px ([preview](shift-small-preview.png)) |
+| `Icon_AimDot.pngraw` | filled dot repeated along the aiming arc at 8–14 px |
+| `Icon_AimRing.pngraw` | ring with a gap at the upper right, marking where a thrown puffball will land |
+
+The [aiming preview](aim-icons-preview.png) shows both markers at screen size and grouped along an example arc.
 
 `Tools/ui_icons.py` still makes the original procedural icons and would overwrite these if run.

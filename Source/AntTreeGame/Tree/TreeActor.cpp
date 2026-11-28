@@ -581,6 +581,9 @@ UMaterialInterface* ATreeActor::PickBark()
 namespace
 {
 	bool GGroundLook2 = true;
+	/** L4 worn paths on the ground (ATreeActor::SetGroundPaths): M_Ground3 while non-empty and the asset exists. */
+	TArray<FVector4f> GGroundPaths;
+	bool GGround3Missing = false;
 }
 
 bool ATreeActor::IsGroundLook2()
@@ -605,7 +608,48 @@ UMaterialInterface* ATreeActor::PickGround()
 			GGroundLook2 = false;
 		}
 	}
+	if (GGroundLook2 && Ground2MID && GGroundPaths.Num() > 0 && Ground3MID) return Ground3MID.Get();
 	return GGroundLook2 && Ground2MID ? static_cast<UMaterialInterface*>(Ground2MID.Get()) : GroundMaterial.Get();
+}
+
+bool ATreeActor::SetGroundPaths(const TArray<FVector4f>& Segs, float Half, float Edge, float Wobble, float Wave, float Amount)
+{
+	constexpr int32 MaxPaths = 16;
+	GGroundPaths = Segs;
+	if (GGroundPaths.Num() > MaxPaths) GGroundPaths.SetNum(MaxPaths);
+	if (GGroundPaths.Num() > 0 && !Ground3MID && !GGround3Missing)
+	{
+		// M_Ground3 = M_Ground2 plus the GroundPath node (Tools/materials/ground3_path.hlsl, build_ground3_mcp.py; main builds it).
+		if (UMaterialInterface* M3 = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_Ground3.M_Ground3"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			Ground3MID = UMaterialInstanceDynamic::Create(M3, this);
+			Ground3MID->SetScalarParameterValue(TEXT("Undulate"), 0.15f);   // as PickGround sets on M_Ground2's instance
+		}
+		else
+		{
+			GGround3Missing = true;
+			UE_LOG(LogLeafline, Warning, TEXT("Floor paths: M_Ground3 not found; the paths show in the litter only and the ground stays M_Ground2"));
+		}
+	}
+	if (Ground3MID && GGroundPaths.Num() > 0)
+	{
+		Ground3MID->SetScalarParameterValue(TEXT("PathCount"), float(GGroundPaths.Num()));
+		for (int32 i = 0; i < MaxPaths; ++i)
+		{
+			const FVector4f P = GGroundPaths.IsValidIndex(i) ? GGroundPaths[i] : FVector4f(0.f, 0.f, 0.f, 0.f);
+			Ground3MID->SetVectorParameterValue(*FString::Printf(TEXT("Path%d"), i), FLinearColor(P.X, P.Y, P.Z, P.W));
+		}
+		Ground3MID->SetScalarParameterValue(TEXT("PathHalf"), Half);
+		Ground3MID->SetScalarParameterValue(TEXT("PathEdge"), Edge);
+		Ground3MID->SetScalarParameterValue(TEXT("PathWobble"), Wobble);
+		Ground3MID->SetScalarParameterValue(TEXT("PathWave"), Wave);
+		Ground3MID->SetScalarParameterValue(TEXT("PathAmount"), Amount);
+	}
+	UMaterialInterface* Mat = PickGround();
+	if (Mat && WoodMesh && WoodMesh->GetNumSections() > 1) WoodMesh->SetMaterial(1, Mat);
+	const bool bOn3 = Mat && Mat == Ground3MID.Get();
+	UE_LOG(LogLeafline, Log, TEXT("Floor paths: %d on the ground material, ground %s"), bOn3 ? GGroundPaths.Num() : 0, Mat ? *Mat->GetName() : TEXT("none"));
+	return bOn3;
 }
 
 void ATreeActor::SetGroundLook(bool bNew)
@@ -620,6 +664,7 @@ bool ATreeActor::SetGroundParam(FName Name, float Value)
 {
 	if (!Ground2MID) return false;
 	Ground2MID->SetScalarParameterValue(Name, Value);
+	if (Ground3MID) Ground3MID->SetScalarParameterValue(Name, Value);
 	return true;
 }
 

@@ -160,6 +160,9 @@ public:
 	static bool IsGroundLook2();
 	/** Sets a scalar parameter on M_Ground2's dynamic instance (tuning without rebuilding the material); false if none. */
 	bool SetGroundParam(FName Name, float Value);
+	/** L4 worn paths (AForestFloor, FForestFloorTuning::bWornPaths): segments (A.xy, B.xy, world cm) for M_Ground3's path
+	 *  tint, up to 16. An empty array goes back to M_Ground2 exactly. True if M_Ground3 is now on the ground. */
+	bool SetGroundPaths(const TArray<FVector4f>& Segs, float Half, float Edge, float Wobble, float Wave, float Amount);
 	/** Rebuilds the ground rings, the grove and its crowns (after Leaf.Relief); the ground skirt is left out. */
 	void RebuildGroundAndGrove();
 
@@ -257,6 +260,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Ground2MID;
+
+	/** M_Ground3 (M_Ground2 plus the L4 path tint), only while the floor's worn paths are on. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> Ground3MID;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProceduralMeshComponent> WoodMesh;

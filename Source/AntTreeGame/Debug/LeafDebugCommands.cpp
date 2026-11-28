@@ -20,6 +20,7 @@
 #include "World/BirdSystem.h"
 #include "World/FlySystem.h"
 #include "World/AntShadows.h"
+#include "World/ForestFloor.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -433,13 +434,13 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTune(
 		TEXT("Leaf.Tune"),
-		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle|nest|shadow> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
+		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle|nest|shadow|floor> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || Args.Num() < 1)
 			{
-				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle|nest|shadow> [Field] [Value] (needs a running game)"));
+				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle|nest|shadow|floor> [Field] [Value] (needs a running game)"));
 				return;
 			}
 			const FString Which = Args[0].ToLower();
@@ -456,7 +457,14 @@ namespace
 			};
 			ADayDirector* LookOwner = nullptr;
 			AAntPawn* IdleOwner = nullptr;
+			AForestFloor* FloorOwner = nullptr;
 			if (Which == TEXT("cam")) UseTuning(PC->GetAntCamera());
+			else if (Which == TEXT("floor"))
+			{
+				// The forest floor (L4 paths and shrubs among its fields): rebuilt on its next tick after a set.
+				for (TActorIterator<AForestFloor> It(World); It; ++It) { FloorOwner = *It; break; }
+				UseTuning(FloorOwner);
+			}
 			else if (Which == TEXT("day")) UseTuning(ADayDirector::Get(World));
 			else if (Which == TEXT("line")) UseTuning(ALineSystem::Get(World));
 			else if (Which == TEXT("wind")) UseTuning(AWindSystem::Get(World));
@@ -525,6 +533,7 @@ namespace
 				P->ImportText_Direct(*Args[2].Replace(TEXT(";"), TEXT(",")), P->ContainerPtrToValuePtr<void>(Data), nullptr, PPF_None);
 				if (LookOwner) LookOwner->ApplyLook();
 				if (IdleOwner) AAntPawn::ShareIdleTuning(IdleOwner);
+				if (FloorOwner) FloorOwner->MarkDirty();
 			}
 			Print(P);
 		}));
@@ -731,6 +740,8 @@ namespace
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || !PC->GetAntCamera() || Args.Num() < 2) return;
 			if (Args[0].Equals(TEXT("up"), ESearchCase::IgnoreCase)) PC->GetAntCamera()->DebugAimDirection(FVector::UpVector, FCString::Atof(*Args[1]));
+			// Down the trunk, as an ant coming home sees it (U1's nest shots).
+			else if (Args[0].Equals(TEXT("down"), ESearchCase::IgnoreCase)) PC->GetAntCamera()->DebugAimDirection(-FVector::UpVector, FCString::Atof(*Args[1]));
 			else if (Args[0].Equals(TEXT("trunk"), ESearchCase::IgnoreCase) && PC->GetAnt() && ATreeActor::Get(World))
 			{
 				FVector ToTrunk = ATreeActor::Get(World)->GetSkeleton().TrunkBase - PC->GetAnt()->GetActorLocation();

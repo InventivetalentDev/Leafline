@@ -58,6 +58,8 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category = "Debug")
 	bool bInputVizKey = true;
 	bool IsWindMapShown() const { return bWindMapShown; }
+	/** Shows or hides the wind map as holding Tab does (also Leaf.WindMap, for screenshots: the HUD legend then shows too). */
+	void ShowWindMap(bool bShow);
 
 	/** Degrees of camera turn per mouse count (the options slider; 0.25 until a playtest found it slow, 15 Nov). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Input")
@@ -101,7 +103,6 @@ private:
 	void HandleButtons(uint32 Pressed);
 	/** Tab / LB during play: tap switches workers (on release), hold shows the wind map (AExposureOverlay). */
 	void UpdateWindMapButton(uint32 Pressed);
-	void ShowWindMap(bool bShow);
 	/** Shows the cursor in menus once the mouse moves (hidden again by keys or stick) and tracks the item under it. */
 	void UpdateMenuCursor(bool bMenu, const FVector2D& MouseDelta, int32 Nav);
 	/** Left click in a menu: the item under the cursor (nest row, pause button), or "continue" on the other screens. */
