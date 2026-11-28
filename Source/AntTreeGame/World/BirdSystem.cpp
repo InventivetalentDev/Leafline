@@ -233,6 +233,8 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	HuntLinesSeen = 0;
 	HuntFocus = INDEX_NONE;
 	AreaBranches.Reset();
+	AreaBoughs.Reset();
+	bWholeCrownLook = false;
 	AreaBox = FBox(ForceInit);
 	NumYesterdayBoughs = 0;
 	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
@@ -297,7 +299,12 @@ void ABirdSystem::EnterCircling(bool bFromAway)
 	UE_LOG(LogLeafline, Log, TEXT("Bird: circling%s, looks for a target in %.1f s (%d swoops left today)"),
 		bFromAway ? TEXT(" again") : TEXT(""), NextLook, SwoopsLeft);
 	// Each swoop watches one group of the colony's line boughs (drawn after NextLook, so the switch never moves the jitter).
-	if (Tuning.bHuntOldLines && HuntBoughs.Num() > 0) ChooseHuntFocus(bFromAway ? TEXT("a new swoop") : TEXT("the day's first circle"));
+	if (Tuning.bHuntOldLines && HuntBoughs.Num() > 0)
+	{
+		const TCHAR* Why = bFromAway ? TEXT("a new swoop") : TEXT("the day's first circle");
+		if (Tuning.bHuntFollowsLaden) ChooseFocusByLaden(false, Why);
+		else ChooseHuntFocus(Why);
+	}
 }
 
 void ABirdSystem::Advance(float Dt)
@@ -332,6 +339,8 @@ void ABirdSystem::Advance(float Dt)
 			AAntPawn* Ant = nullptr;
 			int32 Bait = INDEX_NONE, Laden = 0, InArea = 0;
 			float Exposure = 0.f;
+			// bHuntFollowsLaden: every look chooses its group where the laden ants are (or the whole crown).
+			if (Tuning.bHuntOldLines && Tuning.bHuntFollowsLaden && HuntBoughs.Num() > 0) ChooseFocusByLaden(true, TEXT("a look"));
 			if (ChooseTarget(Ant, Bait, Exposure, Laden, InArea))
 			{
 				StartDive(Ant, Bait);
@@ -896,6 +905,13 @@ void ABirdSystem::AddHuntBough(int32 Bough, bool bToday)
 		}
 	}
 	H.Mid = N > 0 ? Sum / N : Br[Bough].Bounds.GetCenter();
+	// The route stretch: the limb it grows from, from the trunk out to the bough (its ants walk home along it).
+	const int32 L = Br[Bough].Parent;
+	if (Br.IsValidIndex(L) && Br[L].Level == 1 && Br[L].Samples.Num() > 1)
+	{
+		H.Limb = L;
+		H.LimbEnd = FMath::Clamp(FMath::RoundToInt(Br[Bough].ParentT * float(Br[L].Samples.Num() - 1)), 1, Br[L].Samples.Num() - 1);
+	}
 	++(bToday ? H.TodayLines : H.YesterdayLines);
 }
 
@@ -912,6 +928,8 @@ void ABirdSystem::RefreshHunt()
 		HuntLinesSeen = 0;
 		HuntFocus = INDEX_NONE;
 		AreaBranches.Reset();
+		AreaBoughs.Reset();
+		bWholeCrownLook = false;
 	}
 	bool bAdded = false;
 	for (int32 i = HuntLinesSeen; i < Today.Num(); ++i)
@@ -931,6 +949,7 @@ void ABirdSystem::RefreshHunt()
 void ABirdSystem::ChooseHuntFocus(const TCHAR* Why)
 {
 	HuntFocus = INDEX_NONE;
+	bWholeCrownLook = false;
 	int32 Total = 0;
 	for (const FHuntBough& H : HuntBoughs) Total += H.YesterdayLines + H.TodayLines;
 	if (Total > 0)
@@ -967,6 +986,7 @@ void ABirdSystem::ChooseHuntFocus(const TCHAR* Why)
 void ABirdSystem::BuildHuntArea()
 {
 	AreaBranches.Reset();
+	AreaBoughs.Reset();
 	AreaBox = FBox(ForceInit);
 	AreaMid = FVector::ZeroVector;
 	if (!Tree || !HuntBoughs.IsValidIndex(HuntFocus)) return;
@@ -974,9 +994,11 @@ void ABirdSystem::BuildHuntArea()
 	const FVector Focus = HuntBoughs[HuntFocus].Mid;
 	FVector Sum = FVector::ZeroVector;
 	float W = 0.f;
-	for (const FHuntBough& H : HuntBoughs)
+	for (int32 h = 0; h < HuntBoughs.Num(); ++h)
 	{
+		const FHuntBough& H = HuntBoughs[h];
 		if (FVector::Dist(H.Mid, Focus) > FMath::Max(Tuning.HuntGroupRadius, 0.f)) continue;
+		AreaBoughs.Add(h);
 		for (int32 b : H.Branches)
 		{
 			if (!Br.IsValidIndex(b)) continue;
@@ -1013,6 +1035,16 @@ bool ABirdSystem::GetFocusBoughSpot(FVector& OutPos, FVector& OutAlong) const
 
 bool ABirdSystem::IsInHuntArea(const FVector& P) const
 {
+	if (Tuning.bHuntFollowsLaden)
+	{
+		// The group's boughs, their twigs and their route stretches.
+		if (!HasHuntArea() || !Tree) return false;
+		for (int32 h : AreaBoughs)
+		{
+			if (IsOnHuntBough(h, P, true)) return true;
+		}
+		return false;
+	}
 	if (!HasHuntArea() || !Tree || !AreaBox.IsValid) return false;
 	const float M = FMath::Max(Tuning.HuntAreaMargin, 0.f);
 	if (!AreaBox.ExpandBy(M).IsInsideOrOn(P)) return false;
@@ -1030,6 +1062,137 @@ bool ABirdSystem::IsInHuntArea(const FVector& P) const
 		}
 	}
 	return false;
+}
+
+namespace
+{
+	/** P within Margin of the bark of branch B between samples First and Last. */
+	bool NearBranchStretch(const FTreeBranch& B, const FVector& P, float Margin, int32 First, int32 Last)
+	{
+		First = FMath::Max(First, 1);
+		Last = FMath::Min(Last, B.Samples.Num() - 1);
+		for (int32 i = First; i <= Last; ++i)
+		{
+			const FVector C = FMath::ClosestPointOnSegment(P, B.Samples[i - 1], B.Samples[i]);
+			const float R = B.SampleRadius.IsValidIndex(i) ? FMath::Max(B.SampleRadius[i - 1], B.SampleRadius[i]) : 0.f;
+			if (FVector::Dist(P, C) - R <= Margin) return true;
+		}
+		return false;
+	}
+}
+
+bool ABirdSystem::IsOnHuntBough(int32 HuntIndex, const FVector& P, bool bRoute) const
+{
+	if (!Tree || !HuntBoughs.IsValidIndex(HuntIndex)) return false;
+	const FHuntBough& H = HuntBoughs[HuntIndex];
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	const float M = FMath::Max(Tuning.HuntAreaMargin, 0.f);
+	for (int32 b : H.Branches)
+	{
+		if (!Br.IsValidIndex(b) || !Br[b].Bounds.ExpandBy(M).IsInsideOrOn(P)) continue;
+		if (NearBranchStretch(Br[b], P, M, 1, Br[b].Samples.Num() - 1)) return true;
+	}
+	if (bRoute && Br.IsValidIndex(H.Limb) && Br[H.Limb].Bounds.ExpandBy(M).IsInsideOrOn(P))
+	{
+		if (NearBranchStretch(Br[H.Limb], P, M, 1, H.LimbEnd)) return true;
+	}
+	return false;
+}
+
+void ABirdSystem::ChooseFocusByLaden(bool bAtLook, const TCHAR* Why)
+{
+	if (!Tree || !Wind || HuntBoughs.Num() == 0) return;
+	// Each laden ant: which watched boughs it is on (bark, twigs or route stretch) and whether the bird can reach it, by the
+	// target pick's own test (exposed, a clear way in).
+	TArray<AAntPawn*> Laden;
+	GatherLaden(Laden);
+	const int32 NB = HuntBoughs.Num();
+	TArray<int32> OnBough;       // laden ants on each bough
+	TArray<TArray<int32>> Ants;  // which ants, per bough
+	OnBough.SetNumZeroed(NB);
+	Ants.SetNum(NB);
+	TArray<bool> Reach;
+	Reach.SetNumZeroed(Laden.Num());
+	int32 OnAny = 0;
+	for (int32 a = 0; a < Laden.Num(); ++a)
+	{
+		const UAntMovementComponent* M = Laden[a]->GetAntMovement();
+		const FVector P = M->GetSurfacePosition();
+		bool bOn = false;
+		for (int32 h = 0; h < NB; ++h)
+		{
+			if (!IsOnHuntBough(h, P, true)) continue;
+			++OnBough[h];
+			Ants[h].Add(a);
+			bOn = true;
+		}
+		if (!bOn) continue;
+		++OnAny;
+		const float E = Wind->GetExposure(P, M->GetSurfaceNormal());
+		FVector Dir;
+		Reach[a] = LeafExposure::IsExposed(E) && FindApproach(P, M->GetSurfaceNormal(), PassGapAt(P, false), Dir);
+	}
+	// A focus is eligible when its group (watched boughs within HuntGroupRadius) holds a reachable laden ant; it is weighted
+	// by the laden ants on its own bough, so a group is chosen in proportion to the ants in it.
+	const float Rad = FMath::Max(Tuning.HuntGroupRadius, 0.f);
+	TArray<int32> Weight, GroupLaden, GroupReach;
+	Weight.SetNumZeroed(NB);
+	GroupLaden.SetNumZeroed(NB);
+	GroupReach.SetNumZeroed(NB);
+	int32 Total = 0;
+	for (int32 i = 0; i < NB; ++i)
+	{
+		TSet<int32> InGroup;
+		for (int32 h = 0; h < NB; ++h)
+		{
+			if (FVector::Dist(HuntBoughs[h].Mid, HuntBoughs[i].Mid) > Rad) continue;
+			for (int32 a : Ants[h]) InGroup.Add(a);
+		}
+		GroupLaden[i] = InGroup.Num();
+		for (int32 a : InGroup) GroupReach[i] += Reach[a] ? 1 : 0;
+		if (GroupReach[i] > 0) Weight[i] = OnBough[i];
+		Total += Weight[i];
+	}
+	FString Counts;
+	for (int32 i = 0; i < NB; ++i)
+	{
+		if (OnBough[i] > 0 || GroupLaden[i] > 0) Counts += FString::Printf(TEXT(" %d:%d/%d/%d"), HuntBoughs[i].Bough, OnBough[i], GroupLaden[i], GroupReach[i]);
+	}
+	if (Total <= 0)
+	{
+		if (!bAtLook)
+		{
+			// Nobody laden on any group at the circle's start: watch by lines, as before, until the first look.
+			ChooseHuntFocus(Why);
+			return;
+		}
+		if (!bWholeCrownLook)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Bird look: no watched group holds a laden ant it can reach (%d laden, %d on watched boughs); the whole crown this look (bough:on/group/reachable%s)"),
+				Laden.Num(), OnAny, Counts.IsEmpty() ? TEXT(" none") : *Counts);
+		}
+		bWholeCrownLook = true;
+		return;
+	}
+	int32 Pick = Rand.RandRange(0, Total - 1);
+	int32 Chosen = INDEX_NONE;
+	for (int32 i = 0; i < NB; ++i)
+	{
+		Pick -= Weight[i];
+		if (Pick < 0)
+		{
+			Chosen = i;
+			break;
+		}
+	}
+	const bool bChanged = Chosen != HuntFocus || bWholeCrownLook;
+	HuntFocus = Chosen;
+	bWholeCrownLook = false;
+	BuildHuntArea();
+	const FVector Base = Tree->GetSkeleton().TrunkBase;
+	UE_LOG(LogLeafline, Log, TEXT("Bird look: watches bough %d's group%s (%d laden in it, %d it can reach; %d laden, %d on watched boughs), %.0f m up, %.0f m out (%s; bough:on/group/reachable%s)"),
+		HuntBoughs[Chosen].Bough, bChanged ? TEXT("") : TEXT(" again"), GroupLaden[Chosen], GroupReach[Chosen], Laden.Num(), OnAny,
+		(AreaMid.Z - Base.Z) / 100.0, FVector::Dist2D(AreaMid, Base) / 100.0, Why, *Counts);
 }
 
 void ABirdSystem::LogHunt() const

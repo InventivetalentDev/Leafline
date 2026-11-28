@@ -87,6 +87,13 @@ struct FBirdTuning
 	 *  With no lines to watch (a new tree, a day after no lines) it hunts the whole crown, as with the switch off. On since
 	 *  27 Nov (auto20hold: haul +0.3 %, 12 pieces knocked off as with it off, every day ended, no rescue). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntOldLines = true;
+	/** P4b (28 Nov, Leaf.Tune bird bHuntFollowsLaden): with bHuntOldLines, the bird picks its group of watched boughs where
+	 *  the laden ants are: at the circle's start and again at every look, each watched bough is weighted by the laden ants
+	 *  on it (its bark and twigs, or the stretch of its limb between the trunk and the bough, which its ants walk home
+	 *  along), and only groups holding a laden ant the bird can reach (exposed, a clear way in) are chosen. When no group
+	 *  holds one, that look hunts the whole crown at once instead of waiting LookAgain over empty boughs. Cover, the dive,
+	 *  the swoop limit and the timings are unchanged. Off: one group per swoop, weighted by lines (before 28 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntFollowsLaden = true;
 	/** An ant this close (cm) to the bark of a watched bough or one of its twigs is in the bird's area. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntAreaMargin = 500.f;
 	/** Watched boughs whose middles lie within this distance (cm) of the swoop's focus bough form one area. */
@@ -311,7 +318,7 @@ public:
 	float GetDiveWarn() const { return DiveWarn; }
 
 	/** bHuntOldLines: the bird watches an area today (switch on and some line's bough to watch). */
-	bool HasHuntArea() const { return Tuning.bHuntOldLines && AreaBranches.Num() > 0; }
+	bool HasHuntArea() const { return Tuning.bHuntOldLines && AreaBranches.Num() > 0 && !bWholeCrownLook; }
 	/** The middle of the watched area (valid with HasHuntArea). */
 	FVector GetHuntAreaMid() const { return AreaMid; }
 	/** P lies in the watched area (within HuntAreaMargin of a watched bough or its twigs). False without an area. */
@@ -408,6 +415,13 @@ private:
 	void RefreshHunt();
 	/** Pick the group of watched boughs the bird circles beside (seeded, weighted by lines), and build its area. */
 	void ChooseHuntFocus(const TCHAR* Why);
+	/** bHuntFollowsLaden: choose the focus by the laden ants on the watched boughs (see the switch). bAtLook: a look for a
+	 *  target, where no reachable laden ant in any group means the whole crown for this look; otherwise (the circle's
+	 *  start) no laden ant in any group falls back to ChooseHuntFocus by lines. Draws from Rand only when it picks. */
+	void ChooseFocusByLaden(bool bAtLook, const TCHAR* Why);
+	/** P is on watched bough HuntBoughs[HuntIndex]: within HuntAreaMargin of its bark or its twigs, or (bRoute) of its limb between the trunk
+	 *  and the bough. */
+	bool IsOnHuntBough(int32 HuntIndex, const FVector& P, bool bRoute) const;
 	void BuildHuntArea();
 	/** One watched bough's entry (adds it, or counts one more line on it). */
 	void AddHuntBough(int32 Bough, bool bToday);
@@ -551,6 +565,9 @@ private:
 		FVector Mid = FVector::ZeroVector;
 		int32 YesterdayLines = 0;
 		int32 TodayLines = 0;
+		/** The limb the bough grows from and the last limb sample before the bough (the route stretch from the trunk). */
+		int32 Limb = INDEX_NONE;
+		int32 LimbEnd = 0;
 	};
 	TArray<FHuntBough> HuntBoughs;
 	/** Yesterday's lines that left a bough to watch (from the save). */
@@ -561,6 +578,11 @@ private:
 	int32 HuntFocus = INDEX_NONE;
 	/** Branches of the focus group (its boughs and their twigs), their bounds grown by HuntAreaMargin, and its middle. */
 	TArray<int32> AreaBranches;
+	/** HuntBoughs indices of the focus group (bHuntFollowsLaden: the area includes their route stretches). */
+	TArray<int32> AreaBoughs;
+	/** bHuntFollowsLaden: the last look found no group with a laden ant it could reach; it hunts the whole crown until the
+	 *  next choice. */
+	bool bWholeCrownLook = false;
 	FBox AreaBox = FBox(ForceInit);
 	FVector AreaMid = FVector::ZeroVector;
 	/** Today's dives at ants inside the watched area and elsewhere (the day summary). */
