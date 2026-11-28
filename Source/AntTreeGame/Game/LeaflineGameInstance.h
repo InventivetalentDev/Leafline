@@ -102,6 +102,9 @@ public:
 	 *  day's haul is never saved early. */
 	bool HasSeenRidePrompt() const;
 	void MarkRidePromptSeen();
+	/** R1's amber hint (once per save), written like the ride prompt's flag. */
+	bool HasSeenAmberHint() const;
+	void MarkAmberHintSeen();
 
 	/** Call after configuring a spawned ant. Captures its original tuning once; repeat calls never stack. */
 	void ApplyUpgradesToAnt(AAntPawn* Ant);

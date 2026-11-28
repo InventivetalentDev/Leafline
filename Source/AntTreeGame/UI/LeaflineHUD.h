@@ -161,6 +161,14 @@ private:
 	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
 	 *  nothing drawn. */
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
+	/** R1's amber hint (once per save, the first time a cut reads amber): shown until this real time, top centre. */
+	float AmberHintUntil = -1.f;
+	/** R1: "Trail N: too big for this trail after all", shown for a few seconds once a line is committed worse than its arc
+	 *  showed (the last line announced, its day, the text and until when). */
+	int32 AfterAllLine = 0;
+	int32 AfterAllDay = -1;
+	FString AfterAllText;
+	float AfterAllUntil = -1.f;
 	/** The bird's three hints (overseer, 28 Nov), each once a game session at its moment: a, the first bird day when it
 	 *  first circles; b, the first dive at the player's ant or the first shift prompt for a hunted scout; c, the first day
 	 *  after hint a's that it watches yesterday's lines, when it circles. bBlocked (a goal shows) neither starts a nor c

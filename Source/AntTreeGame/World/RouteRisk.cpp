@@ -93,15 +93,12 @@ namespace
 	 * field's normal of 8 points Corridor cm round P in the bark's plane (where a follower there would be), each widened by
 	 * half its angle to its neighbours (the normals of the bark between them). A probe with no normal (a crease) is skipped.
 	 */
-	float CorridorFacing(const AWindSystem& Wind, const FTreeField& F, const FVector& InP, const FVector& N, double Corridor, bool bStanding = false)
+	float CorridorFacing(const AWindSystem& Wind, const FTreeField& F, const FVector& P, const FVector& InU, const FVector& GivenN, double Corridor)
 	{
-		// The point where a follower stands (a route point can lie off the bark: the nest marker, a chord's middle), and its
-		// normal; the given normal (the one the scout had there, or the chord's field normal) is judged too. bStanding: InP
-		// and N are already that (a chord's sample).
-		FVector P = InP, U = N;
-		if (!bStanding && !StandAt(F, InP, N, P, U)) return 1.f; // nowhere to stand: the safe side
-		U = U.GetSafeNormal();
-		const float Given = FacingBound(Wind, N.GetSafeNormal(), 0.0);
+		// P and InU: where a follower stands and its normal; the given normal (the one the scout had there, or the chord's
+		// field normal) is judged too.
+		const FVector U = InU.GetSafeNormal();
+		const float Given = FacingBound(Wind, GivenN.GetSafeNormal(), 0.0);
 		if (Corridor <= 0.0) return FMath::Max(Given, FacingBound(Wind, U, 0.0));
 		const FVector T1 = FVector::CrossProduct(U, FMath::Abs(U.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
 		const FVector T2 = FVector::CrossProduct(U, T1);
@@ -125,6 +122,209 @@ namespace
 			Best = FMath::Max(Best, FacingBound(Wind, G[k], 0.5 * Gap));
 		}
 		return FMath::Max(Given, FMath::Max(Best, FacingBound(Wind, U, 0.5 * Spread)));
+	}
+
+	/** The junction rule's switch (FCleanCutTuning::bRouteRiskJunctions) and its counters for the log. */
+	bool GJunctions = true;
+	int32 GZonePoints = 0;
+	int32 GZoneLee = 0;
+
+	/** Each branch's largest blend radius (BlendK, or FilletK in its fillet zone), cached per tree and shape. */
+	struct FBranchKCache
+	{
+		TWeakObjectPtr<const ATreeActor> Tree;
+		int32 Shape = INDEX_NONE;
+		TArray<float> K;
+	};
+	FBranchKCache GBranchK;
+
+	const TArray<float>& BranchK(const ATreeActor& Tree)
+	{
+		if (GBranchK.Tree.Get() != &Tree || GBranchK.Shape != Tree.GetShapeVersion())
+		{
+			GBranchK.Tree = &Tree;
+			GBranchK.Shape = Tree.GetShapeVersion();
+			const TArray<FTreeBranch>& Bs = Tree.GetSkeleton().Branches;
+			GBranchK.K.SetNum(Bs.Num());
+			for (int32 b = 0; b < Bs.Num(); ++b) GBranchK.K[b] = FMath::Max(Bs[b].BlendK, Bs[b].FilletK);
+		}
+		return GBranchK.K;
+	}
+
+	/** The junction rule (RouteRisk::JunctionAt explains it). */
+	RouteRisk::FJunctionInfo JunctionAtImpl(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& P, double Corridor, FString* OutWhy = nullptr)
+	{
+		RouteRisk::FJunctionInfo Out;
+		const FTreeField& F = Tree.GetField();
+		const FTreeSkeleton& S = Tree.GetSkeleton();
+		const TArray<float>& KB = BranchK(Tree);
+		if (KB.Num() != S.Branches.Num()) return Out;
+		// How far a follower's normal can come from: the corridor, plus the half centimetre round its point that the field's
+		// gradient samples.
+		const double Dl = FMath::Max(Corridor, 0.0) + 1.0;
+		const double D = F.DistanceMT(P);
+		// The fillet zones the tree knows, plus the corridor.
+		for (int32 b = 0; b < S.Branches.Num(); ++b)
+		{
+			const FTreeBranch& B = S.Branches[b];
+			if (B.FilletK > 0.f && FVector::DistSquared(P, B.FilletCenter) < FMath::Square(B.FilletOuter + Dl))
+			{
+				Out.bFilletZone = true;
+				break;
+			}
+		}
+		// The blend radius acting here. A branch folded into the field blends with everything folded before it (the trunk,
+		// earlier limbs) using its own radius, so a limb whose fillet radius is 150 cm blends the trunk 30 cm away in: the
+		// radius that decides which surfaces count is the largest of any branch close enough to blend at all (within three of
+		// its own radii of the union), and the ground's.
+		const double G = F.GroundDistanceMT(P);
+		const double GK = F.GetGroundK();
+		double KHere = G < D + 3.0 * GK + 2.0 * Dl ? GK : 0.0;
+		for (int32 b = 0; b < S.Branches.Num(); ++b)
+		{
+			const FTreeBranch& B = S.Branches[b];
+			if (B.Samples.Num() < 2 || KB[b] <= KHere) continue;
+			const double Reach = D + 3.0 * KB[b] + 2.0 * Dl;
+			if (B.Bounds.ComputeSquaredDistanceToPoint(P) > Reach * Reach) continue;
+			const double Kb = F.BlendKAt(b, P);
+			if (Kb > KHere && F.BranchDistance(b, P) < D + 3.0 * Kb + 2.0 * Dl) KHere = Kb;
+		}
+		// The surfaces the field blends here: every branch within three of those radii of the union (the field's own cull
+		// margin: a branch farther cannot change the smooth union) and the ground; Blending counts those within one (where the
+		// smooth minimum acts), each plus twice the corridor (both distances change by at most that).
+		struct FSurf { int32 Branch; double Dist; };
+		TArray<FSurf, TInlineAllocator<16>> Near;
+		int32 Blending = 0;
+		const double Reach = D + 3.0 * KHere + 2.0 * Dl;
+		for (int32 b = 0; b < S.Branches.Num(); ++b)
+		{
+			const FTreeBranch& B = S.Branches[b];
+			if (B.Samples.Num() < 2) continue;
+			if (B.Bounds.ComputeSquaredDistanceToPoint(P) > Reach * Reach) continue;
+			const double Db = F.BranchDistance(b, P);
+			if (Db >= Reach) continue;
+			Near.Add({ b, Db });
+			if (Db < D + KHere + 2.0 * Dl) ++Blending;
+		}
+		const bool bGround = G < Reach;
+		if (G < D + KHere + 2.0 * Dl) ++Blending;
+		Out.Surfaces = Blending;
+		Out.bZone = Out.bFilletZone || Blending >= 2;
+		if (OutWhy)
+		{
+			*OutWhy += FString::Printf(TEXT("at %s: union %.2f, blend radius here %.1f, fillet zone %d, blending %d, ground %.1f (k %.0f, %s);"), *P.ToCompactString(), D, KHere,
+				Out.bFilletZone ? 1 : 0, Blending, G, GK, bGround ? TEXT("checked") : TEXT("far"));
+			for (const FSurf& Sf : Near) *OutWhy += FString::Printf(TEXT(" [branch %d level %d d %.1f k %.1f]"), Sf.Branch, S.Branches[Sf.Branch].Level, Sf.Dist, KB[Sf.Branch]);
+		}
+		if (!Out.bZone) return Out;
+
+		auto Open = [&Out]() { Out.bLee = false; Out.Facing = 1.f; return Out; };
+		// A knot dent adds its own offset to the field: no proof near one.
+		if (F.HasDents())
+		{
+			static const FVector Offs[] = { FVector::ZeroVector, FVector::ForwardVector, -FVector::ForwardVector, FVector::RightVector,
+				-FVector::RightVector, FVector::UpVector, -FVector::UpVector };
+			for (const FVector& O : Offs)
+			{
+				bool bNear = false;
+				F.DentOffset(P + O * Dl, &bNear);
+				if (bNear) return Open();
+			}
+		}
+		Out.Facing = 0.f;
+		// One surface's normals: at most 0.5 for every direction of the band (Facing keeps the highest), or no proof.
+		auto Lee = [&Wind, &Out](const FVector& Nrm, double Alpha)
+		{
+			const FVector U = Nrm.GetSafeNormal();
+			if (U.IsNearlyZero() || Alpha >= UE_DOUBLE_HALF_PI) return false;
+			const float Fb = FacingBound(Wind, U, Alpha);
+			Out.Facing = FMath::Max(Out.Facing, Fb);
+			return Fb <= 0.5f + 1e-4f;
+		};
+		for (const FSurf& Sf : Near)
+		{
+			const FTreeBranch& B = S.Branches[Sf.Branch];
+			// The nearest piece of the branch's axis: how far P is from it (the radial directions within Dl of P span
+			// asin(Dl / that)), and the piece's taper and bend (how far the branch's own normal tilts from radial).
+			int32 Seg = 0;
+			double BestD2 = TNumericLimits<double>::Max();
+			FVector Q = B.Samples[0];
+			for (int32 k = 0; k + 1 < B.Samples.Num(); ++k)
+			{
+				const FVector A = B.Samples[k], AB = B.Samples[k + 1] - A;
+				const double L2 = AB.SizeSquared();
+				const double T = L2 > UE_DOUBLE_SMALL_NUMBER ? FMath::Clamp(FVector::DotProduct(P - A, AB) / L2, 0.0, 1.0) : 0.0;
+				const FVector X = A + AB * T;
+				const double D2 = FVector::DistSquared(P, X);
+				if (D2 < BestD2)
+				{
+					BestD2 = D2;
+					Seg = k;
+					Q = X;
+				}
+			}
+			const double Rho = FMath::Sqrt(BestD2);
+			if (Rho <= Dl) return Open();
+			const FVector Dir = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
+			const double SegLen = FMath::Max(FVector::Dist(B.Samples[Seg + 1], B.Samples[Seg]), 0.1);
+			double Tilt = FMath::Atan(FMath::Abs(double(B.SampleRadius[Seg + 1] - B.SampleRadius[Seg])) / SegLen);
+			for (const int32 Nb : { Seg - 1, Seg + 1 })
+			{
+				if (Nb < 0 || Nb + 1 >= B.Samples.Num()) continue;
+				Tilt = FMath::Max(Tilt, Angle(Dir, (B.Samples[Nb + 1] - B.Samples[Nb]).GetSafeNormal()));
+			}
+			// The branch's own normal at P: its own distance's gradient (central differences), radial if that is degenerate.
+			const double H = 0.25;
+			FVector Gd(F.BranchDistance(Sf.Branch, P + FVector(H, 0, 0)) - F.BranchDistance(Sf.Branch, P - FVector(H, 0, 0)),
+				F.BranchDistance(Sf.Branch, P + FVector(0, H, 0)) - F.BranchDistance(Sf.Branch, P - FVector(0, H, 0)),
+				F.BranchDistance(Sf.Branch, P + FVector(0, 0, H)) - F.BranchDistance(Sf.Branch, P - FVector(0, 0, H)));
+			if (Gd.IsNearlyZero()) Gd = P - Q;
+			if (OutWhy) *OutWhy += FString::Printf(TEXT(" {branch %d: normal %s, rho %.1f, cone %.1f deg, facing %.3f}"), Sf.Branch, *Gd.GetSafeNormal().ToCompactString(), Rho,
+				FMath::RadiansToDegrees(FMath::Asin(FMath::Min(Dl / Rho, 1.0)) + Tilt + 0.02), FacingBound(Wind, Gd.GetSafeNormal(), FMath::Asin(FMath::Min(Dl / Rho, 1.0)) + Tilt + 0.02));
+			if (!Lee(Gd, FMath::Asin(FMath::Min(Dl / Rho, 1.0)) + Tilt + 0.02)) return Open();
+			// A fillet's easing shell: the blend radius changes with position there, which adds the outward direction from the
+			// junction's centre to the blend; it counts too.
+			if (F.HasFillets() && B.FilletK > 0.f)
+			{
+				const double Rj = FVector::Dist(P, B.FilletCenter);
+				if (Rj > B.FilletInner - Dl && Rj < B.FilletOuter + Dl)
+				{
+					if (Rj <= Dl || !Lee(P - B.FilletCenter, FMath::Asin(FMath::Min(Dl / Rj, 1.0)) + 0.02)) return Open();
+				}
+			}
+		}
+		if (bGround)
+		{
+			// The ground plane faces straight up (0.5 for every horizontal wind); the nest mound is not checked: no proof there.
+			if (S.NestSpots.Num() > 0 && FVector::Dist2D(P, S.NestSpots[0]) < S.Params.NestMoundRadius + 50.0 + Dl) return Open();
+			if (!Lee(FVector::UpVector, 0.0)) return Open();
+		}
+		Out.bLee = true;
+		return Out;
+	}
+
+	/**
+	 * A point's value: where a follower aiming at it stands (projected onto the bark; bStanding: InP and N are already that),
+	 * 1.0 inside a junction zone unless the band cannot reach any surface blended there (then the proven bound), else the
+	 * corridor's worst facing.
+	 */
+	float PointFacing(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& InP, const FVector& N, double Corridor, bool bStanding)
+	{
+		const FTreeField& F = Tree.GetField();
+		FVector P = InP, U = N;
+		if (!bStanding && !StandAt(F, InP, N, P, U)) return 1.f; // nowhere to stand: the safe side
+		if (GJunctions)
+		{
+			const RouteRisk::FJunctionInfo J = JunctionAtImpl(Wind, Tree, P, Corridor);
+			if (J.bZone)
+			{
+				++GZonePoints;
+				if (!J.bLee) return 1.f;
+				++GZoneLee;
+				return J.Facing;
+			}
+		}
+		return CorridorFacing(Wind, F, P, U, N, Corridor);
 	}
 
 	TWeakObjectPtr<const ATrailNetwork> GTrails;
@@ -261,6 +461,52 @@ namespace RouteRisk
 
 	void SetRideHeight(float Height) { GRideHeight = Height; }
 
+	void SetJunctions(bool bOn) { GJunctions = bOn; }
+	bool AreJunctionsOn() { return GJunctions; }
+
+	void TakeJunctionCounts(int32& OutZone, int32& OutLee)
+	{
+		OutZone = GZonePoints;
+		OutLee = GZoneLee;
+		GZonePoints = GZoneLee = 0;
+	}
+
+	FJunctionInfo JunctionAt(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& P, float Corridor)
+	{
+		return JunctionAtImpl(Wind, Tree, P, Corridor);
+	}
+
+	FString DescribeJunction(const AWindSystem& Wind, const ATreeActor& Tree, const FVector& InP, const FVector& N, float Corridor, const FVector& Probe)
+	{
+		const FTreeField& F = Tree.GetField();
+		FVector P = InP, U = N;
+		StandAt(F, InP, N, P, U);
+		FString Why;
+		const FJunctionInfo J = JunctionAtImpl(Wind, Tree, P, Corridor, &Why);
+		Why += FString::Printf(TEXT(" => zone %d lee %d facing %.3f."), J.bZone ? 1 : 0, J.bLee ? 1 : 0, J.Facing);
+		// Every branch near the probe (no box test): the union's normal there and each branch's own.
+		const FVector GU = F.Gradient(Probe);
+		const double DP = F.DistanceMT(Probe);
+		Why += FString::Printf(TEXT(" Probe %s (%.1f cm from the stood point): union %.2f, normal %s facing %.3f;"), *Probe.ToCompactString(), FVector::Dist(Probe, P), DP,
+			*GU.ToCompactString(), FacingBound(Wind, GU, 0.0));
+		const TArray<FTreeBranch>& Bs = Tree.GetSkeleton().Branches;
+		for (int32 b = 0; b < Bs.Num(); ++b)
+		{
+			if (Bs[b].Samples.Num() < 2) continue;
+			const double Db = F.BranchDistance(b, Probe);
+			if (Db > DP + 60.0) continue;
+			const double H = 0.25;
+			const FVector Gd(F.BranchDistance(b, Probe + FVector(H, 0, 0)) - F.BranchDistance(b, Probe - FVector(H, 0, 0)),
+				F.BranchDistance(b, Probe + FVector(0, H, 0)) - F.BranchDistance(b, Probe - FVector(0, H, 0)),
+				F.BranchDistance(b, Probe + FVector(0, 0, H)) - F.BranchDistance(b, Probe - FVector(0, 0, H)));
+			Why += FString::Printf(TEXT(" <branch %d level %d d %.1f k %.1f/%.1f normal %s facing %.3f>"), b, Bs[b].Level, Db, Bs[b].BlendK, F.BlendKAt(b, Probe),
+				*Gd.GetSafeNormal().ToCompactString(), FacingBound(Wind, Gd.GetSafeNormal(), 0.0));
+		}
+		const double Gr = F.GroundDistanceMT(Probe);
+		Why += FString::Printf(TEXT(" <ground d %.1f>"), Gr);
+		return Why;
+	}
+
 	int32 TakeStandFailures()
 	{
 		const int32 N = GStandFailures;
@@ -275,7 +521,7 @@ namespace RouteRisk
 		// left is the bark's facing, its worst over the wander band and over the normals within the follower's corridor.
 		FPoint Out;
 		Out.Alpha = 0.f;
-		Out.E = Out.Facing = Tree ? CorridorFacing(Wind, Tree->GetField(), P, N, Corridor) : FacingBound(Wind, N.GetSafeNormal(), 0.0);
+		Out.E = Out.Facing = Tree ? PointFacing(Wind, *Tree, P, N, Corridor, false) : FacingBound(Wind, N.GetSafeNormal(), 0.0);
 		Out.Open = 1.f;
 		Out.bKnot = false;
 		return Out;
@@ -325,7 +571,7 @@ namespace RouteRisk
 				Best = 1.f;
 				continue;
 			}
-			Best = FMath::Max(Best, CorridorFacing(Wind, F, Q, G, Corridor, true));
+			Best = FMath::Max(Best, PointFacing(Wind, *Tree, Q, G, Corridor, true));
 			const double PieceLen = Len * (Pc.T1 - Pc.T0);
 			const FVector Mean = (Pc.N0 + Pc.N1).GetSafeNormal();
 			const bool bTurns = Mean.IsNearlyZero() || FVector::DotProduct(G, Mean) < MaxDev;
@@ -336,6 +582,21 @@ namespace RouteRisk
 			}
 		}
 		return Best;
+	}
+
+	float ApproachValue(const AWindSystem& Wind, const ATreeActor* Tree, float Corridor, const FTrailPoint& RouteEnd,
+		const TArray<FTrailPoint>& A, int32* OutWorst)
+	{
+		if (OutWorst) *OutWorst = INDEX_NONE;
+		if (A.Num() == 0) return 0.f;
+		float M = RouteMax(Wind, Tree, A, 0, A.Num() - 1, Corridor, OutWorst);
+		// The recruit's walk joins the route's end to the approach (ALineSystem::Depart): that step, and the straight step to
+		// the approach's second point (a follower aiming past the first).
+		const FPoint E0 = Exposure(Wind, Tree, RouteEnd.Pos, RouteEnd.Normal, Corridor);
+		const FPoint E1 = Exposure(Wind, Tree, A[0].Pos, A[0].Normal, Corridor);
+		M = FMath::Max(M, FMath::Max(Between(Wind, E0, RouteEnd.Normal, E1, A[0].Normal), Chord(Wind, Tree, RouteEnd, A[0], Corridor)));
+		if (A.Num() > 1) M = FMath::Max(M, Chord(Wind, Tree, RouteEnd, A[1], Corridor));
+		return M;
 	}
 
 	float RouteMax(const AWindSystem& Wind, const ATreeActor* Tree, const TArray<FTrailPoint>& Route, int32 First, int32 Last, float Corridor,
@@ -372,7 +633,8 @@ namespace RouteRisk
 		const float BaseYaw = Wind.GetBaseYaw();
 		const float W = Wind.Tuning.DirectionWanderDeg;
 		const int32 Shape = InTree ? InTree->GetShapeVersion() : INDEX_NONE;
-		const bool bStale = Yaw != BaseYaw || Wander != W || TreeShape != Shape || Tree.Get() != InTree || Corridor != InCorridor ||
+		const int32 Jn = GJunctions ? 1 : 0;
+		const bool bStale = Yaw != BaseYaw || Wander != W || TreeShape != Shape || Tree.Get() != InTree || Corridor != InCorridor || Junctions != Jn ||
 			E.Num() > Points.Num() || (E.Num() > 0 && (!Points[0].Pos.Equals(FirstPos, 0.01) || !Points[E.Num() - 1].Pos.Equals(LastPos, 0.01)));
 		if (bStale)
 		{
@@ -387,6 +649,7 @@ namespace RouteRisk
 			TreeShape = Shape;
 			Tree = InTree;
 			Corridor = InCorridor;
+			Junctions = Jn;
 		}
 		for (int32 i = E.Num(); i < Points.Num(); ++i)
 		{
@@ -444,6 +707,7 @@ namespace RouteRisk
 		if (!Wind || !Tree || !M || Leaf < 0 || Leaf >= Tree->GetLeaves().Num()) return J;
 		if (bQuantised) Size = FMath::RoundToFloat(Size * 100.f) / 100.f;
 		const float Corridor = D ? D->CleanCut.RouteCorridor : 3.f;
+		if (D) SetJunctions(D->CleanCut.bRouteRiskJunctions);
 		// This frame's R1 work so far (the budget is shared by every call in a frame: the label, the arc's steps, the tint).
 		if (Cache.BudgetFrame != GFrameCounter)
 		{
@@ -452,13 +716,23 @@ namespace RouteRisk
 		}
 		const double CallT0 = FPlatformTime::Seconds();
 
-		// The recruits' walks start where the line ends: the cut spot (where the scout stands), on its branch.
-		const FVector From = M->GetSurfacePosition();
-		const FVector N = M->GetSurfaceNormal();
-		int32 FromBranch = M->GetCurrentBranch();
-		if (FromBranch == INDEX_NONE) FromBranch = Tree->GetLeaves().Get(Leaf).Branch; // as AAntPawn::DebugCutLeaf records it
+		// One input for the arc and the line (re-review high 3): the cut spot recorded as the cut started (AAntPawn::RecordCutSpot,
+		// which also made it the walk's last point), on its branch. Before a cut (Leaf.RouteWalk's table), where the scout stands.
+		FVector From, N;
+		int32 FromBranch = INDEX_NONE;
+		if (!Scout.GetCutSpot(From, N, FromBranch))
+		{
+			From = M->GetSurfacePosition();
+			N = M->GetSurfaceNormal();
+			FromBranch = M->GetCurrentBranch();
+			if (FromBranch == INDEX_NONE) FromBranch = Tree->GetLeaves().Get(Leaf).Branch; // as AAntPawn::DebugCutLeaf records it
+		}
+		const int32 OwnPath = Scout.GetPathIndex();
+		const TArray<FTrailPoint>* OwnWalk = Trails && OwnPath >= 0 && OwnPath < Trails->NumPaths() ? &Trails->GetPoints(OwnPath) : nullptr;
+		const FVector OwnLast = OwnWalk && OwnWalk->Num() ? OwnWalk->Last().Pos : FVector(1e30);
 		if (Cache.Tree.Get() != Tree || !Cache.From.Equals(From, 1.0) || Cache.FromBranch != FromBranch || Cache.Yaw != Wind->GetBaseYaw() ||
-			Cache.TreeShape != Tree->GetShapeVersion() || Cache.Corridor != Corridor)
+			Cache.TreeShape != Tree->GetShapeVersion() || Cache.Corridor != Corridor || Cache.Wander != Wind->Tuning.DirectionWanderDeg ||
+			Cache.Junctions != (AreJunctionsOn() ? 1 : 0) || Cache.OwnPath != OwnPath)
 		{
 			Cache.Reset();
 			Cache.Tree = Tree;
@@ -467,8 +741,10 @@ namespace RouteRisk
 			Cache.Yaw = Wind->GetBaseYaw();
 			Cache.TreeShape = Tree->GetShapeVersion();
 			Cache.Corridor = Corridor;
+			Cache.Wander = Wind->Tuning.DirectionWanderDeg;
+			Cache.Junctions = AreJunctionsOn() ? 1 : 0;
+			Cache.OwnPath = OwnPath;
 		}
-		const int32 OwnPath = Scout.GetPathIndex();
 		int64 Key = 0;
 		if (bQuantised)
 		{
@@ -493,12 +769,15 @@ namespace RouteRisk
 		// scout's trail grows). The scout's own walk is judged as it was laid; only new points cost anything here.
 		auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); };
 		const int32 OwnPointsNow = Trails && OwnPath >= 0 && OwnPath < Trails->NumPaths() ? Trails->GetPoints(OwnPath).Num() : 0;
-		if (Trails && (!Cache.bRouteBuilt || Cache.RouteOwnPoints != OwnPointsNow))
+		if (Trails && (!Cache.bRouteBuilt || Cache.RouteOwnPoints != OwnPointsNow || !Cache.OwnLast.Equals(OwnLast, 0.01)))
 		{
 			const double BuildT0 = FPlatformTime::Seconds();
 			double SearchMs = 0.0;
 			Cache.bRouteBuilt = true;
 			Cache.RouteOwnPoints = OwnPointsNow;
+			Cache.OwnLast = OwnLast;
+			// The leaves' walks start at the route's end: judged again with it.
+			Cache.Leaves.Reset();
 			Cache.Route.Reset();
 			Cache.RouteE.Reset();
 			Cache.RouteOnPath.Reset();
@@ -523,18 +802,8 @@ namespace RouteRisk
 				SearchMs = (FPlatformTime::Seconds() - SearchT0) * 1000.0;
 				Cache.RoutePath = OwnPath;
 				Cache.RouteStart = OwnPointsNow - 1;
-				// The arc judges before the bite; the line is built after it, on the walk with the cut spot added, so its last
-				// steps may differ within a shortcut's reach of the cut. Cover that stretch: every walk point within reach
-				// (with its step) and the straight step from the cut spot to each, as the follower would walk it (judged
-				// below, within the budget, after the route's points).
-				if (OwnPE && OwnPts)
-				{
-					const double Reach = D->Tuning.ShortcutReach + 10.0;
-					for (int32 j = 0; j < OwnPts->Num() && j < OwnPE->Num(); ++j)
-					{
-						if (FVector::DistSquared((*OwnPts)[j].Pos, From) <= Reach * Reach) Cache.NearList.Add(j);
-					}
-				}
+				// The cut spot is the walk's last point since the cut started, so the line (AddLine, from the same spot on the same
+				// walk) is this route: no stretch near the cut to cover any more.
 			}
 			else
 			{
@@ -574,7 +843,8 @@ namespace RouteRisk
 					Cache.RouteWorst = I;
 				}
 				++Cache.RouteDone;
-				if ((Cache.RouteDone & 7) == 0 && OverBudget())
+				// The deadline is checked after every point (re-review medium; reading the clock costs next to nothing).
+				if (OverBudget())
 				{
 					bOver = true;
 					break;
@@ -600,9 +870,11 @@ namespace RouteRisk
 			Cache.EvalMs += (FPlatformTime::Seconds() - EvalT0) * 1000.0;
 			if (Cache.RouteDone >= Cache.Route.Num() && Cache.NearDone >= Cache.NearList.Num())
 			{
-				UE_LOG(LogLeafline, Log, TEXT("Route risk: the arc's route judged (route build %.1f ms in its first frame: P2's route %.1f ms, the walk's points not judged yet %.1f ms (none in play, judged as laid); then points %.1f ms%s; %d route points, %d near the cut, %d walk points judged as laid, corridor %.0f cm; %d points since the last report could not be stood on)"),
-					Cache.BuildMs, Cache.SearchMs, Cache.WalkMs, Cache.EvalMs, BudgetMs > 0.0 ? TEXT(" over frames, within the budget") : TEXT(" at once"), Cache.Route.Num(), Cache.NearList.Num(),
-					OwnPE ? OwnPE->Num() : 0, Corridor, TakeStandFailures());
+				int32 ZonePts = 0, ZoneLee = 0;
+				TakeJunctionCounts(ZonePts, ZoneLee);
+				UE_LOG(LogLeafline, Log, TEXT("Route risk: the arc's route judged (route build %.1f ms in its first frame: P2's route %.1f ms, the walk's points not judged yet %.1f ms (none in play, judged as laid); then points %.1f ms%s; %d route points, %d walk points judged as laid, corridor %.0f cm; since the last report %d points could not be stood on, %d points or samples fell in junction zones, %d of them out of the band's reach)"),
+					Cache.BuildMs, Cache.SearchMs, Cache.WalkMs, Cache.EvalMs, BudgetMs > 0.0 ? TEXT(" over frames, within the budget") : TEXT(" at once"), Cache.Route.Num(),
+					OwnPE ? OwnPE->Num() : 0, Corridor, TakeStandFailures(), ZonePts, ZoneLee);
 			}
 		}
 
@@ -701,11 +973,14 @@ namespace RouteRisk
 					const double LeafT0 = FPlatformTime::Seconds();
 					FCutCache::FLeafWalk New;
 					TArray<FTrailPoint> Approach;
-					New.bOk = Tree->BuildLeafApproach(From, FromBranch, L, Lines->Tuning.PatchMaxWalk + 300.f, Approach);
+					// As ALineSystem::AddLine builds it: from the route's end (the cut spot), on the cut's branch, joined to the route.
+					const FTrailPoint RouteEnd = Cache.Route.Num() >= 2 ? Cache.Route.Last() : FTrailPoint{ From, N };
+					New.RouteEnd = RouteEnd.Pos;
+					New.bOk = Tree->BuildLeafApproach(RouteEnd.Pos, FromBranch, L, Lines->Tuning.PatchMaxWalk + 300.f, Approach);
 					if (New.bOk)
 					{
 						int32 Worst = INDEX_NONE;
-						New.Max = RouteMax(*Wind, Tree, Approach, 0, Approach.Num() - 1, Corridor, &Worst);
+						New.Max = ApproachValue(*Wind, Tree, Corridor, RouteEnd, Approach, &Worst);
 						New.WorstPos = Approach.IsValidIndex(Worst) ? Approach[Worst].Pos : From;
 						New.Num = Approach.Num();
 						New.FirstPos = Approach[0].Pos;
@@ -876,11 +1151,12 @@ namespace RouteRisk
 			int32 W = INDEX_NONE;
 			float M = -1.f;
 			FVector MPos = A[0].Pos;
-			// The arc judged this leaf's walk from the same spot: reuse it if it is the same walk, point for point.
+			const FTrailPoint RouteEnd = Route.Num() ? Route.Last() : A[0];
+			// The arc judged this leaf's walk, joined from the same route end: reuse it if it is the same walk, point for point.
 			if (Cache && Patch && Patch->IsValidIndex(a))
 			{
 				if (const FCutCache::FLeafWalk* LW = Cache->Leaves.Find((*Patch)[a]); LW && LW->bOk && LW->Num == A.Num() &&
-					LW->FirstPos.Equals(A[0].Pos, 0.01) && LW->LastPos.Equals(A.Last().Pos, 0.01))
+					LW->FirstPos.Equals(A[0].Pos, 0.01) && LW->LastPos.Equals(A.Last().Pos, 0.01) && LW->RouteEnd.Equals(RouteEnd.Pos, 0.01))
 				{
 					M = LW->Max;
 					MPos = LW->WorstPos;
@@ -888,20 +1164,9 @@ namespace RouteRisk
 			}
 			if (M < 0.f)
 			{
-				M = RouteMax(Wind, Tree, A, 0, A.Num() - 1, Corridor, &W);
+				// The same function the arc uses: the approach and the join from the route's end.
+				M = ApproachValue(Wind, Tree, Corridor, RouteEnd, A, &W);
 				MPos = A.IsValidIndex(W) ? A[W].Pos : A[0].Pos;
-			}
-			// The recruit's walk joins the route's end to the approach (ALineSystem::Depart): that step too.
-			if (Route.Num())
-			{
-				const FPoint E0 = Exposure(Wind, Tree, Route.Last().Pos, Route.Last().Normal, Corridor);
-				const FPoint E1 = Exposure(Wind, Tree, A[0].Pos, A[0].Normal, Corridor);
-				M = FMath::Max(M, FMath::Max(Between(Wind, E0, Route.Last().Normal, E1, A[0].Normal), Chord(Wind, Tree, Route.Last(), A[0], Corridor)));
-				if (A.Num() > 1)
-				{
-					const FPoint E2 = Exposure(Wind, Tree, A[1].Pos, A[1].Normal, Corridor);
-					M = FMath::Max(M, Chord(Wind, Tree, Route.Last(), A[1], Corridor));
-				}
 			}
 			if (J.LeafWorst == INDEX_NONE || M > J.LeafMax)
 			{

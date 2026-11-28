@@ -244,6 +244,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
 		const float Ratio = Wind->PredictRiskRatio(Scout->DiameterForSize(C.Size), GI ? GI->GetGripMultiplier() : 1.f);
 		const float Corridor = Director->CleanCut.RouteCorridor;
+		RouteRisk::SetJunctions(Director->CleanCut.bRouteRiskJunctions);
 		const RouteRisk::FPathExposure* Walk = RouteRisk::GetPath(*Trails, Scout->GetPathIndex(), *Wind, Tree, Corridor);
 		const double CommitT0 = FPlatformTime::Seconds();
 		Committed = RouteRisk::JudgeLine(*Wind, Tree, Ratio, Corridor, L.Route, L.Approach, Walk,
@@ -255,6 +256,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		L.LineLabel = (uint8)Committed.Label;
 		L.ArcLabel = Arc && Arc->Leaf == C.Leaf && FMath::IsNearlyEqual(Arc->Size, C.Size, 0.001f) ? (uint8)Arc->Label : 0;
 		L.bWorseAtCommit = L.ArcLabel != 0 && L.LineLabel > L.ArcLabel;
+		L.bDiffersAtCommit = L.ArcLabel != 0 && L.LineLabel != L.ArcLabel;
 	}
 	Lines.Add(MoveTemp(L));
 	const FColonyLine& Added = Lines.Last();
@@ -267,8 +269,9 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 			Added.Number, (int32)Committed.Label, RouteRisk::LabelName(Committed.Label), Committed.RouteRatio, Committed.TrailMax, Committed.LeafMax,
 			Added.Route.Num(), Committed.ReusedPoints, Added.Approach.Num(), CommitMs,
 			Added.ArcLabel ? *FString::Printf(TEXT("label %d, route ratio %.3f (trail %.3f, leaves %.3f)"), (int32)Added.ArcLabel, Arc->RouteRatio, Arc->TrailMax, Arc->LeafMax) : TEXT("nothing (no judged cut)"),
-			Added.bWorseAtCommit ? TEXT("; WORSE THAN THE ARC SHOWED: the player is told at send-home") : TEXT(""));
-		if (Added.bWorseAtCommit)
+			Added.bWorseAtCommit ? TEXT("; WORSE THAN THE ARC SHOWED: the player is told at send-home")
+				: (Added.bDiffersAtCommit ? TEXT("; DIFFERS FROM THE ARC (better)") : TEXT("")));
+		if (Added.bDiffersAtCommit)
 		{
 			UE_LOG(LogLeafline, Warning, TEXT("%s"), *Text);
 		}

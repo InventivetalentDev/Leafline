@@ -345,6 +345,12 @@ void ALeaflineHUD::DrawHUD()
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
+	// R1's amber hint: set by the cut arc the first time it reads amber (once per save), drawn like the knot hint.
+	if (GetWorld() && GetWorld()->GetRealTimeSeconds() < AmberHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	{
+		DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+			SecondaryText(Scale), Scale, 0.75f, 700.f);
+	}
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -479,26 +485,46 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	const APlayerController* PC = GetOwningPlayerController();
 	const AAntPawn* Watched = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
 	const float CX = Canvas->ClipX * 0.5f, Y = Canvas->ClipY * 0.3f;
-	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
-	if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
-		!D->IsWatchingReturning(Watched))
+	// R1 (fix 3): a line came out worse than its cut's label showed (the committed route meets a stretch over the limit): say
+	// so in the send-home line, in the view the player has. Right after the send-home that is the worker walking home, and
+	// within a second or two the next worker the camera hands over to, so it shows for six seconds whichever ant is under
+	// control, and again whenever the player watches that worker walk home with its piece.
+	FString AfterAll;
+	const float NowReal = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	if (const ALineSystem* LS = ALineSystem::Get(this))
 	{
-		// R1 (fix 3): the line this scout just laid came out worse than its cut's label showed (the committed route meets a
-		// stretch over the limit): say so here, in the send-home line.
-		FString HomeLine = FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1);
-		FLinearColor HomeColor = TextColor;
-		if (const ALineSystem* LS = ALineSystem::Get(this))
+		if (D->GetDay() != AfterAllDay)
 		{
-			for (const FColonyLine& L : LS->GetLines())
+			AfterAllDay = D->GetDay();
+			AfterAllLine = 0;
+		}
+		for (const FColonyLine& L : LS->GetLines())
+		{
+			if (L.bWorseAtCommit && L.Number > AfterAllLine)
 			{
-				if (L.Worker == Watched->GetWorkerIndex() && L.bScoutPieceInFlight && L.bWorseAtCommit)
-				{
-					HomeLine = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
-					HomeColor = Style.CutDanger;
-				}
+				AfterAllLine = L.Number;
+				AfterAllText = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
+				AfterAllUntil = NowReal + 6.f;
+				UE_LOG(LogLeafline, Log, TEXT("HUD: \"%s\" shown (worker %d sent home)"), *AfterAllText, L.Worker + 1);
+			}
+			if (Watched && L.Worker == Watched->GetWorkerIndex() && L.bScoutPieceInFlight && L.bWorseAtCommit && Watched->GetAntMovement() &&
+				Watched->GetAntMovement()->GetState() == EAntState::Returning)
+			{
+				AfterAll = FString::Printf(TEXT("Trail %d: too big for this trail after all"), L.Number);
 			}
 		}
-		DrawTextPanel(HomeLine, CX, Y, HomeColor, SecondaryText(Scale), Scale);
+	}
+	if (AfterAll.IsEmpty() && NowReal < AfterAllUntil) AfterAll = AfterAllText;
+	if (!AfterAll.IsEmpty())
+	{
+		DrawTextPanel(AfterAll, CX, Y, Style.CutDanger, SecondaryText(Scale), Scale);
+	}
+	// With bShiftWalksOn the prompt line says it ("Worker N is walking home. Move to take over."): one line, not two.
+	else if (Watched && Watched->GetAntMovement() && Watched->GetAntMovement()->GetState() == EAntState::Returning && BannerTime <= 0.f &&
+		!D->IsWatchingReturning(Watched))
+	{
+		DrawTextPanel(FString::Printf(TEXT("Worker %d heads home with its piece"), Watched->GetWorkerIndex() + 1), CX, Y, TextColor,
+			SecondaryText(Scale), Scale);
 	}
 	if (BannerTime <= 0.f) return;
 	BannerTime = FMath::Max(0.f, BannerTime - Dt);
@@ -1165,6 +1191,15 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 		DrawTextCentered(Mul, CX, Top + NumH + G, Style.Rich, SecondaryText(Scale), Font);
 	}
 	// The label judges the size being cut as the arc grows (good, getting big, too big), not the ant or the leaf.
+	// R1: the first time a cut reads amber, once per save (FCleanCutTuning::bRouteAmberHint), the hint says why.
+	if (bRoute && bAmber && Judged.Label == RouteRisk::ELabel::ThisTrail && !Judged.bProvisional && RouteDir && RouteDir->CleanCut.bRouteAmberHint)
+	{
+		if (ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance()); HintGI && !HintGI->HasSeenAmberHint())
+		{
+			HintGI->MarkAmberHintSeen();
+			AmberHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+		}
+	}
 	const FString Label = bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
 		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
 	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);

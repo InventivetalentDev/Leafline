@@ -30,6 +30,10 @@ struct FAntCutRecord
 	FVector Normal = FVector::UpVector;
 	float Size = 0.f;
 	float Richness = 1.f;
+	/** The walk the cut spot was recorded on, and its point count right after (R1: the walk home starts from the cut spot
+	 *  while the walk has not grown since, as the line does). */
+	int32 Path = INDEX_NONE;
+	int32 WalkPoints = -1;
 	bool IsValid() const { return Leaf != INDEX_NONE; }
 };
 
@@ -252,6 +256,17 @@ public:
 	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false, bool bCutLeafBitten = false, double BudgetMs = 0.0) const;
 	/** The cut's cache (the leaves' walks the arc judged), for the committed line's judgement. */
 	const RouteRisk::FCutCache& GetRouteCache() const { return RouteCache; }
+	/** R1 (re-review high 3): the spot of the cut in progress, recorded as it started (false when not cutting). */
+	bool GetCutSpot(FVector& OutPos, FVector& OutNormal, int32& OutBranch) const
+	{
+		if (!bCutSpot) return false;
+		OutPos = CutSpotPos;
+		OutNormal = CutSpotNormal;
+		OutBranch = CutSpotBranch;
+		return true;
+	}
+	/** Drops the arc's cached judgement (Leaf.RouteRiskPartial starts from nothing). */
+	void ResetRouteJudgement() { RouteCache.Reset(); }
 	/** The arc's judgement at this scout's last cut, made just before the bite: the label the player saw (null if none: the
 	 *  switch was off, or a recruit). The line judges its committed route again when it is laid (RouteRisk::JudgeLine). */
 	const RouteRisk::FJudgement* GetCutJudgement() const { return CutJudgement.bValid ? &CutJudgement : nullptr; }
@@ -440,6 +455,13 @@ private:
 	/** R1: the judgement at the last cut, the cut's cache (leaf walks, judgements by size) and whether the trail is tinted. */
 	RouteRisk::FJudgement CutJudgement;
 	mutable RouteRisk::FCutCache RouteCache;
+	/** R1 (re-review high 3): the cut's one spot, recorded as the cut starts and made the walk's last point (short routes):
+	 *  the arc's preview, the bite's record, the walk home and the line are all built from it. */
+	bool bCutSpot = false;
+	FVector CutSpotPos = FVector::ZeroVector;
+	FVector CutSpotNormal = FVector::UpVector;
+	int32 CutSpotBranch = INDEX_NONE;
+	void RecordCutSpot(int32 Leaf);
 	bool bRouteTinted = false;
 	float RouteJudgedMax = -1.f;
 	int32 RouteJudgedLine = 0;

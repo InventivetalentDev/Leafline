@@ -30,6 +30,8 @@ public:
 	UPROPERTY(SaveGame) bool bEndCardSeen = false;
 	/** Set once a later scout at the nest has been shown the large ride prompt (once per save; FDayTuning::bBigRidePrompt). */
 	UPROPERTY(SaveGame) bool bRidePromptSeen = false;
+	/** Set once a cut has read amber with R1's hint shown (once per save; FCleanCutTuning::bRouteAmberHint). */
+	UPROPERTY(SaveGame) bool bAmberHintSeen = false;
 
 	// One tree per stage (version 3). Written at day end together with the day's haul.
 	/** The colony's tree, 0 for the first. */
