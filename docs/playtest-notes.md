@@ -140,6 +140,7 @@ Their notes, triaged on ship day. Tonight = quick fixes for the submission build
 - [ ] v2: wind should affect the ant even without a leaf.
 - [ ] v2: no point going past the first layer of branches; make the upper tree relevant (the climb curve of 15 Nov helps; not judged by them yet).
 - [ ] v2: on branches the ant gets forced along ways the player doesn't want; controls feel terrible at trunk-to-branch transitions.
+  - P8 (28 Nov, `docs/reviews/junction-controls.md`): junction steer `Leaf.Tune move bJunctionSteer True` (off until the owner plays it) cuts wrong-way time at junctions by about 37 %. Known, not fixed for the jam: with the camera very low behind the ant (a few degrees above or below the bark, or looking through wood), a fresh press along a limb can walk the wrong way; the fault is where the camera is, not how the stick is read (a stick-side trial failed), so the fix is the camera after the jam. If the owner says "it walked the wrong way", check against these: `Leaf.JunctionTest 60 above 2 place` (hold S), `Leaf.JunctionTest 60 off 1 place`, `Leaf.JunctionTest 30 above 2 place`; F3 shows the input view, which now says when it uses the old rule.
 - [ ] v2: exploring is punished: recruits follow the whole wandering path instead of a short route.
 - [ ] v2: the treetop looks weird; tree shadows make no sense.
 - [ ] v2: the way up gets boring by the third time.
