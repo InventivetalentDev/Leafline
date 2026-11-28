@@ -116,7 +116,7 @@ def build():
     for e, (nm, _) in zip(se, scal):
         con(e, '', node, nm)
     for i, e in enumerate(ve):
-        con(e, '', node, 'Path%d' % i)   # a vector parameter's first output is its RGBA (float4)
+        con(e, 'RGBA', node, 'Path%d' % i)   # the default output is RGB (float3); float4 segs[16] needs RGBA (main, 28 Nov)
     out(node, '', 'MP_BaseColor')
     out(node, 'Rough2', 'MP_Roughness')
     out(node, 'Nrm2', 'MP_Normal')
