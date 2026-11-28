@@ -3,6 +3,8 @@
 #include "UI/PromptIcons.h"
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
+#include "UI/FungusChamber.h"
+#include "Colony/NestActor.h"
 #include "Misc/App.h"
 #include "CoreGlobals.h"
 #include "Debug/LeafDebug.h"
@@ -2066,6 +2068,27 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 	const float H = HeadH + SpendH + NumRows * RowH + Style.Gap * Scale + MeterH + (bMoveLine ? Style.Row * Scale : 0.f) + HintH;
 	const float Margin = (Style.Edge + Style.Padding) * Scale;
 	float Y = FMath::RoundToFloat(FMath::Max(Margin, (Canvas->ClipY - H) * 0.5f));
+	// The colony grows (L6, FNestGrowthTuning, off by default): the fungus garden chamber behind the list.
+	const ANestActor* Nest = D->GetNest();
+	if (GI && Nest && Nest->IsFungusChamberOn())
+	{
+		const int32 Reached = GI->GetReachedMilestoneCount();
+		const float Prev = Reached > 0 ? GI->GetMilestoneThreshold(Reached - 1) : 0.f;
+		const float Next = Reached < LeaflineUpgrades::MilestoneCount ? GI->GetMilestoneThreshold(Reached) : Prev;
+		const float Fill = Next > Prev ? FMath::Clamp((GI->GetTotalHauled() - Prev) / (Next - Prev), 0.f, 1.f) : 1.f;
+		const float Out = (Style.Padding + 20.f) * Scale;
+		LeafFungus::Draw(Canvas, FVector2D(CX - W * 0.5f - Out, Y - Out), FVector2D(CX + W * 0.5f + Out, Y + H + Out + 28.f * Scale), FMath::Max(Fill, 0.03f),
+			Nest->Tuning.bReachedChambers ? Reached : 0, Scale);
+		static float LoggedFill = -1.f;
+		static int32 LoggedReached = -1;
+		if (!FMath::IsNearlyEqual(LoggedFill, Fill, 0.005f) || LoggedReached != Reached)
+		{
+			LoggedFill = Fill;
+			LoggedReached = Reached;
+			UE_LOG(LogLeafline, Log, TEXT("Nest screen: fungus chamber %.0f%% full (%.1f hauled, from %.0f toward %.0f), %d milestones reached"),
+				Fill * 100.f, GI->GetTotalHauled(), Prev, Next, Reached);
+		}
+	}
 	DrawPanel(CX - W * 0.5f, Y, W, H, Scale, 1.f, LeafSkin::EKind::Card);
 
 	DrawTextCentered(TEXT("The nest"), CX, Y, AccentColor, PrimaryText(Scale), Font);

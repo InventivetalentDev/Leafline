@@ -291,3 +291,46 @@ struct FDayTuning
 		FStageTuning(1.15f, 3200.f, 1.6f, 1.4f, 8.f, 4500.f),
 	};
 };
+
+/**
+ * The colony grows (Game Off L6): the nest shows the colony's progress. Visual only: nothing here has collision or
+ * changes the walking field, the mound mesh or the day flow. The mound itself is never scaled (SM_Nest matches the
+ * walking field only at its authored size); growth is what is added on and around it: dug-soil pellets and spoil heaps
+ * round the far rim, a second and third small spoil mound beside it at milestones 1 and 2, leaf scraps at the entrance,
+ * and ants idling at the entrance (one plus one per Brood level). Anything taller than about a centimetre stays out of
+ * the clearing ants cross between the nest and the trunk (the arc within ClearAngle of the trunk direction). The nest
+ * screen draws a fungus garden chamber behind the upgrade list that fills as the haul rises toward the next milestone.
+ * Leaf.Tune nest bGrow 0|1 or Leaf.NestGrowth 0|1. Off by default until the owner has seen the shots.
+ */
+USTRUCT(BlueprintType)
+struct FNestGrowthTuning
+{
+	GENERATED_BODY()
+
+	/** The switch for both the mound's growth and the nest screen's fungus chamber. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bGrow = false;
+	/** The fungus chamber on the nest screen (with bGrow). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bFungusChamber = true;
+	/** On the nest screen: each milestone already reached shows as a small full chamber beside the main one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bReachedChambers = true;
+	/** Half-angle (degrees) of the clearing on the trunk side of the nest: nothing taller than TallHeight is put inside it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") float ClearAngle = 100.f;
+	/** Flat things (pellets, scraps) keep out of a narrower lane straight toward the trunk (degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") float FlatClearAngle = 40.f;
+	/** What counts as tall (cm): heaps, the extra mounds and the idle ants. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") float TallHeight = 1.f;
+	/** Pellets, spoil heaps and leaf scraps at milestones 0, 1, 2 and 3 (the first N of one fixed scatter, so each
+	 *  stage keeps the last one's and adds to it). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Pellets = { 0, 90, 180, 300 };
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Heaps = { 0, 6, 12, 20 };
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") TArray<int32> Scraps = { 0, 8, 16, 28 };
+	/** The second and third spoil mounds (radius and height, cm), from milestone 1 and 2; both 1.25 times at milestone 3. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D SecondMound = FVector2D(42.f, 8.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") FVector2D ThirdMound = FVector2D(36.f, 7.f);
+	/** Idle ants at the entrance: IdleAntsBase plus one per Brood level, at most IdleAntsMax. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsBase = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 IdleAntsMax = 9;
+	/** Shots only: -1 the colony's Brood level; 0..6 shows the idle ants for that level instead (Leaf.Buy works only
+	 *  between days). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") int32 BroodOverride = -1;
+};

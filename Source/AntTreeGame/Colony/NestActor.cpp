@@ -4,6 +4,7 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Components/InstancedStaticMeshComponent.h"
 
 namespace
 {
@@ -127,6 +128,7 @@ void ANestActor::PlayDeposit(float Mass)
 void ANestActor::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	UpdateGrowth(DeltaTime);
 	if (Pulse <= 0.f) return;
 	Pulse = FMath::Max(0.f, Pulse - DeltaTime * 1.5f);
 	// SM_Nest follows the walking surface: a sideways pulse lifts the rim off it (about 1 cm even at 0.05), and deposits
