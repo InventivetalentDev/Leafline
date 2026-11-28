@@ -10,6 +10,8 @@
 #include "Ant/AntMovementComponent.h"
 #include "World/BirdSystem.h"
 #include "World/DayDirector.h"
+#include "Colony/NestActor.h"
+#include "Tree/TreeActor.h"
 #include "Engine/Canvas.h"
 #include "Engine/Texture2D.h"
 #include "Engine/Engine.h"
@@ -50,18 +52,20 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 		P = FVector2D(S.X, S.Y);
 		bOn = P.X >= ML && P.X <= MR && P.Y >= MT && P.Y <= MB;
 	}
+	// DistanceCm < 0 (the nest pointer): no distance, and on screen the icon sits on the target itself.
+	const bool bNoLabel = DistanceCm < 0.f;
 	const FString Label = DistanceCm < 150.f ? TEXT("1 m") : FString::Printf(TEXT("%d m"), FMath::RoundToInt(DistanceCm / 100.f));
 	UFont* Font = GEngine->GetMediumFont();
 	if (bOn)
 	{
 		// On the target: the icon just below it (the motes rise above it), the distance beside; fainter when near.
-		const float A = Color.A * FMath::Lerp(0.55f, 1.f, FMath::Clamp((DistanceCm - 150.f) / 300.f, 0.f, 1.f));
-		const float CY = P.Y + 0.9f * Icon + Slot * (Icon + 6.f * Scale);
+		const float A = bNoLabel ? Color.A : Color.A * FMath::Lerp(0.55f, 1.f, FMath::Clamp((DistanceCm - 150.f) / 300.f, 0.f, 1.f));
+		const float CY = bNoLabel ? P.Y - 0.6f * Icon : P.Y + 0.9f * Icon + Slot * (Icon + 6.f * Scale);
 		if (!DrawIcon(IconName, P.X, CY, Icon, FLinearColor(Color.R, Color.G, Color.B, A)))
 		{
 			DrawRect(FLinearColor(Color.R, Color.G, Color.B, A), P.X - 0.3f * Icon, CY - 0.3f * Icon, 0.6f * Icon, 0.6f * Icon);
 		}
-		DrawTextPanel(Label, P.X + Icon * 1.5f, CY - 0.5f * MeasureText(Label, Font, SecondaryText(Scale)).Y, FLinearColor(Color.R, Color.G, Color.B, A),
+		if (!bNoLabel) DrawTextPanel(Label, P.X + Icon * 1.5f, CY - 0.5f * MeasureText(Label, Font, SecondaryText(Scale)).Y, FLinearColor(Color.R, Color.G, Color.B, A),
 			SecondaryText(Scale), Scale, 0.75f * A);
 	}
 	else
@@ -91,7 +95,7 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 		Canvas->DrawItem(Tri);
 		// The distance on the screen side of the icon.
 		const FVector2D LP = P - Dir * (1.15f * Icon);
-		DrawTextPanel(Label, LP.X, LP.Y - 0.5f * MeasureText(Label, Font, SecondaryText(Scale)).Y, Color, SecondaryText(Scale), Scale, 0.75f * Color.A);
+		if (!bNoLabel) DrawTextPanel(Label, LP.X, LP.Y - 0.5f * MeasureText(Label, Font, SecondaryText(Scale)).Y, Color, SecondaryText(Scale), Scale, 0.75f * Color.A);
 	}
 	if (bOutOnScreen) *bOutOnScreen = bOn;
 	return true;
@@ -114,5 +118,67 @@ void ALeaflineHUD::DrawPuffballPointer(const AAntPawn* Ant, const ADayDirector* 
 		GPointerOnScreen = bOn ? 1 : 0;
 		UE_LOG(LogLeafline, Log, TEXT("Puffball pointer: the puffball at %s, %.1f m away, %s"), *Top.ToCompactString(), Dist / 100.f,
 			bOn ? TEXT("on screen (the icon on it)") : TEXT("off screen (the icon at the edge)"));
+	}
+}
+
+namespace
+{
+	/** The nest pointer's colour: the pale dug soil of the mound's rim, brighter for the HUD. */
+	const FLinearColor NestPointerColor(0.93f, 0.86f, 0.72f, 0.95f);
+	/** Shown last frame (-1 not drawn, 0 at the edge, 1 on the nest), when the nest came on screen (real seconds). */
+	int32 GNestPointerState = -1;
+	float GNestOnScreenSince = -1.f;
+}
+
+void ALeaflineHUD::DrawNestPointer(const AAntPawn* Ant, const ADayDirector* D, float Scale)
+{
+	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	const ANestActor* Nest = D ? D->GetNest() : nullptr;
+	int32 State = -1;
+	float Alpha = 1.f;
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	FVector Target = FVector::ZeroVector;
+	float Dist = 0.f;
+	bool bShow = M && Nest && D->Tuning.bNestPointer && D->GetPhase() == EDayPhase::Shift && !D->IsHarvest();
+	// Only on the way home: a leaf piece carried, or walking home after a fall. Never an empty ant going out.
+	const int32 Worker = Ant ? Ant->GetWorkerIndex() : INDEX_NONE;
+	const bool bBlownOff = M && (M->GetState() == EAntState::WalkingHome
+		|| (Worker >= 0 && Worker < D->NumWorkers() && D->GetWorkerState(Worker) == EWorkerState::BlownOff));
+	bShow = bShow && (Ant->IsCarrying() || bBlownOff);
+	if (bShow)
+	{
+		Target = Nest->GetActorLocation() + FVector(0.f, 0.f, 20.f);
+		const FVector P = M->GetSurfacePosition();
+		Dist = (float)FVector::Dist(P, Target);
+		// On the ground (no branch) or a root counts whatever the distance; otherwise within range.
+		bool bLow = M->GetCurrentBranch() == INDEX_NONE;
+		if (!bLow)
+		{
+			ATreeActor* Tree = const_cast<AAntPawn*>(Ant)->GetTree();
+			const TArray<FTreeBranch>* Br = Tree ? &Tree->GetSkeleton().Branches : nullptr;
+			bLow = Br && Br->IsValidIndex(M->GetCurrentBranch()) && (*Br)[M->GetCurrentBranch()].Level < 0;
+		}
+		bShow = bLow || Dist <= FMath::Max(D->Tuning.NestPointerRange, 0.f);
+	}
+	if (bShow)
+	{
+		// With the nest on screen last frame: full for NestPointerOnScreenSeconds, then fading out.
+		if (GNestPointerState == 1 && GNestOnScreenSince >= 0.f)
+		{
+			const float T = Now - GNestOnScreenSince - FMath::Max(D->Tuning.NestPointerOnScreenSeconds, 0.f);
+			Alpha = T <= 0.f ? 1.f : 1.f - FMath::Clamp(T / FMath::Max(D->Tuning.NestPointerFadeSeconds, 0.01f), 0.f, 1.f);
+		}
+		bool bOn = false;
+		FLinearColor C = NestPointerColor;
+		C.A *= Alpha;
+		if (DrawEdgePointer(TEXT("Icon_Nest"), Target, -1.f, C, 2, Scale, &bOn)) State = bOn ? 1 : 0;
+		if (State == 1 && GNestPointerState != 1) GNestOnScreenSince = Now;
+	}
+	if (State != GNestPointerState)
+	{
+		if (State != 1) GNestOnScreenSince = -1.f;
+		UE_LOG(LogLeafline, Log, TEXT("Nest pointer: %s (%.1f m from the nest)"),
+			State < 0 ? TEXT("off") : State == 1 ? TEXT("the nest on screen (the icon on the entrance, then fading)") : TEXT("at the screen edge"), Dist / 100.f);
+		GNestPointerState = State;
 	}
 }

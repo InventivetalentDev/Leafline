@@ -240,6 +240,14 @@ struct FDayTuning
 	 *  trail's swatch) and "Bird diving!" or "Flies ahead" only while urgent. The text HUD (Leaf.HudIcons 0) keeps short
 	 *  words, one per row. False: the panel as before (sentences per row). Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bLeanWindPanel = true;
+	/** U1 (owner, 28 Nov: the nest is "kinda hard to find sometimes" on the way down): a nest icon at the screen edge
+	 *  toward the entrance, no distance, while the controlled ant carries a leaf piece or walks home after a fall, and is
+	 *  within NestPointerRange of the nest (straight line) or on the ground or a root. With the nest on screen the icon
+	 *  sits over the entrance for NestPointerOnScreenSeconds, then fades out over NestPointerFadeSeconds. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bNestPointer = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerRange = 4000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerOnScreenSeconds = 2.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float NestPointerFadeSeconds = 0.6f;
 	/** D (voters' first five minutes, 28 Nov): one large prompt at a time. The top-centre hints (goals, bird, flies,
 	 *  puffballs, knot, route amber and tint) and the large ride and shift prompts go through a queue in the HUD: danger
 	 *  first (the bird's dive, a gust with a knot near), then warnings (the bird is out, flies), then the action in reach

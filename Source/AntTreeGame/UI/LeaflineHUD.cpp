@@ -539,6 +539,7 @@ void ALeaflineHUD::DrawHUD()
 		DrawCutArc(Ant, Scale);
 		DrawLeafTarget(Ant, Scale);
 		DrawPuffballPointer(Ant, D, Scale);
+		DrawNestPointer(Ant, D, Scale);
 		DrawCutLine(Ant, Scale);
 		DrawPatchPreview(Ant, Lines, Scale);
 	}
