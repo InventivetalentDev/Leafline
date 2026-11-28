@@ -86,6 +86,36 @@ What the queue costs: the ride goal's sentence about recruits ("recruits follow 
 3. **Banners.** Banners are not queued themselves; hints wait for them, a banner pauses the hint on screen, and the next hint may follow 0.5 s after a banner. Recommendation: keep (the banner names the worker; the next instruction should follow at once).
 4. **The flies' hint** showed all the while a swarm was out on its hint day; with the queue it shows 10 s (`FliesHintSeconds`), since a danger hint that never ends would block every other hint for the day. Recommendation: 10 s.
 
-## 5. Wording and condition proposals (not applied)
+## 5. Wording and condition proposals (applied 28 Nov, section 6)
 
-In `docs/ui-text.md`, "Proposals (D, 28 Nov)": the climb goal kept until the first leafy branch and then "Walk out along a branch. A leaf you can cut gets an outline"; the ride goal only near the nest; the large ride prompt naming the first worker's trail; the knot hint saying to step in; the walking-home prompt naming {Cycle} for the next ant.
+In `docs/ui-text.md`, "Proposals (D, 28 Nov)", now "The first five minutes (D, 28 Nov): approved and applied": the climb goal kept until the first leafy branch and then "Walk out along a branch. A leaf you can cut gets an outline"; the ride goal only near the nest; the large ride prompt naming the first worker's trail; the knot hint saying to step in; the walking-home prompt naming {Cycle} for the next ant.
+
+## 6. After the wording round (28 Nov)
+
+The overseer approved the proposals in section 5 (wording in `docs/ui-text.md`, "The first five minutes"). The ride goal at the top of the trail is gone rather than replaced: its condition is now near the nest only. Run: `Saved/Logs/D-first5-w1.log` (Q=1, fresh save, same script and tree), shots in `Saved/RefShots/d-first5-w1/`; the walking-home prompt from a short run, `Saved/Logs/D-wording-walk.log` (worker 1 sent home, then `Leaf.Cycle` onto it). The shots of each changed line, at 1280x720: `Saved/RefShots/d-wording/`.
+
+Day 1, before (queue off, from section 2) and after (queue on, the new wording):
+
+| Before: on (s) | For (s) | Hint | After: on (s) | For (s) | Hint |
+|---|---|---|---|---|---|
+| 8.7 | 3.5 | Banner "Day 1 ...", with the climb goal under it | 8.8 | 3.5 | Banner "Day 1 ..." alone |
+| 8.7 | 18.9 | Climb goal, gone 6 m below the leaves | 12.3 | 18.5 | Climb goal, until level with the lowest leafy branch |
+| – | – | nothing on screen for 10.1 s | 30.8 | 7.1 | **Branch goal** "Walk out along a branch. A leaf you can cut gets an outline." (same slot, no gap) |
+| 37.7 | 9.0 | Knot hint "A knot in the bark. ..." | 37.8 | 9.0 | Knot hint "**Gust coming: step into the knot.** Nothing can reach an ant in there." (the branch goal steps aside) |
+| 51.0 | 7.0 | Tint hint, under the cut label | 56.0 | 2.1 | Tint hint (8 s after the knot; cut short by the send-home) |
+| 58.0 | 2.5 | Banner "Worker 2 of 3 sets out", with the ride goal and the large ride prompt | 58.2 | 2.5 | Banner alone |
+| 58.0 | 9.6 | Ride goal (recruits sentence), the same instruction as the prompt | – | – | not shown: the large ride prompt has the slot |
+| 58.0 | 9.6 | Large ride prompt "Hold {Follow}: ride the trail" | 61.2 | 6.6 | Large ride prompt "Hold {Follow}: **ride your first worker's trail**" |
+| 68.0 | 7.0 | Large shift prompt, 0.4 s after the ride prompt | 70.8 | 7.0 | Large shift prompt, 3.0 s after |
+| 92.6 | 4.0 | Ride goal again at the top of the trail ("... to ride it up") | – | – | gone (the goal shows only near the nest) |
+| 99.0 | 7.0 | Second tint hint, then under worker 3's banner | 99.1 | 4.1 | Second tint hint (shown now that the top-of-trail goal no longer holds the slot; ends at the send-home, before the banner) |
+| – | – | "Worker 2 is walking home. Move to take over." (small prompt) | 101.8 | 1.4 | small prompt "Worker 2 is walking home. Move to take over.   **{Cycle}: next ant**" |
+| 103.0 | 2.5 | Banner "Worker 3 of 3 sets out" over the tint hint | 103.2 | 2.5 | Banner alone |
+| 103.0 | – | small prompt "Hold {Follow}: ride the trail" (two trails) | 103.2 | – | small prompt "Hold {Follow} **to ride a trail: the nearest one takes you**" |
+
+From the title to the first leaf in reach a large hint is on screen the whole time after the banner (12.3 to 48.0 s); before, nothing was for 10.1 s (27.6 to 37.7) and again from 46.7. Nothing large is ever on screen with another large prompt. No Fatal lines; day 2 as in section 3.
+
+Not changed:
+- **The one-frame overlap** (section 3, a banner over a hint for 16 ms). Not a one-line change: the hint drawn in a frame was chosen at the end of the frame before, and a banner starts inside `DrawShiftBanner`, after the hints are drawn. The fix is to move both `DrawShiftBanner` and the `LeafHintQueue::Arbitrate` block from the end of `DrawHUD` to before the goals (two statements and a block), so it is left as it is. It shows in the log as `also: banner` for one frame.
+- **The knot hint during the gust itself.** The hint is due while the warning or the gust lasts. In the short run a worker's banner paused it and it came back once the gust had started, so it read "Gust coming: ..." while the wind panel said "GUST!" (`Saved/RefShots/d-wording/walk-1.png`). In the full run it showed as the warning began, as meant. For the overseer: keep it, or say "Gust: step into the knot ..." once the gust is on (a one-line condition).
+- The large ride prompt still shows once per save (worker 2 on day 1); worker 3's "to ride a trail: the nearest one takes you" is in the usual size.

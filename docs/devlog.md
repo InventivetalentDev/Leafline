@@ -150,3 +150,19 @@ Leafline is made by one person directing AI agents. Claude (Anthropic) does plan
 - No renderer crash in 25 short packaged runs; one long soak and the 60-minute session stay as the gates.
 - The owner's playtest notes arrived in the afternoon, and seven rounds (O1 to O7) answered them the same evening: "branch" instead of "bough" on screen; flies from colony day 4 on any tree, staying in sight but harmless in a gust, named by their trail's colour and place, with an edge pointer; puffballs that grow near the colony's trails, with spore motes and a pointer; a "shift" tag and a large prompt that show what Tab does; a **safe mark** on the cut arc from the first frame; Tab stepping through the ants in the harvest; and a cut button read every frame (a release is never missed, alt-tab ends a cut), a press **held into reach** that still cuts, a shake and tick when a press cannot cut, and a leaf outline that tells in reach from not yet. Every sentence now names a trail by its colour.
 - Decided: the content freeze stays Sunday 22:00; Sunday's combined run takes everything on main at its defaults plus the O7 follow-ups, and runs Guards both ways (bought and not) to tell the flies' cost from the Guards' effect.
+
+## 2026-11-28 (Sat, evening): a new player's first minutes
+
+A fresh save, played by a script from the title through day 1, before the weekend's hint work and after it (`docs/reviews/first-five-minutes.md`). The big change is the queue: one large prompt at a time. Then a wording round, approved by the overseer: the climb goal stays until the first leafy branch and hands over to "Walk out along a branch. A leaf you can cut gets an outline."; the knot hint says to step in; the ride prompt names the first worker's trail; the walking-home prompt names the key for the next ant.
+
+| Day 1 (seconds) | Before | After |
+|---|---|---|
+| Start | Banner and climb goal at once | Banner, then the climb goal |
+| 27.6 to 37.7 | Nothing on screen | "Walk out along a branch ..." |
+| 37.7, a gust warning | "A knot in the bark. ..." | "Gust coming: step into the knot. ..." |
+| 58, worker 2 at the nest | Banner, ride goal and large ride prompt at once, two saying the same | Banner, then "Hold F: ride your first worker's trail" |
+| 68 | Shift prompt 0.4 s after the ride prompt | 3 s after |
+| 92.6, top of the trail | "... to ride it up", though the ant is already up | Nothing extra |
+| 99 to 103 | Tint hint under worker 3's banner | Tint hint, then the banner |
+| A scout walking home | "Move to take over." | "... Tab: next ant" |
+| Worker 3 at the nest, two trails | "Hold F: ride the trail" | "Hold F to ride a trail: the nearest one takes you" |

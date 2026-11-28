@@ -185,6 +185,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | "Gust! Hold {Grip} to grip" | keep | |
 | The four gust prompts above, shown to any ant in a gust | shown only while the controlled ant carries a piece or is cutting one | Playtest (15 Nov): "Gust popup comes even though I don't carry a leaf = no reason to grip". Without a piece the wind panel's warning stays; "Gripping. Release {Grip} when the gust passes" still shows if you grip anyway. |
 | (new, 27 Nov, P3) | "The gust is pushing you: hold {Grip} to grip" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. An empty ant on exposed bark is now pushed along the bark in a gust (`FWindTuning::bEmptyPush`), so gripping helps again; shown only while the push is noticeable (over 20 cm/s), never for a merely forecast gust. |
+| "Worker 1 is walking home. Move to take over." (a scout walking home that the player looks at, `bShiftWalksOn`) | "Worker 1 is walking home. Move to take over.   {Cycle}: next ant" (the last part only while a tap would switch ants) | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. After one tap of shift a passive player could stay on that ant (the scripted run did for 100 s). |
 | "Heading home on the trail.   {Cycle}: switch ant" | "Heading home on the trail.   {Cycle}: shift to another ant" | **Approved** (the owner's word "shift", 28 Nov). O4: one verb. |
 | (new, O4, 28 Nov) once per save, the first time the cycle key would switch ants while the ant walks or rides away from the nest | "{Cycle}: shift to another ant", the large prompt (hero size, accent colour, like the ride prompt), 7 s or until the player shifts | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Owner's playtest: "There's no UI to indicate Tab = shift ants." Not at the nest, where the large ride prompt has its moment. Below the urgent prompts (falls, the bird, flies, gusts, gripping, cutting). |
 | "Release to finish the cut" | keep | |
@@ -195,20 +196,24 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | "{Send}: end this worker's trip" | keep | |
 | "Riding the trail.   Move to step off" | keep | |
 | "Hold {Follow}: follow the trail" | "Hold {Follow}: ride the trail" | One verb: the goal text and the riding prompt say "ride". |
+| (D, 28 Nov) the ride prompt at the nest, large or usual size: worker 2 with only the first worker's trail out | "Hold {Follow}: ride your first worker's trail" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. With the queue the ride goal no longer shows beside the large prompt, so the prompt says whose trail. Elsewhere on the tree "Hold {Follow}: ride the trail" as before. |
+| (D, 28 Nov) the ride prompt at the nest, worker 3 (or later) with two or more trails out | "Hold {Follow} to ride a trail: the nearest one takes you" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. The overseer's "ride a trail: the nearest one takes you" in the "Hold {Grip} to grip" form, so the sentence keeps its one colon. Worker 3 normally sees it in the usual size: the large ride prompt shows once per save, for worker 2. |
 | "Everyone is home" | keep when nobody was blown off that day; otherwise "The day is over. Everyone is home: 1 worker was blown off and walked back empty-handed" ("2 workers were blown off…") | Playtest (15 Nov): "One ant died but at the end it says all got home". Blown-off workers do walk home, but the plain line read as if nobody fell. The recap's "Workers blown off" row gives the same count. |
 
 ### Goals and hints, top centre
 
 | Old | New | Why |
 |---|---|---|
-| "Climb the trunk: the leaves start about 26 m up" | keep | |
+| "Climb the trunk: the leaves start about 26 m up" | keep; (D, 28 Nov) shown until the ant is level with the lowest leafy branch (was: until 6 m below it) | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. |
+| (new, D, 28 Nov) the first worker of a tree's first day, from the lowest leafy branch's height until its first cut | "Walk out along a branch. A leaf you can cut gets an outline." | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Between the climb goal and the first leaf in reach nothing was on screen (27.6 s to 46 s in the scripted run, longer for a voter). It takes the climb goal's place in the queue, so it follows without a gap. |
 | "Your first worker walks home on its own. Hold {Follow} on the cyan trail to ride it up" | "... on the blue-green trail to ride it up" (both versions of the hint) | **Approved** (overseer's colour names, 28 Nov). 28 Nov: the trail colours' plain names (glossary); trail 1 is blue-green. |
+| (D, 28 Nov) both ride goals: condition | shown only while worker 2 is near the nest (was: whenever it walked without a piece, also at the top of the trail) | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. At the top of the trail it told the ant to ride up a trail it had just ridden. With the queue on, the large ride prompt usually takes the slot at the nest, so the goal shows only if the prompt has shown or is switched off. |
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the blue-green trail to ride it up" (until 28 Nov: "the cyan trail") | **Approved** (15 Nov; colour name by the overseer, 28 Nov). A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
 | (28 Nov, P4 round 2) the bird hint above, at four lines | three hints, each once a session at its moment (overseer): a, the first bird day when the bird first circles: "A bird is out today. It dives from above at ants carrying pieces in the open."; b, the first dive at the player's ant or the first "The bird is after Worker N" prompt: "{Grip} Grip, get under a branch, or {Drop} drop your piece to draw it away." (no bait: "{Grip} Grip, or get under a branch."; `bDiveFromAbove` off: "{Grip} Grip, or {Drop} drop your piece to draw it away."); c, the first later day it watches yesterday's lines, when it circles: "It watches where the colony cut yesterday." | **Approved** (overseer, 28 Nov). Four lines was too long. Each says one thing when it is true: that it is out, what to do as it dives, where it looks. At most two lines each at 1280x720. |
 | (28 Nov, P4 round 2) wind panel, bird line while it circles over old lines | "watching this branch" (the ant is on the watched branches) / "watching below you" / "watching around you" / "watching above you" (text version "Bird watching ..."), at every resolution. Was "watching the branches below you" etc., with the short form only where the panel was too narrow (28 Nov, overseer: one form) | **Approved** (overseer, 28 Nov). Says where it watches from where the player is, so hint c can be used (overseer: relative to the controlled ant, not thirds of the tree, which read "low" all early game). "Around" is within 6 m in height. |
-| (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there." | **Approved** (N1 brief). From the brief. "Nothing" covers both the gust and the bird. |
+| (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there.", then (D, 28 Nov) "Gust coming: step into the knot. Nothing can reach an ant in there." | **Approved** (N1 brief); the new wording **Approved** (overseer, 28 Nov); the owner may change any of it after playing It shows as a gust warning starts, and an empty ant gets no gust prompt, so the hint is the only place that says what to do. "Nothing" covers both the gust and the bird. |
 | (O2) prompt line, the player's own laden ant with a swarm ahead on its way home (bird, flies and gust prompts win) | "Flies ahead on this trail.   Walk at them and they scatter"; in a gust "Flies ahead on this trail, down in the gust.   Walk past them now" | **Approved** (the overseer's wording). The overseer's "Flies ahead on this trail" plus the answer, in the prompt style. |
 | (new, N3 follow-up) prompt line, while a laden scout walking home on its own nears a swarm (the bird's prompt wins) | "Flies wait on Worker 1's way home.   {Cycle}: shift to it and walk through them" | **Approved** (the overseer's wording). The overseer's wording, in the form of the bird's shift prompt ("The bird is after Worker 1.   {Cycle}: shift to it"). After a fall: "Blown off! The piece is lost.   Flies wait on Worker 1's way home.   {Cycle}: shift to it". |
 | (new, Game Off N2, the overseer's wording) a puffball day, once at the day's start, below the bird's and the flies' hints when they show | "Puffballs are out on the uncut branches. Burst one to send the bird away." | **Approved** (the overseer's wording). Says where to look (branches nobody has cut on) and why. The wind map rings them in cream; no text there. |
@@ -271,7 +276,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | other control lines | keep | |
 | "Press E or click to continue: day 3" | "Press E or click to start day 3" | The colon read like a log line. A day quit midway restarts at dawn, so "start" is true. |
 | "Press E or click to begin", "{Back}: credits" | keep | |
-| (new, D, 28 Nov) | "SHIFT from ant to ant: tap {Cycle} to take over any worker out on the tree." (accent colour, under the intro) | Game Off: the theme word in the game's own terms, one line. |
+| (new, D, 28 Nov) | "SHIFT from ant to ant: tap {Cycle} to take over any worker out on the tree." (accent colour, under the intro) | Game Off: the theme word in the game's own terms, one line. **Approved** (overseer, 28 Nov); the owner may change any of it after playing. "SHIFT" in capitals here only; everywhere else "shift" (checked 28 Nov: no other player-facing line has it in capitals). |
 
 ## Nest (`DrawNest`, `Game/Upgrades.cpp`)
 
@@ -318,18 +323,19 @@ All kept: "The colony thrives", "Enough leaf has come home to feed the fungus ga
 | Controls | other rows | keep | |
 | Credits page | "Credits", "Back", "{Choose}: scroll      {Back}: back" | keep | |
 
-## Proposals (D, 28 Nov): the first five minutes, not applied
+## The first five minutes (D, 28 Nov): approved and applied
 
-From the fresh-save timeline (`docs/reviews/first-five-minutes.md`). Text for a Sonnet agent or the owner to take or leave; conditions marked as such change when a hint shows, not its words.
+Approved (overseer, 28 Nov); the owner may change any of it after playing. From the fresh-save timeline (`docs/reviews/first-five-minutes.md`, before and after tables there). Each line is also in its section above.
 
-| Where | Now | Proposal | Why |
-|---|---|---|---|
-| Climb goal (`DrawHUD`) | "Climb the trunk: the leaves start about 32 m up", gone 6 m below the leaves | Condition: keep it until the ant is level with the first leafy branch, then for the rest of the first worker's walk (no piece yet): "Walk out along a branch. A leaf you can cut gets an outline" | Between the climb goal and the first leaf in reach nothing is on screen (27.6 s to 46 s in the script, longer for a voter). |
-| Ride goal (`DrawHUD`) | Shows for worker 2 whenever it walks without a piece, also at the top of the trail ("... to ride it up") | Condition: only near the nest (`IsNearNest`); at the trail's end instead: "Cut a leaf near the end of the trail" | It tells the ant to ride up a trail it has just ridden up. |
-| Large ride prompt (`DrawPrompt`) | "Hold {Follow}: ride the trail" | "Hold {Follow}: ride your first worker's trail" | With the queue the ride goal no longer shows beside it, so the large prompt carries the "whose trail" part. The recruits sentence can go in the recap instead (it already counts recruit pieces). |
-| Knot hint | "A knot in the bark. Nothing can reach an ant in there." | "Gust coming: step into the knot. Nothing can reach an ant in there." | It shows as a gust warning starts; an empty ant gets no gust prompt, so the hint is the only place to say what to do. |
-| Prompt on a worker walking home (`DrawPrompt`) | "Worker 1 is walking home. Move to take over." | "Worker 1 is walking home. Move to take over, or {Cycle}: next ant" | After one tap of shift a passive player can stay on that ant (the scripted run did for 100 s). |
-| Day-1 goal at the nest for worker 3 | small prompt "Hold {Follow}: ride the trail" | keep | Either trail works; naming one adds words without changing what the player does. |
+| Where | Was | Now |
+|---|---|---|
+| Climb goal | "Climb the trunk: the leaves start about 32 m up", gone 6 m below the leaves | the same words, kept until the ant is level with the lowest leafy branch |
+| Branch goal (new) | nothing between the climb goal and the first leaf in reach | "Walk out along a branch. A leaf you can cut gets an outline.", from that height until the first worker's first cut |
+| Ride goal | worker 2 walking without a piece, anywhere (also at the top of the trail) | only near the nest |
+| Ride prompt at the nest (large or usual) | "Hold {Follow}: ride the trail" | worker 2, the first worker's trail only: "Hold {Follow}: ride your first worker's trail"; worker 3 or later, two or more trails: "Hold {Follow} to ride a trail: the nearest one takes you" |
+| Knot hint | "A knot in the bark. Nothing can reach an ant in there." | "Gust coming: step into the knot. Nothing can reach an ant in there." |
+| Prompt on a scout walking home that the player looks at | "Worker 1 is walking home. Move to take over." | "Worker 1 is walking home. Move to take over.   {Cycle}: next ant" |
+| Title line | "SHIFT from ant to ant: tap {Cycle} to take over any worker out on the tree." | unchanged; the only line with "SHIFT" in capitals |
 
 ## For the owner (not changed here)
 
