@@ -1585,8 +1585,17 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 	DrawTextCentered(Title, CX, Y, AccentColor, PrimaryText(Scale), Font);
 	DrawTextCentered(Speed, CX, Y + (Style.PrimaryHeight + Style.Gap) * Scale, TextColor, SecondaryText(Scale), Font);
 	const bool bLineViews = Lines && Lines->NumLiveLines() > 0;
-	if (!D->IsSkippingHarvest()) DrawTextPanel(bLineViews ? TEXT("{Grip}: skip      {Cycle}: next trail") : TEXT("{Grip}: skip"),
-		CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale);
+	FString Help = bLineViews ? TEXT("{Grip}: skip      {Cycle}: next trail") : TEXT("{Grip}: skip");
+	if (D->Tuning.bHarvestCycleAnts)
+	{
+		// O6: the cycle key steps through the ants still out before the trails; the line names what the camera shows.
+		bool bNextAnt = false;
+		const bool bMore = D->HasOtherHarvestViews(&bNextAnt);
+		const FString Label = D->GetHarvestViewLabel();
+		Help = (Label.IsEmpty() ? FString() : Label + TEXT("      ")) + TEXT("{Grip}: skip")
+			+ (bMore ? (bNextAnt ? TEXT("      {Cycle}: next ant") : TEXT("      {Cycle}: next trail")) : TEXT(""));
+	}
+	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale);
 }
 
 void ALeaflineHUD::DrawEdgePointer(const TCHAR* Icon, const FVector& World, const FString& Label, int32 Slot, float Scale)

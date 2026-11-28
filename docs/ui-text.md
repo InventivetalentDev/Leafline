@@ -203,6 +203,7 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 | "Fast-forward: the last workers head home" | keep | |
 | "Skipping...", "Speed ×5   Recruits out: 3   Trips left: 7" | keep | Plain enough, and the numbers show what is left. |
 | "{Grip}: skip      {Cycle}: next line" | "{Grip}: skip      {Cycle}: next trail" | Glossary. |
+| (O6, 28 Nov) the same line with the cycle key on the ants (`bHarvestCycleAnts`) | what the camera shows, then the buttons: "Worker 2 walking home. Move to take over      {Grip}: skip      {Cycle}: next ant"; "Worker 2 walking home empty-handed ..." (blown off); "A recruit on Trail 1 ..."; "Trail 2 ..."; at the nest only the buttons. "{Cycle}: next ant" while the next view is an ant, else "next trail"; no cycle part when there is nothing else to show | Owner's playtest: Tab there should switch ants. The name says whose walk it is; "Move to take over" only where moving does (`bShiftToReturning`). |
 
 ## End-of-day recap (`DrawRecap`)
 
