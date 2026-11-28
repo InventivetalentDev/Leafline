@@ -83,6 +83,9 @@ protected:
 	UPROPERTY()
 	TArray<TObjectPtr<class UMaterialInstanceDynamic>> FileAntMIDs;
 	TArray<float> FileAntS;
+	double FileCostSum = 0.0;
+	int32 FileCostFrames = 0;
+	float FileCostClock = 0.f;
 	void BuildGrowth(int32 Stage, int32 Ants);
 	void ClearGrowth();
 	void CountAntsInside();

@@ -98,6 +98,14 @@ struct FAntCameraTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float FieldOfView = 75.f;
 	/** Mild depth of field focused on the ant sells the macro scale; 0 disables it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float DepthOfFieldFstop = 4.f;
+	/** U1 (28 Nov): on the ground or a root, and on the trunk below GroundDofHeight, the depth of field eases to
+	 *  GroundDofFstop so the ground and the file of ants read sharper within about 10 m; it fades back to
+	 *  DepthOfFieldFstop over the next GroundDofFade cm of height, easing over GroundDofEase s. Look only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") bool bGroundDofEase = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GroundDofFstop = 16.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GroundDofHeight = 150.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GroundDofFade = 50.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float GroundDofEase = 0.5f;
 	/** 0.2 since the look pass (was -0.4): frames full of sunlit bark metered the sky too dark. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") float ExposureBias = 0.2f;
 	/** Auto exposure range (EV100). Both at -100 leave the level's post-process settings alone. */
@@ -205,6 +213,8 @@ private:
 	float BarkCut = 0.f;
 	/** 1: scent trails show whole (the camera is away from the ant), 0: they fade round the ant; eased. */
 	float TrailRelax = 1.f;
+	/** U1: how far the ground depth of field is eased in (0 the usual, 1 GroundDofFstop). */
+	float GroundDof = 0.f;
 	float CutLogTimer = 0.f;
 
 	TWeakObjectPtr<AAntPawn> Target;
