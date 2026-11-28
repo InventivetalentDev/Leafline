@@ -789,6 +789,9 @@ void ADayDirector::EnterHarvest()
 	Phase = EDayPhase::Harvest;
 	bSkippingHarvest = false;
 	HarvestView = 0;
+	HarvestAntKind = 0;
+	HarvestAntIndex = INDEX_NONE;
+	HarvestRecruit.Reset();
 	bHarvestHomeOnly = !(Lines && Lines->HasWork());
 	if (Lines)
 	{
@@ -815,9 +818,155 @@ void ADayDirector::SkipHarvest()
 		Lines->GetSpeedFactor(), Lines->NumOut(), Lines->TripsLeft());
 }
 
+void ADayDirector::BuildHarvestViews(TArray<FHarvestViewRef>& Out, int32& OutCurrent) const
+{
+	Out.Reset();
+	// Scouts walking home (also one blown off and walking back), then one recruit per live line, then each live line's
+	// patch end as before, then the nest (view 0, where the harvest starts).
+	const APawn* Controlled = Player.IsValid() ? Player->GetPawn() : nullptr;
+	for (int32 i = 0; i < Roster.Num(); ++i)
+	{
+		const FWorker& W = Roster[i];
+		if ((W.State != EWorkerState::Returning && W.State != EWorkerState::BlownOff) || !W.Pawn.IsValid() || W.Pawn->IsVanishing()) continue;
+		// Walk-home fast-forward: view 0 already follows the controlled scout.
+		if (bHarvestHomeOnly && HarvestAntKind == 0 && HarvestView == 0 && W.Pawn.Get() == Controlled) continue;
+		Out.Add({ 1, i });
+	}
+	int32 Live = 0;
+	if (Lines)
+	{
+		const TArray<FColonyLine>& All = Lines->GetLines();
+		for (int32 li = 0; li < All.Num(); ++li)
+		{
+			if (!All[li].IsLive()) continue;
+			++Live;
+			if (Lines->GetRecruitOnLine(li)) Out.Add({ 2, li });
+		}
+	}
+	for (int32 k = 1; k <= Live; ++k) Out.Add({ 3, k });
+	Out.Add({ 0, 0 });
+	OutCurrent = Out.Num() - 1;
+	for (int32 v = 0; v < Out.Num(); ++v)
+	{
+		const FHarvestViewRef& R = Out[v];
+		if ((HarvestAntKind != 0 && R.Kind == HarvestAntKind && R.Index == HarvestAntIndex) ||
+			(HarvestAntKind == 0 && HarvestView > 0 && R.Kind == 3 && R.Index == HarvestView))
+		{
+			OutCurrent = v;
+			break;
+		}
+	}
+}
+
+bool ADayDirector::HasOtherHarvestViews(bool* bOutNextIsAnt) const
+{
+	TArray<FHarvestViewRef> Views;
+	int32 Cur = 0;
+	BuildHarvestViews(Views, Cur);
+	if (bOutNextIsAnt)
+	{
+		const uint8 NextKind = Views[(Cur + 1) % Views.Num()].Kind;
+		*bOutNextIsAnt = Views.Num() > 1 && (NextKind == 1 || NextKind == 2);
+	}
+	return Views.Num() > 1;
+}
+
+FString ADayDirector::GetHarvestViewLabel() const
+{
+	if (Phase != EDayPhase::Harvest) return FString();
+	if (HarvestAntKind == 1 && Roster.IsValidIndex(HarvestAntIndex))
+	{
+		const AAntPawn* Ant = Roster[HarvestAntIndex].Pawn.Get();
+		if (Roster[HarvestAntIndex].State == EWorkerState::BlownOff) return FString::Printf(TEXT("Worker %d walking home empty-handed"), HarvestAntIndex + 1);
+		return FString::Printf(TEXT("Worker %d walking home%s"), HarvestAntIndex + 1, IsWatchingReturning(Ant) ? TEXT(". Move to take over") : TEXT(""));
+	}
+	if (HarvestAntKind == 2 && Lines && Lines->GetLines().IsValidIndex(HarvestAntIndex))
+	{
+		return FString::Printf(TEXT("A recruit on Trail %d"), Lines->GetLines()[HarvestAntIndex].Number);
+	}
+	if (HarvestAntKind == 0 && HarvestView > 0 && Lines)
+	{
+		int32 k = 0;
+		for (const FColonyLine& L : Lines->GetLines())
+		{
+			if (L.IsLive() && ++k == HarvestView) return FString::Printf(TEXT("Trail %d"), L.Number);
+		}
+	}
+	return FString();
+}
+
+void ADayDirector::ClearHarvestAntView()
+{
+	const bool bWasRecruit = HarvestAntKind == 2;
+	HarvestAntKind = 0;
+	HarvestAntIndex = INDEX_NONE;
+	HarvestRecruit.Reset();
+	ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(Player.Get());
+	if (bWasRecruit && PC && PC->GetAntCamera()) PC->GetAntCamera()->SetTarget(Cast<AAntPawn>(PC->GetPawn()), true);
+}
+
+void ADayDirector::ResumeShiftFromHarvest(int32 Index)
+{
+	Phase = EDayPhase::Shift;
+	bSkippingHarvest = false;
+	HarvestView = 0;
+	HarvestAntKind = 0;
+	HarvestAntIndex = INDEX_NONE;
+	HarvestRecruit.Reset();
+	if (Lines) Lines->SetSpeedFactor(1.f);
+	ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(Player.Get());
+	if (PC && PC->GetAntCamera()) PC->GetAntCamera()->SetOverview(false);
+	UE_LOG(LogLeafline, Log, TEXT("Harvest paused: worker %d taken over from the harvest view; the shift goes on at x1 until it is sent on home"), Index);
+}
+
 void ADayDirector::CycleHarvestView()
 {
 	if (Phase != EDayPhase::Harvest || !Lines) return;
+	if (Tuning.bHarvestCycleAnts)
+	{
+		TArray<FHarvestViewRef> Order;
+		int32 Cur = 0;
+		BuildHarvestViews(Order, Cur);
+		const FHarvestViewRef Next = Order[(Cur + 1) % Order.Num()];
+		ALeaflinePlayerController* PC = Cast<ALeaflinePlayerController>(Player.Get());
+		AAntCamera* Cam = PC ? PC->GetAntCamera() : nullptr;
+		if (Next.Kind == 1)
+		{
+			ClearHarvestAntView();
+			AAntPawn* Ant = Roster[Next.Index].Pawn.Get();
+			HarvestAntKind = 1;
+			HarvestAntIndex = Next.Index;
+			HarvestView = 0;
+			Current = Next.Index;
+			if (Cam) Cam->SetOverview(false);
+			if (Player.IsValid() && Player->GetPawn() != Ant) Player->Possess(Ant);
+			else if (Cam) Cam->SetTarget(Ant, true);
+		}
+		else if (Next.Kind == 2)
+		{
+			ClearHarvestAntView();
+			AAntPawn* Recruit = Lines->GetRecruitOnLine(Next.Index);
+			HarvestAntKind = 2;
+			HarvestAntIndex = Next.Index;
+			HarvestRecruit = Recruit;
+			HarvestView = 0;
+			if (Cam)
+			{
+				Cam->SetOverview(false);
+				Cam->SetTarget(Recruit, true);
+			}
+		}
+		else
+		{
+			ClearHarvestAntView();
+			HarvestView = Next.Kind == 3 ? Next.Index : 0;
+		}
+		LeafSound::Play(this, TEXT("ui_move"), 0.5f);
+		const FString Label = GetHarvestViewLabel();
+		UE_LOG(LogLeafline, Log, TEXT("Harvest view %d of %d: %s"), (Cur + 1) % Order.Num() + 1, Order.Num(),
+			Label.IsEmpty() ? (bHarvestHomeOnly ? TEXT("the controlled ant") : TEXT("the nest")) : *Label);
+		return;
+	}
 	const int32 Views = 1 + Lines->NumLiveLines();
 	HarvestView = (HarvestView + 1) % FMath::Max(Views, 1);
 	LeafSound::Play(this, TEXT("ui_move"), 0.5f);
@@ -844,6 +993,38 @@ void ADayDirector::UpdateHarvestCamera(float Dt)
 	{
 		Cam->SetOverview(false);
 		return;
+	}
+	// O6: on an ant. A scout walking home is possessed (the follow camera); a recruit is followed without possession.
+	// Either can finish its walk while watched: the view falls back to the nest (or the controlled ant).
+	if (HarvestAntKind == 1)
+	{
+		const AAntPawn* Ant = Roster.IsValidIndex(HarvestAntIndex) ? Roster[HarvestAntIndex].Pawn.Get() : nullptr;
+		const EWorkerState St = Roster.IsValidIndex(HarvestAntIndex) ? Roster[HarvestAntIndex].State : EWorkerState::Home;
+		if (Ant && !Ant->IsVanishing() && Ant->IsPlayerControlled() && (St == EWorkerState::Returning || St == EWorkerState::BlownOff))
+		{
+			Cam->SetOverview(false);
+			return;
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Harvest view: worker %d is home; back to %s"), HarvestAntIndex, bHarvestHomeOnly ? TEXT("the controlled ant") : TEXT("the nest"));
+		ClearHarvestAntView();
+	}
+	else if (HarvestAntKind == 2)
+	{
+		AAntPawn* Recruit = HarvestRecruit.Get();
+		if (!Recruit || Recruit->IsVanishing())
+		{
+			// Its recruit went in: the next one on the same line, if any.
+			Recruit = Lines ? Lines->GetRecruitOnLine(HarvestAntIndex) : nullptr;
+			HarvestRecruit = Recruit;
+			if (Recruit) Cam->SetTarget(Recruit, true);
+		}
+		if (Recruit)
+		{
+			Cam->SetOverview(false);
+			return;
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Harvest view: no recruit out on line %d any more; back to the nest"), HarvestAntIndex);
+		ClearHarvestAntView();
 	}
 	// Only scouts walking home: view 0 keeps following the one under control (PossessNext hands over a returning
 	// worker), so the fast-forward shows its walk.
@@ -1129,12 +1310,16 @@ void ADayDirector::TakeOver(int32 Index)
 	if (PendingFrom.Get() == Ant) PendingPossess = 0.f;
 	UE_LOG(LogLeafline, Log, TEXT("Worker %d taken over on its way home at %s (%s): the player's until sent on"), Index,
 		*M->GetSurfacePosition().ToCompactString(), Ant->IsCarrying() ? *FString::Printf(TEXT("carrying %.1f"), Ant->GetCarriedMass()) : TEXT("empty"));
+	if (Phase == EDayPhase::Harvest) ResumeShiftFromHarvest(Index);
 }
 
 bool ADayDirector::IsWatchingReturning(const AAntPawn* Ant) const
 {
-	if (!Tuning.bShiftToReturning || !Tuning.bShiftWalksOn || Phase != EDayPhase::Shift || !Ant || Ant->IsVanishing() || !Ant->IsPlayerControlled()) return false;
+	// O6: a scout the harvest's cycle key went to is watched like one shifted to in a shift.
+	const bool bHarvestWatch = Phase == EDayPhase::Harvest && Tuning.bHarvestCycleAnts && HarvestAntKind == 1;
+	if (!Tuning.bShiftToReturning || !Tuning.bShiftWalksOn || (Phase != EDayPhase::Shift && !bHarvestWatch) || !Ant || Ant->IsVanishing() || !Ant->IsPlayerControlled()) return false;
 	const int32 i = FindWorker(Ant);
+	if (bHarvestWatch && i != HarvestAntIndex) return false;
 	const UAntMovementComponent* M = Ant->GetAntMovement();
 	return i != INDEX_NONE && Roster[i].State == EWorkerState::Returning && M &&
 		(M->GetState() == EAntState::Returning || Ant->IsGripPausedReturn());
@@ -1146,6 +1331,12 @@ void ADayDirector::UpdateWatchedInput(AAntPawn* Ant, const FVector2D& Move, bool
 	{
 		WatchedAnt = nullptr;
 		return;
+	}
+	// In the harvest the grip and the cut skip it (the harvest's own buttons): only moving or the drop take over there.
+	if (Phase == EDayPhase::Harvest)
+	{
+		bGripPressed = false;
+		bCutPressed = false;
 	}
 	// Only a movement input that starts after the watching did counts: one held through Q or the shift does not.
 	if (WatchedAnt.Get() != Ant)

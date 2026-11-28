@@ -461,6 +461,19 @@ int32 ALineSystem::TripsLeft() const
 	return N;
 }
 
+AAntPawn* ALineSystem::GetRecruitOnLine(int32 LineIdx) const
+{
+	AAntPawn* Home = nullptr;
+	for (const FRecruit& R : Recruits)
+	{
+		AAntPawn* P = R.Pawn.Get();
+		if (R.Line != LineIdx || !P || P->IsVanishing()) continue;
+		if (R.State == ERecruitState::Out || R.State == ERecruitState::Cutting) return P;
+		if (!Home && (R.State == ERecruitState::Laden || R.State == ERecruitState::Empty)) Home = P;
+	}
+	return Home;
+}
+
 int32 ALineSystem::FindRecruit(const AAntPawn* Ant) const
 {
 	for (int32 i = 0; i < Recruits.Num(); ++i)

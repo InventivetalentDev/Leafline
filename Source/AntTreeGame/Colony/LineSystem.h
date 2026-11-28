@@ -230,6 +230,8 @@ public:
 	ERecruitState GetRecruitState(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].State : ERecruitState::Nest; }
 	/** The recruit's ant while it is out (null in the nest). */
 	AAntPawn* GetRecruitPawn(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].Pawn.Get() : nullptr; }
+	/** O6: a recruit out on line LineIdx (index into GetLines()), walking out or cutting before one walking home; null if none. */
+	AAntPawn* GetRecruitOnLine(int32 LineIdx) const;
 	/** The bird (World/BirdSystem.*) steps in the same fixed steps, after the ants. */
 	void SetBird(ABirdSystem* InBird) { Bird = InBird; }
 	/** The flies (World/FlySystem.*) step in the same fixed steps, after the bird. */
