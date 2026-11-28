@@ -2492,7 +2492,6 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 				if (M && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
 				{
 					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
-					if (MeasureText(BirdText + TEXT("  -  ") + Puff, Font, SecondaryText(Scale)).X > GW && Band >= 0) BirdText = BirdBandWords(Band, true);
 					BirdText += TEXT("  -  ") + Puff;
 				}
 				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
