@@ -897,6 +897,62 @@ bool ATrailNetwork::CheckShortcut(const FTreeField& F, const FTreeSkeleton& Sk, 
 	return true;
 }
 
+namespace
+{
+	FIntVector LocalCell(const FVector& X, double R)
+	{
+		return FIntVector(FMath::FloorToInt(X.X / R), FMath::FloorToInt(X.Y / R), FMath::FloorToInt(X.Z / R));
+	}
+}
+
+void ATrailNetwork::FindPointSteps(const TArray<FTrailPoint>& Pts, const TArray<float>& Dist, const TMap<FIntVector, TArray<int32>>& Local,
+	double R, double Detour, int32 u, TArray<FShortSearch::FStep>& OutSteps, bool& bScanCapped)
+{
+	auto DistAt = [&Dist](int32 i) { return Dist.IsValidIndex(i) ? (double)Dist[i] : 0.0; };
+	struct FCand { double Save; int32 V; double D; };
+	auto KeepMost = [](const FCand& P, const FCand& Q) { return P.Save < Q.Save; }; // min-heap on the saving
+	TArray<FCand, TInlineAllocator<MaxStepsPerPoint>> Cands;
+	const FTrailPoint& A = Pts[u];
+	int32 Scanned = 0;
+	const FIntVector Here = LocalCell(A.Pos, R);
+	for (int32 X = -1; X <= 1 && Scanned < MaxScanPerPoint; ++X)
+		for (int32 Y = -1; Y <= 1 && Scanned < MaxScanPerPoint; ++Y)
+			for (int32 Z = -1; Z <= 1 && Scanned < MaxScanPerPoint; ++Z)
+			{
+				const TArray<int32>* List = Local.Find(Here + FIntVector(X, Y, Z));
+				if (!List) continue;
+				for (const int32 v : *List)
+				{
+					if (++Scanned > MaxScanPerPoint)
+					{
+						bScanCapped = true;
+						break;
+					}
+					if (FMath::Abs(v - u) <= 3) continue;
+					const FTrailPoint& B = Pts[v];
+					const double D2 = FVector::DistSquared(A.Pos, B.Pos);
+					if (D2 > R * R) continue;
+					const double D = FMath::Sqrt(D2);
+					const double Walked = FMath::Abs(DistAt(u) - DistAt(v));
+					if (D > LoopStepReach && Walked < FMath::Max(D * Detour, D + 25.0)) continue;
+					if (Walked <= D + 1.0) continue; // saves nothing
+					if (FVector::DotProduct(A.Normal, B.Normal) < ShortcutFacing) continue;
+					const FCand Cand{ Walked - D, v, D };
+					if (Cands.Num() < MaxStepsPerPoint)
+					{
+						Cands.HeapPush(Cand, KeepMost);
+					}
+					else if (Cand.Save > Cands.HeapTop().Save)
+					{
+						FCand Dropped;
+						Cands.HeapPop(Dropped, KeepMost);
+						Cands.HeapPush(Cand, KeepMost);
+					}
+				}
+			}
+	for (const FCand& C : Cands) OutSteps.Add({ C.V, C.D });
+}
+
 void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActor& Tree, const FShortRouteRules& Rules,
 	TArray<int32>& OutChain, FShortRouteStats& St) const
 {
@@ -929,59 +985,13 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 		S.First.SetNumUninitialized(N + 1);
 		S.Steps.Reset();
 		const double R = FMath::Max((double)Rules.Reach, 1.0);
-		auto LocalCell = [R](const FVector& X)
-		{
-			return FIntVector(FMath::FloorToInt(X.X / R), FMath::FloorToInt(X.Y / R), FMath::FloorToInt(X.Z / R));
-		};
 		TMap<FIntVector, TArray<int32>> Local;
-		for (int32 i = 0; i < N; ++i) Local.FindOrAdd(LocalCell(Pts[i].Pos)).Add(i);
+		for (int32 i = 0; i < N; ++i) Local.FindOrAdd(LocalCell(Pts[i].Pos, R)).Add(i);
 		const double Detour = FMath::Max((double)Rules.Detour, 1.0);
-		struct FCand { double Save; int32 V; double D; };
-		auto KeepMost = [](const FCand& P, const FCand& Q) { return P.Save < Q.Save; }; // min-heap on the saving
-		TArray<FCand> Cands;
 		for (int32 u = 0; u < N; ++u)
 		{
 			S.First[u] = S.Steps.Num();
-			const FTrailPoint& A = Pts[u];
-			Cands.Reset();
-			int32 Scanned = 0;
-			const FIntVector Here = LocalCell(A.Pos);
-			for (int32 X = -1; X <= 1 && Scanned < MaxScanPerPoint; ++X)
-				for (int32 Y = -1; Y <= 1 && Scanned < MaxScanPerPoint; ++Y)
-					for (int32 Z = -1; Z <= 1 && Scanned < MaxScanPerPoint; ++Z)
-					{
-						const TArray<int32>* List = Local.Find(Here + FIntVector(X, Y, Z));
-						if (!List) continue;
-						for (const int32 v : *List)
-						{
-							if (++Scanned > MaxScanPerPoint)
-							{
-								S.bScanCapped = true;
-								break;
-							}
-							if (FMath::Abs(v - u) <= 3) continue;
-							const FTrailPoint& B = Pts[v];
-							const double D2 = FVector::DistSquared(A.Pos, B.Pos);
-							if (D2 > R * R) continue;
-							const double D = FMath::Sqrt(D2);
-							const double Walked = FMath::Abs(DistAt(u) - DistAt(v));
-							if (D > LoopStepReach && Walked < FMath::Max(D * Detour, D + 25.0)) continue;
-							if (Walked <= D + 1.0) continue; // saves nothing
-							if (FVector::DotProduct(A.Normal, B.Normal) < ShortcutFacing) continue;
-							const FCand Cand{ Walked - D, v, D };
-							if (Cands.Num() < MaxStepsPerPoint)
-							{
-								Cands.HeapPush(Cand, KeepMost);
-							}
-							else if (Cand.Save > Cands.HeapTop().Save)
-							{
-								FCand Dropped;
-								Cands.HeapPop(Dropped, KeepMost);
-								Cands.HeapPush(Cand, KeepMost);
-							}
-						}
-					}
-			for (const FCand& C : Cands) S.Steps.Add({ C.V, C.D });
+			FindPointSteps(Pts, Src.Dist, Local, R, Detour, u, S.Steps, S.bScanCapped);
 		}
 		S.First[N] = S.Steps.Num();
 		St.GraphMs = (FPlatformTime::Seconds() - T0) * 1000.0;
@@ -1166,9 +1176,314 @@ void ATrailNetwork::SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActo
 		St.bCapped = true;
 	}
 	S.LastChain = OutChain;
+	// P2/R1: a chain cut short by MaxMs is kept for the walk home and the line (they must go the same way), but a sliced
+	// search (the cut arc) does not take it: it searches on to the end.
+	S.bLastChainComplete = !St.bOutOfTime;
+	// Tested steps are facts and stay; a sliced search half done starts its rounds again over them.
+	S.Resume = FShortSearch::FResume();
 	St.Reused = KnownBefore;
 	St.bCached = KnownBefore > 0;
 	St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+}
+
+bool ATrailNetwork::SearchShortRouteSliced(int32 OwnPath, int32 Start, const ATreeActor& Tree, const FShortRouteRules& Rules,
+	TArray<int32>& OutChain, FShortRouteStats& St) const
+{
+	const double T0 = FPlatformTime::Seconds();
+	OutChain.Reset();
+	FShortSearch& S = ShortSearch;
+	const FPath& Src = Paths[OwnPath];
+	const TArray<FTrailPoint>& Pts = Src.Points;
+	const int32 N = Pts.Num();
+	if (S.Path != OwnPath || S.NumPoints != N || S.Shape != Tree.GetShapeVersion() || S.Reach != Rules.Reach || S.Detour != Rules.Detour)
+	{
+		S = FShortSearch();
+		S.Path = OwnPath;
+		S.NumPoints = N;
+		S.Shape = Tree.GetShapeVersion();
+		S.Reach = Rules.Reach;
+		S.Detour = Rules.Detour;
+	}
+	const FTreeField& F = Tree.GetField();
+	const FTreeSkeleton& Sk = Tree.GetSkeleton();
+	auto DistAt = [&Src](int32 i) { return Src.Dist.IsValidIndex(i) ? (double)Src.Dist[i] : 0.0; };
+	using FStep = FShortSearch::FStep;
+	using FItem = FShortSearch::FItem;
+	FShortSearch::FResume& R = S.Resume;
+
+	// A route that ran to the end on this walk (the start on it): its rest, as SearchShortRoute shares it. A timed-out
+	// one is not taken (P2/R1: drop a timed-out LastChain).
+	if (S.bLastChainComplete)
+	{
+		if (const int32 At = S.LastChain.Find(Start); At != INDEX_NONE)
+		{
+			OutChain.Append(S.LastChain.GetData(), At + 1);
+			St.Reused = S.Known.Num();
+			St.bCached = true;
+			St.bShared = true;
+			St.Frames = 1;
+			St.SearchMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+			return true;
+		}
+	}
+	if (!R.bActive || R.Start != Start)
+	{
+		R = FShortSearch::FResume();
+		R.bActive = true;
+		R.Start = Start;
+		R.KnownBefore = S.Known.Num();
+		R.Phase = S.First.Num() == N + 1 ? 1 : 0;
+		R.LoopU = Start;
+	}
+	++R.Frames;
+	const double Slice = FMath::Max((double)Rules.SliceMs, 0.1);
+	auto Over = [&]() { return (FPlatformTime::Seconds() - T0) * 1000.0 >= Slice; };
+	auto Fill = [&]()
+	{
+		St.Tests = R.Tests;
+		St.Laid = R.Laid;
+		St.Rejected = R.Rejected;
+		St.Rounds = R.Rounds;
+		St.bCapped = R.bCapped;
+		St.Queued = S.Steps.Num();
+		St.Reused = R.KnownBefore;
+		St.bCached = R.KnownBefore > 0;
+		St.Frames = R.Frames;
+		St.SearchMs = R.Ms;
+		St.GraphMs = R.GraphMs;
+		St.TestMs = R.TestMs;
+	};
+	auto Pause = [&]()
+	{
+		R.Ms += (FPlatformTime::Seconds() - T0) * 1000.0;
+		Fill();
+		St.bPending = true;
+		return false;
+	};
+	auto TestStep = [&](int32 a, int32 b, uint64 Key)
+	{
+		++R.Tests;
+		const double TestT0 = FPlatformTime::Seconds();
+		const FTrailPoint& A = Pts[FMath::Min(a, b)];
+		const FTrailPoint& B = Pts[FMath::Max(a, b)];
+		double Laid = -1.0;
+		if (ChordHolds(F, Sk, A, B))
+		{
+			++R.Laid;
+			TArray<FTrailPoint> Way;
+			double L = 0.0;
+			if (CheckShortcut(F, Sk, A, B, &Way, &L))
+			{
+				Laid = L;
+				S.Laid.Add(Key, MoveTemp(Way));
+			}
+		}
+		if (Laid < 0.0) ++R.Rejected;
+		S.Known.Add(Key, Laid);
+		R.TestMs += (FPlatformTime::Seconds() - TestT0) * 1000.0;
+		return Laid;
+	};
+
+	// 0. The candidate graph (SearchShortRoute's, point by point; S.First is set only when it is whole).
+	if (R.Phase == 0)
+	{
+		const double G0 = FPlatformTime::Seconds();
+		const double Reach = FMath::Max((double)Rules.Reach, 1.0);
+		if (R.GraphU == 0)
+		{
+			R.First.SetNumUninitialized(N + 1);
+			R.Steps.Reset();
+			R.Local.Reset();
+			for (int32 i = 0; i < N; ++i) R.Local.FindOrAdd(LocalCell(Pts[i].Pos, Reach)).Add(i);
+		}
+		const double Detour = FMath::Max((double)Rules.Detour, 1.0);
+		while (R.GraphU < N)
+		{
+			R.First[R.GraphU] = R.Steps.Num();
+			FindPointSteps(Pts, Src.Dist, R.Local, Reach, Detour, R.GraphU, R.Steps, R.bScanCapped);
+			++R.GraphU;
+			if ((R.GraphU & 31) == 0 && Over()) break;
+		}
+		R.GraphMs += (FPlatformTime::Seconds() - G0) * 1000.0;
+		if (R.GraphU < N) return Pause();
+		R.First[N] = R.Steps.Num();
+		S.First = MoveTemp(R.First);
+		S.Steps = MoveTemp(R.Steps);
+		S.bScanCapped = R.bScanCapped;
+		R.Local.Empty();
+		R.Phase = 1;
+	}
+	const TArray<int32>& First = S.First;
+	const TArray<FStep>& Steps = S.Steps;
+	R.bCapped |= S.bScanCapped;
+
+	// 1. Loops first, as SearchShortRoute (stopped before a test when the slice is used up; resumed at the same point).
+	if (R.Phase == 1)
+	{
+		for (int32 u = R.LoopU; u > 0;)
+		{
+			int32 Next = u - 1;
+			TArray<int32, TInlineAllocator<24>> Back;
+			for (int32 k = First[u]; k < First[u + 1]; ++k)
+			{
+				const FStep& Step = Steps[k];
+				if (Step.V >= u - 3 || Step.D > LoopStepReach || DistAt(u) - DistAt(Step.V) - Step.D < 25.0) continue;
+				Back.Add(k);
+			}
+			Back.Sort([&Steps](int32 X, int32 Y) { return Steps[X].V < Steps[Y].V; });
+			for (const int32 k : Back)
+			{
+				const int32 v = Steps[k].V;
+				const uint64 Key = PairKey(u, v);
+				double Laid;
+				if (const double* K = S.Known.Find(Key))
+				{
+					Laid = *K;
+				}
+				else
+				{
+					if (R.LoopTried >= 4 || R.Tests >= Rules.MaxTests) break;
+					if (Over())
+					{
+						R.LoopU = u;
+						return Pause();
+					}
+					++R.LoopTried;
+					Laid = TestStep(u, v, Key);
+				}
+				if (Laid >= 0.0)
+				{
+					Next = v;
+					break;
+				}
+			}
+			u = Next;
+			R.LoopTried = 0;
+		}
+		R.Phase = 2;
+		R.Round = 0;
+		R.bHeapInit = false;
+	}
+
+	// 2 and 3. The lazy rounds, A* then the found route's untested steps; both resumable.
+	const FVector Goal = Pts[0].Pos;
+	auto Less = [](const FItem& A, const FItem& B) { return A.F < B.F; };
+	while (R.Phase == 2 || R.Phase == 3)
+	{
+		if (R.Phase == 2)
+		{
+			if (!R.bHeapInit)
+			{
+				if (R.Round >= MaxRounds)
+				{
+					R.Phase = 4;
+					break;
+				}
+				++R.Rounds;
+				R.bOnlyKnown = R.Round == MaxRounds - 1 || R.bCapped;
+				R.Cost.Init(TNumericLimits<double>::Max(), N);
+				R.Prev.Init(INDEX_NONE, N);
+				R.Done.Init(0, N);
+				R.Heap.Reset();
+				R.Cost[Start] = 0.0;
+				R.Heap.HeapPush(FItem{ FVector::Dist(Pts[Start].Pos, Goal), 0.0, Start, INDEX_NONE, false }, Less);
+				R.bHeapInit = true;
+			}
+			int32 Pops = 0;
+			while (R.Heap.Num() > 0)
+			{
+				FItem Item;
+				R.Heap.HeapPop(Item, Less);
+				const int32 u = Item.I;
+				if (R.Done[u]) continue;
+				R.Done[u] = 1;
+				R.Prev[u] = Item.From;
+				if (u == 0) break;
+				auto Relax = [&](int32 v, double Len, bool bStep)
+				{
+					const double C = Item.G + Len;
+					if (R.Done[v] || C >= R.Cost[v] - 1e-6) return;
+					R.Cost[v] = C;
+					R.Heap.HeapPush(FItem{ C + FVector::Dist(Pts[v].Pos, Goal), C, v, u, bStep }, Less);
+				};
+				if (u > 0) Relax(u - 1, FVector::Dist(Pts[u].Pos, Pts[u - 1].Pos), false);
+				if (u + 1 < N) Relax(u + 1, FVector::Dist(Pts[u].Pos, Pts[u + 1].Pos), false);
+				for (int32 k = First[u]; k < First[u + 1]; ++k)
+				{
+					const FStep& Step = Steps[k];
+					const uint64 Key = PairKey(u, Step.V);
+					double Len = Step.D;
+					if (const double* K = S.Known.Find(Key))
+					{
+						if (*K < 0.0) continue;
+						Len = *K;
+					}
+					else if (R.bOnlyKnown || R.Untestable.Contains(Key))
+					{
+						continue;
+					}
+					Relax(Step.V, Len, true);
+				}
+				if ((++Pops & 127) == 0 && Over()) return Pause();
+			}
+			R.bHeapInit = false;
+			if (!R.Done[0])
+			{
+				R.Phase = 4; // cannot happen: the walk itself always reaches the nest
+				break;
+			}
+			R.Chain.Reset();
+			for (int32 v = 0; v != INDEX_NONE && R.Chain.Num() <= N; v = R.Prev[v]) R.Chain.Add(v);
+			R.TestS = 1;
+			R.Fresh = 0;
+			R.Phase = 3;
+		}
+		if (R.Phase == 3)
+		{
+			for (; R.TestS < R.Chain.Num(); ++R.TestS)
+			{
+				const int32 a = R.Chain[R.TestS - 1], b = R.Chain[R.TestS];
+				if (FMath::Abs(a - b) == 1) continue;
+				const uint64 Key = PairKey(a, b);
+				if (S.Known.Contains(Key)) continue;
+				if (R.Untestable.Contains(Key))
+				{
+					++R.Fresh; // counted once already this round (resumed at a later step): still not accepted
+					continue;
+				}
+				if (R.Tests >= Rules.MaxTests)
+				{
+					++R.Fresh;
+					R.bCapped = true;
+					R.Untestable.Add(Key);
+					continue;
+				}
+				if (Over()) return Pause(); // resumed at this step
+				++R.Fresh;
+				TestStep(a, b, Key);
+			}
+			if (R.Fresh == 0)
+			{
+				OutChain = R.Chain;
+				R.Phase = 4;
+				break;
+			}
+			++R.Round;
+			R.Phase = 2;
+		}
+	}
+	if (OutChain.Num() == 0 || OutChain.Last() != Start)
+	{
+		OutChain.Reset();
+		for (int32 v = 0; v <= Start; ++v) OutChain.Add(v);
+		R.bCapped = true;
+	}
+	S.LastChain = OutChain;
+	S.bLastChainComplete = true;
+	R.Ms += (FPlatformTime::Seconds() - T0) * 1000.0;
+	Fill();
+	R = FShortSearch::FResume();
+	return true;
 }
 
 int32 ATrailNetwork::PlanShortStart(const FTreeField& F, const FTreeSkeleton& Sk, const TArray<FTrailPoint>& Walk,
@@ -1259,7 +1574,20 @@ void ATrailNetwork::BuildShortRoute(const FVector& P, const FVector& Normal, int
 	Stats.bConnectorLaid = Connector.Num() > 0;
 
 	TArray<int32> Chain;
-	SearchShortRoute(OwnPath, Start, Tree, Rules, Chain, Stats);
+	if (Rules.SliceMs > 0.f)
+	{
+		// The cut arc (P2/R1): a few ms a frame; no route until the search is done.
+		if (!SearchShortRouteSliced(OwnPath, Start, Tree, Rules, Chain, Stats))
+		{
+			OutRoute.Reset();
+			Finish();
+			return;
+		}
+	}
+	else
+	{
+		SearchShortRoute(OwnPath, Start, Tree, Rules, Chain, Stats);
+	}
 	if (Chain.Num() == 0) return RawWalk(TEXT("the search did not reach the nest"));
 	const FShortSearch& S = ShortSearch;
 	TArray<FTrailPoint> Out;

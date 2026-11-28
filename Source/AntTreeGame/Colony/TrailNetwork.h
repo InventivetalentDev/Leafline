@@ -25,6 +25,11 @@ struct FShortRouteRules
 	/** Time one search may take before it tests no more steps and finishes on the ones it accepted (ms; the soak: a
 	 *  wandering 126 m walk took 185 ms, one frame). 0: no limit. */
 	float MaxMs = 60.f;
+	/** O7 / P2-R1 (the cut arc, FCleanCutTuning::bRouteSearchSliced): > 0 makes the search resumable: this call searches
+	 *  for at most this long (ms), and if it is not done it returns no route (FShortRouteStats::bPending) and the next call
+	 *  on the same walk and start goes on where it stopped. A sliced search has no MaxMs: it runs to the end, over as many
+	 *  frames as it needs, so its route is the one an unlimited search finds. 0: one call, MaxMs as above. */
+	float SliceMs = 0.f;
 };
 
 /** What BuildShortRoute did, for the log. */
@@ -50,6 +55,8 @@ struct FShortRouteStats
 	double GraphMs = 0.0;         // of that, finding each point's straight steps (once per walk)
 	double TestMs = 0.0;          // and testing steps (the quick and the strict test)
 	bool bOutOfTime = false;      // MaxMs ran out: the route uses the steps accepted by then (some wandering may stay)
+	bool bPending = false;        // SliceMs: the search is not done yet (no route); call again next frame
+	int32 Frames = 0;             // SliceMs: calls the search has taken so far (1: done in one)
 };
 
 /**
@@ -278,6 +285,40 @@ private:
 		TArray<FStep> Steps;
 		bool bScanCapped = false;                  // a point's scan stopped at MaxScanPerPoint
 		TArray<int32> LastChain;                   // the last route found on this walk, nest first (shared by the line)
+		/** LastChain came from a search that ran to the end (not cut short by MaxMs). A sliced search only reuses such a
+		 *  chain: a timed-out one is dropped and searched again (P2/R1). */
+		bool bLastChainComplete = true;
+		struct FItem { double F; double G; int32 I; int32 From; bool bStep; };
+		/** A sliced search's state between frames (SliceMs > 0): the same steps as SearchShortRoute, resumed. */
+		struct FResume
+		{
+			bool bActive = false;
+			int32 Start = INDEX_NONE;
+			int32 Phase = 0;                       // 0 the candidate graph, 1 loops, 2 A*, 3 testing a route's steps, 4 done
+			int32 GraphU = 0;
+			TMap<FIntVector, TArray<int32>> Local;
+			TArray<int32> First;
+			TArray<FStep> Steps;
+			bool bScanCapped = false;
+			int32 LoopU = 0;
+			int32 LoopTried = 0;
+			int32 Round = 0;
+			bool bHeapInit = false;
+			bool bOnlyKnown = false;
+			bool bCapped = false;
+			TArray<double> Cost;
+			TArray<int32> Prev;
+			TArray<uint8> Done;
+			TArray<FItem> Heap;
+			TArray<int32> Chain;
+			int32 TestS = 1;
+			int32 Fresh = 0;
+			TSet<uint64> Untestable;
+			int32 KnownBefore = 0;
+			int32 Tests = 0, Laid = 0, Rejected = 0, Rounds = 0, Frames = 0;
+			double Ms = 0.0, GraphMs = 0.0, TestMs = 0.0;
+		};
+		FResume Resume;
 	};
 	mutable FShortSearch ShortSearch;
 	/** The shortest way from point Start of the walk to the nest (point 0) over accepted steps, by lazy search: A* with
@@ -285,6 +326,13 @@ private:
 	 *  comes out. OutChain nest first. */
 	void SearchShortRoute(int32 OwnPath, int32 Start, const ATreeActor& Tree, const FShortRouteRules& Rules,
 		TArray<int32>& OutChain, FShortRouteStats& Stats) const;
+	/** The same search, resumable (Rules.SliceMs > 0): at most SliceMs this call; true and OutChain when done, false while
+	 *  it is not (the state stays in ShortSearch.Resume until the walk, the rules or the start change). */
+	bool SearchShortRouteSliced(int32 OwnPath, int32 Start, const ATreeActor& Tree, const FShortRouteRules& Rules,
+		TArray<int32>& OutChain, FShortRouteStats& Stats) const;
+	/** Point u's candidate straight steps (the 24 that save the most), as SearchShortRoute builds its graph. */
+	static void FindPointSteps(const TArray<FTrailPoint>& Pts, const TArray<float>& Dist, const TMap<FIntVector, TArray<int32>>& Local,
+		double R, double Detour, int32 u, TArray<FShortSearch::FStep>& OutSteps, bool& bScanCapped);
 
 	static constexpr int32 ChunkSize = 200;
 	TMap<FIntPoint, int32> ChunkSection;

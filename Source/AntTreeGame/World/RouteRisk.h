@@ -153,6 +153,9 @@ namespace RouteRisk
 		/** Not every leaf's approach is judged yet (the per-frame budget): the label is on the safe side ("Too big for a gust"
 		 *  for R >= 1) until it is. */
 		bool bProvisional = false;
+		/** P2/R1: the short-route search is still running over frames (FCleanCutTuning::bRouteSearchSliced): no route, no tint
+		 *  yet; the label is the strict rule (by R alone), or "..." with amber on. */
+		bool bSearching = false;
 		/** The place (fallback (a)): the over-limit length along the laden walk home in the place named, and how much of that
 		 *  lies under 1 m high (the trunk's base at the nest), for the log. */
 		float PlaceLength = 0.f;
@@ -239,6 +242,13 @@ namespace RouteRisk
 		double BuildMs = 0.0;
 		double SearchMs = 0.0;
 		double WalkMs = 0.0;
+		/** P2/R1: the sliced search is not done (no route yet); the frame it last ran in (one slice a frame, whatever calls
+		 *  Judge), the frames it has taken and its whole time (ms). */
+		bool bRoutePending = false;
+		uint64 SearchFrame = 0;
+		int32 SearchFrames = 0;
+		double SearchTotalMs = 0.0;
+		double SearchWorstMs = 0.0;
 		/** The per-frame budget's use (Judge with BudgetMs > 0). */
 		uint64 BudgetFrame = 0;
 		double BudgetUsedMs = 0.0;
@@ -291,6 +301,11 @@ namespace RouteRisk
 			RouteDone = 0;
 			RoutePrevK = INDEX_NONE;
 			OnWalk.Reset();
+			bRoutePending = false;
+			SearchFrame = 0;
+			SearchFrames = 0;
+			SearchTotalMs = 0.0;
+			SearchWorstMs = 0.0;
 		}
 	};
 

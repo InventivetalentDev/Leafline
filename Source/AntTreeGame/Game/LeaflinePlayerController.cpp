@@ -17,12 +17,225 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/GameUserSettings.h"
 #include "AudioDevice.h"
 #include "Audio/LeafSound.h"
 #include "Engine/Engine.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/ConfigCacheIni.h"
+#include "HAL/PlatformProcess.h"
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <Windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
+
+namespace
+{
+	/** O7: the cut button's device state, read now: 1 down, 0 up, -1 not known here. Windows: the mouse button (the logical
+	 *  left one, swapped buttons allowed for) and E from the hardware; the pad's face button from its polled state. */
+	int32 PollCutDevice(const APlayerController* PC)
+	{
+		if (LeafDebug::CutTestPhys >= 0) return LeafDebug::CutTestPhys;
+#if PLATFORM_WINDOWS
+		const int Lmb = ::GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+		const bool bDown = (::GetAsyncKeyState(Lmb) & 0x8000) != 0 || (::GetAsyncKeyState('E') & 0x8000) != 0 ||
+			PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Left);
+		return bDown ? 1 : 0;
+#else
+		return -1;
+#endif
+	}
+
+	const FKey& CutKeyAt(int32 i)
+	{
+		static const FKey Keys[3] = { EKeys::LeftMouseButton, EKeys::E, EKeys::Gamepad_FaceButton_Left };
+		return Keys[i];
+	}
+
+	/** O7: sends the engine a key event as if from the device (the stuck key's release, Leaf.CutInputTest's presses). */
+	void SendKey(APlayerController* PC, const FKey& Key, EInputEvent Event)
+	{
+		const FInputDeviceId Device = FInputDeviceId::CreateFromInternalId(0); // the first local device (keyboard and mouse)
+		FViewport* Viewport = PC->GetLocalPlayer() && PC->GetLocalPlayer()->ViewportClient ? PC->GetLocalPlayer()->ViewportClient->Viewport : nullptr;
+		PC->InputKey(FInputKeyEventArgs(Viewport, Device, Key, Event, FPlatformTime::Cycles64()));
+	}
+
+	/** Leaf.CutInputTest's state (file-local: debug only). */
+	struct FCutTest
+	{
+		int32 Mode = 0;      // as LeafDebug::CutTestRequest (1..4)
+		int32 Queue = 0;     // "all": the modes still to run after this one
+		int32 Step = 0;
+		double T = 0.0;
+		float SizeHeld = -1.f;
+		bool bStallNow = false;
+		bool bSawCut = false;
+		int32 Pass = 0, Fail = 0;
+	};
+	FCutTest GCutTest;
+
+	const TCHAR* CutTestName(int32 Mode)
+	{
+		switch (Mode) { case 1: return TEXT("lost"); case 2: return TEXT("stall"); case 3: return TEXT("focus"); case 4: return TEXT("tap"); default: return TEXT("?"); }
+	}
+}
+
+namespace
+{
+	void FinishCutTestMode(APlayerController* PC, AAntPawn* Ant, bool bPass, const FString& Detail)
+	{
+		FCutTest& T = GCutTest;
+		(bPass ? T.Pass : T.Fail)++;
+		const ADayDirector* D = ADayDirector::Get(PC);
+		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: %s: %s (poll %s, focus rule %s)"), CutTestName(T.Mode), bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail,
+			D && D->CleanCut.bCutPollButtons ? TEXT("on") : TEXT("off"), D && D->CleanCut.bCutEndOnFocusLoss ? TEXT("on") : TEXT("off"));
+		// Clean up: the button up for the engine and the device, the piece gone so the next mode can cut.
+		LeafDebug::CutTestPhys = 0;
+		LeafDebug::CutTestNoFocusFrames = 0;
+		if (PC->IsInputKeyDown(EKeys::LeftMouseButton)) SendKey(PC, EKeys::LeftMouseButton, IE_Released);
+		if (Ant && Ant->IsCutting()) Ant->EndCutNow(TEXT("the test ended"));
+		if (Ant && Ant->IsCarrying()) Ant->ClearFragment();
+		T.Step = 9; // a few frames for the release to reach the engine before the next mode
+		T.T = FPlatformTime::Seconds();
+	}
+
+	/** Leaf.CutInputTest, before the input is read this frame. */
+	void TickCutTestBegin(APlayerController* PC, AAntPawn* Ant)
+	{
+		FCutTest& T = GCutTest;
+		if (LeafDebug::CutTestRequest > 0)
+		{
+			T = FCutTest();
+			const int32 R = LeafDebug::CutTestRequest;
+			LeafDebug::CutTestRequest = 0;
+			T.Mode = R == 5 ? 1 : R;
+			T.Queue = R == 5 ? 3 : 0;
+			LeafDebug::bCutTestActive = true;
+		}
+		if (T.Mode == 0) return;
+		const double Now = FPlatformTime::Seconds();
+		if (!Ant)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Cut input test: no ant"));
+			T.Mode = 0;
+			LeafDebug::bCutTestActive = false;
+			return;
+		}
+		switch (T.Step)
+		{
+		case 0:
+			if (Ant->GetLeafInReach() == INDEX_NONE || Ant->IsCarrying() || Ant->IsCutting())
+			{
+				FinishCutTestMode(PC, Ant, false, TEXT("no leaf in reach (Leaf.GoLeaf first), or the ant carries or cuts"));
+				return;
+			}
+			SendKey(PC, EKeys::LeftMouseButton, IE_Pressed);
+			if (T.Mode == 4)
+			{
+				SendKey(PC, EKeys::LeftMouseButton, IE_Released); // the whole tap inside one frame
+				LeafDebug::CutTestPhys = 0;
+			}
+			else
+			{
+				LeafDebug::CutTestPhys = 1;
+			}
+			T.Step = 1;
+			T.T = Now;
+			break;
+		case 1:
+			if (Ant->IsCutting()) T.bSawCut = true;
+			if (T.Mode == 4)
+			{
+				if (Now - T.T > 0.5)
+				{
+					FinishCutTestMode(PC, Ant, T.bSawCut && !Ant->IsCutting(),
+						FString::Printf(TEXT("a press and release in one frame %s a cut%s"), T.bSawCut ? TEXT("started") : TEXT("did not start"),
+							Ant->IsCutting() ? TEXT(", and it is still cutting") : TEXT(" (and it ended: a tap cuts nothing, below the minimum size)")));
+				}
+				break;
+			}
+			if (!T.bSawCut && Now - T.T > 0.3)
+			{
+				FinishCutTestMode(PC, Ant, false, TEXT("the press did not start a cut"));
+				return;
+			}
+			if (T.bSawCut && Now - T.T >= LeafDebug::CutTestHold)
+			{
+				if (T.Mode == 3)
+				{
+					// Focus goes now: the cut must end in this frame's ant tick, at the size it has now.
+					T.SizeHeld = Ant->GetCutSize();
+					LeafDebug::CutTestNoFocusFrames = 20;
+					T.Step = 3;
+				}
+				else
+				{
+					// This frame reads the button held; the release happens during a 200 ms stall at its end (TickCutTestEnd).
+					T.bStallNow = true;
+					T.Step = 2;
+				}
+				T.T = Now;
+			}
+			break;
+		case 2:
+			// The frame after the stall: the size the player let go at is the size now, before the ant ticks.
+			T.SizeHeld = Ant->GetCutSize();
+			T.Step = 3;
+			T.T = Now;
+			break;
+		case 3:
+			if (!Ant->IsCutting())
+			{
+				const float Piece = Ant->GetCarriedSize();
+				const bool bPass = Ant->IsCarrying() && FMath::Abs(Piece - T.SizeHeld) < 0.005f;
+				FinishCutTestMode(PC, Ant, bPass, FString::Printf(TEXT("size held %.3f, piece %.3f, cut ended %.0f ms after the release"),
+					T.SizeHeld, Piece, (Now - T.T) * 1000.0));
+			}
+			else if (Now - T.T > 2.0)
+			{
+				FinishCutTestMode(PC, Ant, false, FString::Printf(TEXT("still cutting 2 s after the release: size held %.3f, now %.3f (stuck)"), T.SizeHeld, Ant->GetCutSize()));
+			}
+			break;
+		case 9:
+			if (Now - T.T > 0.3)
+			{
+				LeafDebug::CutTestPhys = -1;
+				if (T.Queue > 0)
+				{
+					--T.Queue;
+					++T.Mode;
+					T.Step = 0;
+					T.bSawCut = false;
+					T.SizeHeld = -1.f;
+				}
+				else
+				{
+					UE_LOG(LogLeafline, Log, TEXT("Cut input test done: %d passed, %d failed"), T.Pass, T.Fail);
+					T.Mode = 0;
+					LeafDebug::bCutTestActive = false;
+				}
+			}
+			break;
+		default:
+			break;
+		}
+	}
+
+	/** Leaf.CutInputTest, after the input has gone to the ant this frame: the stalled release. */
+	void TickCutTestEnd(APlayerController* PC)
+	{
+		FCutTest& T = GCutTest;
+		if (!T.bStallNow) return;
+		T.bStallNow = false;
+		FPlatformProcess::Sleep(0.2f);
+		LeafDebug::CutTestPhys = 0; // let go during the stall
+		if (T.Mode == 2) SendKey(PC, EKeys::LeftMouseButton, IE_Released); // the release arrives (mode lost: it never does)
+		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: 200 ms stall, button let go during it%s"), CutTestName(T.Mode),
+			T.Mode == 2 ? TEXT(", release event delivered") : TEXT(", release event lost"));
+	}
+}
 
 ALeaflinePlayerController::ALeaflinePlayerController()
 {
@@ -184,9 +397,20 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	if (bInvertPitch) Look.Y = -Look.Y;
 	AntCamera->AddLookInput(Look);
 
+	// O7: a cut ends at the size held when a pause or menu comes up (the ant does not tick while paused), and the button
+	// counts again only once let go.
+	AAntPawn* CutAnt = GetAnt();
+	TickCutTestBegin(this, CutAnt);
+	if (bMenu && CutAnt && CutAnt->IsCutting() && (!Director.IsValid() || Director->CleanCut.bCutEndOnFocusLoss))
+	{
+		CutAnt->EndCutNow(IsPaused() ? TEXT("paused") : TEXT("a menu came up"));
+		bCutNeedsRelease = true;
+	}
+	const TCHAR* CutUpWhy = nullptr;
+	bool bCutPress = false;
 	uint32 Held = 0;
 	if (Input->GetActionValue(SprintAction).Get<bool>()) Held |= LeafButtons::Sprint;
-	if (Input->GetActionValue(CutAction).Get<bool>()) Held |= LeafButtons::Cut;
+	if (ReadCutButton(Input, bMenu, CutUpWhy, bCutPress)) Held |= LeafButtons::Cut;
 	if (Input->GetActionValue(GripAction).Get<bool>()) Held |= LeafButtons::Grip;
 	if (Input->GetActionValue(SendHomeAction).Get<bool>()) Held |= LeafButtons::SendHome;
 	if (Input->GetActionValue(FollowAction).Get<bool>()) Held |= LeafButtons::Follow;
@@ -194,20 +418,29 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	if (Input->GetActionValue(PauseAction).Get<bool>()) Held |= LeafButtons::Pause;
 	if (DropAction && Input->GetActionValue(DropAction).Get<bool>()) Held |= LeafButtons::Drop;
 	// Debug: buttons held by Leaf.Hold.
+	const bool bDebugCut = LeafDebug::HoldCut > 0.f && !(Held & LeafButtons::Cut);
 	if (LeafDebug::HoldCut > 0.f) { Held |= LeafButtons::Cut; LeafDebug::HoldCut -= DeltaTime; }
 	if (LeafDebug::HoldGrip > 0.f) { Held |= LeafButtons::Grip; LeafDebug::HoldGrip -= DeltaTime; }
 	if (LeafDebug::HoldFollow > 0.f) { Held |= LeafButtons::Follow; LeafDebug::HoldFollow -= DeltaTime; }
 	if (LeafDebug::HoldCycle > 0.f) { Held |= LeafButtons::Cycle; LeafDebug::HoldCycle -= DeltaTime; }
 	if (bSwallowClick)
 	{
-		if (IsInputKeyDown(EKeys::LeftMouseButton)) Held &= ~LeafButtons::Cut;
+		if (IsInputKeyDown(EKeys::LeftMouseButton))
+		{
+			if (Held & LeafButtons::Cut) CutUpWhy = TEXT("a menu click, still held");
+			Held &= ~LeafButtons::Cut;
+		}
 		else bSwallowClick = false;
 	}
 	// After a menu choice with cut or grip (say Resume), those buttons count again only once released, so the ant does
 	// not start a cut or a grip the moment the game continues.
 	if (bSwallowConfirm)
 	{
-		if (Held & (LeafButtons::Cut | LeafButtons::Grip)) Held &= ~(LeafButtons::Cut | LeafButtons::Grip);
+		if (Held & (LeafButtons::Cut | LeafButtons::Grip))
+		{
+			if (Held & LeafButtons::Cut) CutUpWhy = TEXT("a menu choice, still held");
+			Held &= ~(LeafButtons::Cut | LeafButtons::Grip);
+		}
 		else bSwallowConfirm = false;
 	}
 	ButtonsPressed = Held & ~ButtonsHeld;
@@ -225,7 +458,11 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	}
 	if (bSwallowPuffballCut)
 	{
-		if (Held & LeafButtons::Cut) Held &= ~LeafButtons::Cut;
+		if (Held & LeafButtons::Cut)
+		{
+			CutUpWhy = TEXT("it burst a puffball (held until let go)");
+			Held &= ~LeafButtons::Cut;
+		}
 		else bSwallowPuffballCut = false;
 	}
 
@@ -278,7 +515,25 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 			M->SetPlayerLooking(!bMenu && !Look.IsNearlyZero(0.01));
 			M->SetSprintInput((Held & LeafButtons::Sprint) != 0);
 		}
-		Ant->SetActionInput(!bMenu && (Held & LeafButtons::Cut) != 0, (Held & LeafButtons::Follow) != 0, (Held & LeafButtons::Grip) != 0);
+		// O7: the cut button's press and release in the log, with the reason a press or a hold does not count.
+		const bool bCutNow = !bMenu && (Held & LeafButtons::Cut) != 0;
+		if (bMenu && (Held & LeafButtons::Cut)) CutUpWhy = TEXT("a menu or pause is up");
+		if (bCutNow && !bCutOut)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Cut button: down (%s; leaf in reach %d, state %s%s)"), bCutPress ? TEXT("pressed") : bDebugCut ? TEXT("pressed (Leaf.Hold)") : TEXT("held, counting again"),
+				Ant->GetLeafInReach(), Ant->GetAntMovement() ? *UEnum::GetValueAsString(Ant->GetAntMovement()->GetState()) : TEXT("?"),
+				Ant->IsCarrying() ? TEXT(", carrying") : TEXT(""));
+		}
+		else if (!bCutNow && bCutOut)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Cut button: up (%s)"), CutUpWhy ? CutUpWhy : TEXT("let go"));
+		}
+		else if (!bCutNow && bCutPress && !bMenu)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Cut press refused: %s"), CutUpWhy ? CutUpWhy : TEXT("pressed and let go before it counted"));
+		}
+		bCutOut = bCutNow;
+		Ant->SetActionInput(bCutNow, (Held & LeafButtons::Follow) != 0, (Held & LeafButtons::Grip) != 0, CutUpWhy);
 		// Shift to any ant: a scout walking home by itself goes on until the player moves it, grips, drops or cuts.
 		if (!bMenu && Director.IsValid())
 		{
@@ -293,6 +548,65 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	}
 	UpdateWindMapButton(ButtonsPressed);
 	if (ButtonsPressed) HandleButtons(ButtonsPressed);
+	TickCutTestEnd(this);
+}
+
+bool ALeaflinePlayerController::ReadCutButton(UEnhancedPlayerInput* Input, bool bMenu, const TCHAR*& OutUpWhy, bool& bOutPress)
+{
+	const ADayDirector* D = Director.Get();
+	const bool bPoll = !D || D->CleanCut.bCutPollButtons;
+	const bool bFocusRule = !D || D->CleanCut.bCutEndOnFocusLoss;
+	const bool bEngine = Input->GetActionValue(CutAction).Get<bool>();
+	const bool bEngineWas = bCutEnginePrev;
+	// A press seen this frame even if the button was let go in the same frame (a short tap, or one inside a hitch): it
+	// counts for this frame, so the tap still reaches the ant as a press.
+	bool bTap = false;
+	for (int32 i = 0; i < 3; ++i) bTap |= WasInputKeyJustPressed(CutKeyAt(i));
+	bOutPress = (bEngine && !bCutEnginePrev) || bTap;
+	bCutEnginePrev = bEngine;
+	const bool bCut = bEngine || bTap;
+	if (!bEngine) bCutStuck = false;
+	// Focus: without it (alt-tab) the button does not count, a cut in progress ends at the size held, and after focus
+	// comes back the button counts only once let go.
+	const bool bTestNoFocus = LeafDebug::CutTestNoFocusFrames > 0;
+	if (bTestNoFocus) --LeafDebug::CutTestNoFocusFrames;
+	const bool bFocus = (FApp::HasFocus() || LeafDebug::bCutTestActive) && !bTestNoFocus;
+	if (bFocusRule && !bFocus)
+	{
+		// The device's button only (Leaf.Hold is not the device); the engine drops held keys as focus goes.
+		if (bCut || bEngineWas) OutUpWhy = TEXT("the window lost focus");
+		if (bCutOut && (bCut || bEngineWas)) bCutNeedsRelease = true;
+		return false;
+	}
+	if (bCutNeedsRelease)
+	{
+		if (!bCut)
+		{
+			bCutNeedsRelease = false;
+		}
+		else
+		{
+			OutUpWhy = TEXT("held through a focus change or a pause: let go first");
+			return false;
+		}
+	}
+	// The device itself, every frame: the engine holding a button the device has up is a release it missed. Not on a
+	// press frame (a tap inside one frame is already up again), not in menus.
+	if (bPoll && !bMenu && bEngine && !bTap && PollCutDevice(this) == 0)
+	{
+		if (!bCutStuck)
+		{
+			bCutStuck = true;
+			UE_LOG(LogLeafline, Warning, TEXT("Cut button: the device has it up but the engine still held it (a missed release); released"));
+			for (int32 i = 0; i < 2; ++i)
+			{
+				if (IsInputKeyDown(CutKeyAt(i))) SendKey(this, CutKeyAt(i), IE_Released);
+			}
+		}
+		OutUpWhy = TEXT("the button is up on the device (the engine missed the release)");
+		return false;
+	}
+	return bCut;
 }
 
 bool ALeaflinePlayerController::InputKey(const FInputKeyEventArgs& Params)

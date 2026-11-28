@@ -147,6 +147,16 @@ private:
 	bool bSwallowConfirm = false;
 	/** Game Off N2: the cut button burst a puffball; it starts no cut until it is let go. */
 	bool bSwallowPuffballCut = false;
+	/** O7: the cut button as last given to the ant, and as the engine last had it (for the press and release log). */
+	bool bCutOut = false;
+	bool bCutEnginePrev = false;
+	/** O7: a cut ended by focus loss or pause; the button counts again only once let go. */
+	bool bCutNeedsRelease = false;
+	/** O7: the poll found the button up while the engine still had it held (logged once per episode). */
+	bool bCutStuck = false;
+	/** O7: the cut button this frame, polled and filtered (see FCleanCutTuning::bCutPollButtons); OutWhy: why a held or
+	 *  pressed button does not count, for the log. */
+	bool ReadCutButton(class UEnhancedPlayerInput* Input, bool bMenu, const TCHAR*& OutUpWhy, bool& bOutPress);
 	int32 PausePage = 0;
 	int32 PauseRow = 0;
 	int32 PrevNavX = 0;
