@@ -1,0 +1,27 @@
+# L4 first look: the fresh colony's first tree, top-down off and on, at 60 m and 25 m over the trunk.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.StartDay 1
+0|Leaf.Tune look SunTimeOverride 0.5
+5|Leaf.Cinematic 1
+6|Leaf.TopDown 6000 70
+10|SHOT top60-off
+11|Leaf.FloorL4 1
+15|SHOT top60-on
+16|Leaf.TopDown 2500 70 -420 1900
+20|SHOT top25-on
+21|Leaf.FloorL4 0
+25|SHOT top25-off
+26|Leaf.TopDown 0
+27|Leaf.FloorL4 1
+28|Leaf.TopDown 20000 60
+33|SHOT top200-on
+34|Leaf.FloorL4 0
+38|SHOT top200-off
+39|Leaf.QuitAfter 1

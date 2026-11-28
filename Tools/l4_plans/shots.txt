@@ -1,0 +1,48 @@
+# L4 acceptance shots (seed 675856, the fresh colony's first tree): every view with Leaf.FloorL4 0 then 1, same camera.
+# Wind calm, no streaks, cues or bird. Noon sun.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.StartDay 1
+0|Leaf.Tune look SunTimeOverride 0.5
+5|Leaf.Cinematic 1
+6|Leaf.Goto -420 1900 10 102 -4
+11|SHOT nest-out-off
+12|Leaf.FloorL4 1
+16|SHOT nest-out-on
+17|Leaf.FloorL4 0
+18|Leaf.Goto -420 1900 10 160 -4
+23|SHOT nest-side-off
+24|Leaf.FloorL4 1
+28|SHOT nest-side-on
+29|Leaf.FloorL4 0
+30|Leaf.Goto -200 1100 500 190 -45
+35|SHOT trunk5-off
+36|Leaf.FloorL4 1
+40|SHOT trunk5-on
+41|Leaf.FloorL4 0
+42|Leaf.Goto -200 1100 500 10 -45
+47|SHOT trunk5b-off
+48|Leaf.FloorL4 1
+52|SHOT trunk5b-on
+53|Leaf.FloorL4 0
+54|Leaf.Goto 504 1008 5966 -37 -14
+59|SHOT owner-off
+60|Leaf.FloorL4 1
+64|SHOT owner-on
+65|Leaf.FloorL4 0
+66|Leaf.TopDown 4000 70 -600 3200
+71|SHOT top40-off
+72|Leaf.FloorL4 1
+76|SHOT top40-on
+77|Leaf.FloorL4 0
+78|Leaf.TopDown 12000 70 -600 4000
+83|SHOT top120-off
+84|Leaf.FloorL4 1
+88|SHOT top120-on
+89|Leaf.QuitAfter 1
