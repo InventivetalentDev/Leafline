@@ -29,12 +29,12 @@
 49|Leaf.Tune look bLeafMaterial2 True
 51|SHOT nestup-n-on
 52|Leaf.Tune look bLeafMaterial2 False
-53|Leaf.GoLeaf 20 26
+53|Leaf.GoLeaf 32 40
 60|SHOT plain-off
 61|Leaf.Tune look bLeafMaterial2 True
 63|SHOT plain-on
 64|Leaf.Tune look bLeafMaterial2 False
-65|Leaf.GoLeaf 260 295
+65|Leaf.GoLeaf 200 296
 72|SHOT rich-off
 73|Leaf.Tune look bLeafMaterial2 True
 75|SHOT rich-on
