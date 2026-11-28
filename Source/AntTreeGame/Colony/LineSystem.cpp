@@ -9,6 +9,7 @@
 #include "World/WindSystem.h"
 #include "World/DayDirector.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
 #include "Debug/WipeoutTrace.h"
@@ -81,6 +82,7 @@ void ALineSystem::StartDay()
 	LeafReserved.Reset();
 	PreviewCache.Reset();
 	RecruitLosses = 0;
+	TripsToday = 0;
 	Fallbacks = 0;
 	LastDepart = -1000.0;
 	SimTime = 0.0;
@@ -108,6 +110,7 @@ void ALineSystem::StartDay()
 	UE_LOG(LogLeafline, Log, TEXT("Recruits: pool of %d, %d trips each%s"), Pool, Tuning.TripsPerRecruit,
 		Director && !Director->AreRecruitsOn() ? TEXT(" (recruits off)") : PoolOverride >= 0 ? TEXT(" (Leaf.Pool)") : TEXT(""));
 	if (Bird && Director) Bird->StartDay(Director->GetDay(), Director->GetSeed(), bOnToday, Pool);
+	if (Flies) Flies->StartDay();
 	bGlowDirty = true;
 	UpdateTrailGlow();
 }
@@ -138,7 +141,8 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	{
 		// Only a line still waiting for this scout's piece is this cut's: once its piece was lost (dropped as bait, blown
 		// off) or delivered, a cut on the same leaf from the same spot is a new piece with a line of its own.
-		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 1.0) &&
+		// (A short route that could not reach the cut itself ends on the walk within 30 cm of it.)
+		if (Existing.Worker == Scout->GetWorkerIndex() && Existing.CutLeaf == C.Leaf && Existing.EndPos().Equals(C.Pos, 31.0) &&
 			Existing.bScoutPieceInFlight)
 		{
 			return; // this cut already has its line
@@ -153,20 +157,20 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	L.Template = C.Size;
 	const ATreeActor* T = Tree;
 	auto CanCross = [T](const FVector& A, const FVector& B) { return T->StaysOnBark(A, B); };
-	const bool bShort = Director && Director->Tuning.bShortLines;
+	const bool bShort = Director && Director->AreShortLinesOn();
 	if (bShort)
 	{
-		// Short routes (P2): the scout's walk without its loops and side trips. The loops-only route is built too, for the log.
+		// Short routes (P2): the scout's own walk without its loops and side trips. It shares the search with the scout's
+		// walk home (sent home just before), so this is usually a lookup.
 		FShortRouteRules Rules;
 		Rules.Reach = Director->Tuning.ShortcutReach;
 		Rules.Detour = Director->Tuning.ShortcutDetour;
 		FShortRouteStats S;
-		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, Tree->GetField(), Rules, L.Route, &S);
-		TArray<FTrailPoint> LoopsOnly;
-		Trails->BuildReturnRoute(C.Pos, C.Normal, Scout->GetPathIndex(), 100.f, CanCross, LoopsOnly);
-		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, loops cut %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; %d steps tested%s, %d rejected; %.1f ms)"),
-			L.Number, S.Walked / 100.0, RouteLength(LoopsOnly) / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.Tests,
-			S.bCapped ? TEXT(", capped") : TEXT(""), S.Rejected, S.Ms);
+		Trails->BuildShortRoute(C.Pos, C.Normal, Scout->GetPathIndex(), *Tree, Rules, L.Route, &S);
+		UE_LOG(LogLeafline, Log, TEXT("Line %d short route: walked %.1f m, short %.1f m (%d shortcuts, longest %.0f cm; built in %.1f ms; search %.1f ms, %d rounds: %d possible steps, %d tested, %d known before, %d laid, %d refused%s%s%s)"),
+			L.Number, S.Walked / 100.0, S.Length / 100.0, S.Shortcuts, S.LongestShortcut, S.Ms, S.SearchMs, S.Rounds, S.Queued, S.Tests, S.Reused, S.Laid,
+			S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""), S.bOutOfTime ? TEXT(", out of time") : TEXT(""),
+			S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{
@@ -230,7 +234,7 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	RecountLine(L);
 	L.PatchTotal = L.PatchRemaining + 1;
 	L.bScoutPieceInFlight = true;
-	if (const RouteRisk::FJudgement* J = Scout->GetCutJudgement(); J && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	if (const RouteRisk::FJudgement* J = Scout->GetLineJudgement(); J && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
 	{
 		L.JudgedMax = FMath::Max(J->TrailMax, J->LeafMax);
 	}
@@ -240,9 +244,9 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
 		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
 	// R1: the line's real route and approaches against what the cut arc judged for this cut (log only).
-	if (const RouteRisk::FJudgement* J = Scout->GetCutJudgement(); J && Wind && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
+	if (const RouteRisk::FJudgement* J = Scout->GetLineJudgement(); J && Wind && J->Leaf == C.Leaf && FMath::IsNearlyEqual(J->Size, C.Size, 0.001f))
 	{
-		RouteRisk::CheckLine(*Wind, Tree, Added.Number, *J, Added.Route, Added.Approach);
+		RouteRisk::CheckLine(*Wind, Tree, Added.Number, *J, Added.Route, Added.Approach, Scout->GetCutJudgement());
 	}
 	if (WipeoutTrace::IsOn())
 	{
@@ -577,6 +581,8 @@ void ALineSystem::Depart(int32 Index)
 	R.OutSince = SimTime;
 	R.LegSince = -1.0;
 	R.ReturnFrom = R.Route.Num() - 1;
+	R.bGuarded = Flies && Flies->IsRecruitTripGuarded(TripsToday);
+	++TripsToday;
 	SetState(R, ERecruitState::Out);
 	UE_LOG(LogLeafline, Log, TEXT("Recruit %d sets out on line %d for leaf %d (%.0f m out, %d trips left)"),
 		Index, L.Number, L.Patch[R.PatchSlot], RouteLength(R.Route) / 100.0, R.TripsLeft);
@@ -678,7 +684,7 @@ void ALineSystem::FinishTrip(int32 Index, bool bUsedTrip, bool bQuiet)
 	bGlowDirty = true;
 }
 
-void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece)
+void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece, EBlowOffCause Cause)
 {
 	const int32 i = FindRecruit(Ant);
 	if (i == INDEX_NONE) return;
@@ -692,8 +698,9 @@ void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece)
 	}
 	ReleaseReservation(R);
 	if (Lines.IsValidIndex(R.Line)) Lines[R.Line].Assigned = FMath::Max(Lines[R.Line].Assigned - 1, 0);
-	UE_LOG(LogLeafline, Log, TEXT("Recruit %d blown off while %s on line %d%s; it walks home and loses this trip"),
-		i, StateName(Was), Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""));
+	UE_LOG(LogLeafline, Log, TEXT("Recruit %d %s while %s on line %d%s; it walks home and loses this trip"),
+		i, Cause == EBlowOffCause::Flies ? TEXT("pestered by flies") : TEXT("blown off"), StateName(Was),
+		Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""));
 	R.Line = INDEX_NONE;
 	SetState(R, ERecruitState::Fallen);
 	bGlowDirty = true;
@@ -770,6 +777,7 @@ void ALineSystem::UpdateRecruit(int32 Index, float Dt)
 			// The piece is taken: its reservation is used up.
 			const int32 Leaf = Lines.IsValidIndex(R.Line) && Lines[R.Line].Patch.IsValidIndex(R.PatchSlot) ? Lines[R.Line].Patch[R.PatchSlot] : INDEX_NONE;
 			ReleaseReservation(R);
+			if (R.bGuarded) Ant->SetPieceGuarded(true);
 			StartHome(R, true);
 			UE_LOG(LogLeafline, Log, TEXT("Recruit %d cut its piece from leaf %d on line %d (patch: %d left)"),
 				Index, Leaf, Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, Lines.IsValidIndex(R.Line) ? Lines[R.Line].PatchRemaining : 0);
@@ -876,6 +884,8 @@ void ALineSystem::StepAnts(float Dt)
 	}
 	// The bird's schedule and its hits, after the ants have moved (it only acts during the Shift).
 	if (Bird) Bird->Advance(Dt);
+	// The flies' schedule, pestering and scattering, after the bird (Shift and Harvest).
+	if (Flies) Flies->Advance(Dt);
 }
 
 void ALineSystem::SimStep(float Dt)

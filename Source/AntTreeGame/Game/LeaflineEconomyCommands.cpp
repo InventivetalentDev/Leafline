@@ -38,14 +38,14 @@ namespace
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdBuy(
-		TEXT("Leaf.Buy"), TEXT("Leaf.Buy <0..4>: Mandibles, Strength, Grip, Stamina, Brood."),
+		TEXT("Leaf.Buy"), TEXT("Leaf.Buy <0..6>: Mandibles, Strength, Grip, Stamina, Brood, Guards, Puffballs."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			TCHAR* End = nullptr;
 			const int64 Index = Args.Num() == 1 ? FCString::Strtoi64(*Args[0], &End, 10) : -1;
 			if (!End || End == *Args[0] || *End != 0 || Index < 0 || Index >= LeaflineUpgrades::Count)
 			{
-				UE_LOG(LogLeafline, Warning, TEXT("Usage: Leaf.Buy <0..4>; Leaf.Upgrades lists the indices."));
+				UE_LOG(LogLeafline, Warning, TEXT("Usage: Leaf.Buy <0..%d>; Leaf.Upgrades lists the indices."), LeaflineUpgrades::Count - 1);
 				return;
 			}
 			if (IsDayRunning(World))
@@ -100,7 +100,7 @@ namespace
 					const FLeaflineUpgradeInfo* Info = LeaflineUpgrades::Get(Index);
 					const int32 Level = Colony->GetUpgradeLevel(Index);
 					UE_LOG(LogLeafline, Log, TEXT("%d %s: level %d/%d, next cost %d, effect %.2f. %s"),
-						Index, Info->Name, Level, LeaflineUpgrades::MaxLevel, Colony->GetUpgradeCost(Index), LeaflineUpgrades::GetEffect(Index, Level), Info->Description);
+						Index, Info->Name, Level, LeaflineUpgrades::GetMaxLevel(Index), Colony->GetUpgradeCost(Index), LeaflineUpgrades::GetEffect(Index, Level), Info->Description);
 				}
 			}
 		}));

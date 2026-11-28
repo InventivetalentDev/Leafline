@@ -185,6 +185,8 @@ private:
 	bool bClearOnShow = true;
 	float Fade = 0.f;
 	bool bMeshDirty = false;
+	/** ABirdSystem::GetPuffballVersion at the last check: the puffball rings (N2) are rebuilt when it changes. */
+	int32 PuffballKey = -1;
 	float RebuildTimer = 0.f;
 
 	/** Positions and colours of the built section (alpha before fade), for ApplyFade. */

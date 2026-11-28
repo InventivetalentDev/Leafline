@@ -1,6 +1,7 @@
 #include "World/DayDirector.h"
 #include "AntTreeGame.h"
 #include "Ant/AntPawn.h"
+#include "World/FlySystem.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
@@ -19,6 +20,7 @@
 #include "Game/LeaflineGameInstance.h"
 #include "Game/LeaflinePlayerController.h"
 #include "Colony/LineSystem.h"
+#include "World/BirdSystem.h"
 #include "Ant/AntCamera.h"
 #include "World/BirdSystem.h"
 
@@ -282,6 +284,10 @@ void ADayDirector::StartDay(int32 InDay, int32 SeedOverride)
 	const double StartTime = FPlatformTime::Seconds();
 	const bool bFromNest = Phase == EDayPhase::Nest;
 	Day = FMath::Max(1, InDay);
+	// Short routes are read once a day: lines, walks home, the cut's spot in the walk and the route trails all follow
+	// today's setting, whatever Leaf.Tune does until tomorrow.
+	if (bShortLinesToday != Tuning.bShortLines) UE_LOG(LogLeafline, Log, TEXT("Short routes %s from today"), Tuning.bShortLines ? TEXT("on") : TEXT("off"));
+	bShortLinesToday = Tuning.bShortLines;
 
 	for (FWorker& W : Roster)
 	{
@@ -385,7 +391,7 @@ void ADayDirector::StartDay(int32 InDay, int32 SeedOverride)
 			bGrew = true;
 		}
 		// Yesterday's routes stay one more day, faint and ridable; a move drops them (SetTree).
-		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails());
+		if (GI && GI->GetYesterdayDay() == Day - 1 && GI->GetYesterdayTrails().Num() > 0) Trails->LoadYesterday(GI->GetYesterdayTrails(), bShortLinesToday);
 		else Trails->ClearAll();
 		if (Wind)
 		{
@@ -572,12 +578,20 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 	PendingFrom = Ant;
 }
 
-void ADayDirector::OnBlownOff(AAntPawn* Ant)
+void ADayDirector::OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause)
 {
 	const int32 i = FindWorker(Ant);
 	if (i == INDEX_NONE) return;
 	const EWorkerState Was = Roster[i].State;
 	if (Was != EWorkerState::Out && Was != EWorkerState::Returning) return;
+	if (Cause == EBlowOffCause::Flies)
+	{
+		// Flies made it let its piece go: it walks on home empty on its route (the roster entry stays as it is), and the
+		// line laid at its send-home loses that piece. Not a fall: the day's "blown off" count is unchanged.
+		if (Lines && (Was == EWorkerState::Returning || Roster[i].bTakenOver)) Lines->OnScoutPieceResolved(i, false, 0.f);
+		UE_LOG(LogLeafline, Log, TEXT("Worker %d lost its piece to flies (was %s); it walks on home empty-handed"), i, *UEnum::GetValueAsString(Was));
+		return;
+	}
 	Roster[i].State = EWorkerState::BlownOff;
 	Stats.BlownOff += 1;
 	// A scout sent home with a piece started a line; that piece is now lost to the wind (also one taken over on the way).
@@ -888,6 +902,10 @@ void ADayDirector::EndDay()
 			Trails->ExportToday(Routes);
 			GI->SetTree(Stage, Seed, StageStartDay);
 			GI->SetTreeState(Bites, Tree->GetLeaves().Num(), Routes, Day);
+			// Today's lines' boughs: where the bird watches tomorrow (FBirdTuning::bHuntOldLines).
+			TArray<int32> LineBoughs;
+			if (Lines) ABirdSystem::LineBoughs(Tree, Lines->GetLines(), LineBoughs);
+			GI->SetYesterdayLineBoughs(LineBoughs);
 			// The second and third milestones move the colony: the next day starts on a new tree. At most one move a day;
 			// if both milestones land on one day, the second move follows the day after.
 			const int32 Target = StageForMilestones(GI->GetReachedMilestoneCount());
@@ -960,6 +978,18 @@ AAntPawn* ADayDirector::DebugTakeNextScout()
 
 bool ADayDirector::IsNestRowVisible(int32 Upgrade) const
 {
+	if (Upgrade == static_cast<int32>(ELeaflineUpgrade::Guards))
+	{
+		// Guards (N3 tier 2): only once the colony has met the flies, with flies and guards on.
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		return Flies && Flies->AreGuardsOn() && Flies->HasColonyMetFlies();
+	}
+	if (Upgrade == static_cast<int32>(ELeaflineUpgrade::Puffballs))
+	{
+		// Puffballs (N2): with the bird and Leaf.Tune bird bPuffball on.
+		const ABirdSystem* Bird = ABirdSystem::Get(this);
+		return Bird && Bird->ArePuffballsOn();
+	}
 	return Upgrade != static_cast<int32>(ELeaflineUpgrade::Brood) || AreRecruitsOn();
 }
 
@@ -986,6 +1016,13 @@ void ADayDirector::CycleWorker()
 		ShiftTo(Hunted, true);
 		return;
 	}
+	// Flies wait on the way home of a laden scout nobody controls: the key goes to it, the same quick glide.
+	const int32 Pestered = GetFliesPromptWorker();
+	if (Pestered != INDEX_NONE)
+	{
+		ShiftTo(Pestered, true, true);
+		return;
+	}
 	for (int32 Step = 1; Step <= Roster.Num(); ++Step)
 	{
 		const int32 i = (FMath::Max(Current, 0) + Step) % Roster.Num();
@@ -998,7 +1035,7 @@ void ADayDirector::CycleWorker()
 	}
 }
 
-void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
+void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt, bool bForFlies)
 {
 	if (!Roster.IsValidIndex(Index) || !Player.IsValid()) return;
 	AAntPawn* Ant = Roster[Index].Pawn.Get();
@@ -1020,7 +1057,8 @@ void ADayDirector::ShiftTo(int32 Index, bool bFromPrompt)
 	if (bTakeOver) TakeOver(Index);
 	if (bFromPrompt)
 	{
-		UE_LOG(LogLeafline, Log, TEXT("Shifted to worker %d, which the bird is diving at (the prompt's key)"), Index);
+		UE_LOG(LogLeafline, Log, TEXT("Shifted to worker %d, %s (the prompt's key)"), Index,
+			bForFlies ? TEXT("whose way home the flies wait on") : TEXT("which the bird is diving at"));
 	}
 	else
 	{
@@ -1118,6 +1156,13 @@ int32 ADayDirector::GetBirdPromptWorker() const
 	return i;
 }
 
+int32 ADayDirector::GetFliesPromptWorker() const
+{
+	if (!Tuning.bShiftToReturning || Phase != EDayPhase::Shift || GetBirdPromptWorker() != INDEX_NONE) return INDEX_NONE;
+	const AFlySystem* Flies = AFlySystem::Get(this);
+	return Flies ? Flies->GetPromptWorker() : INDEX_NONE;
+}
+
 bool ADayDirector::CanSendOnEmpty(const AAntPawn* Ant) const
 {
 	// Not tied to the switch: an ant taken over while it was on keeps its way home after Leaf.Tune turns it off.
@@ -1181,6 +1226,13 @@ void ADayDirector::MenuConfirm()
 			LeafSound::Play(this, TEXT("ui_confirm"), 0.6f);
 			StartDay(Day + 1);
 		}
+		else if (!IsNestRowVisible(NestSelection))
+		{
+			// The row was hidden while selected (a switch turned off at the nest): nothing is bought.
+			LeafSound::Play(this, TEXT("ui_deny"), 0.6f);
+			UE_LOG(LogLeafline, Log, TEXT("Nest: %s is hidden now; nothing bought"), LeaflineUpgrades::Get(NestSelection)->Name);
+			NestSelection = LeaflineUpgrades::Count;
+		}
 		else if (ULeaflineGameInstance* GI = Colony(this))
 		{
 			if (GI->Buy(NestSelection))
@@ -1240,6 +1292,8 @@ bool ADayDirector::IsNearNest(const FVector& P) const
 void ADayDirector::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	// Short routes off (also when switched mid-day): the lines' route trails are left out of rides and old-rule routes.
+	if (Trails) Trails->SetRouteTrails(bShortLinesToday);
 	if (PendingPossess > 0.f)
 	{
 		PendingPossess -= DeltaTime;
@@ -1265,6 +1319,18 @@ void ADayDirector::Tick(float DeltaTime)
 				Hunted, Roster[Hunted].State == EWorkerState::Returning ? TEXT("walking home on its own") : TEXT("standing where it was left"));
 		}
 		BirdPromptLogged = Hunted;
+	}
+	// The flies' shift prompt, logged once each time it appears (tests read the time to spare from it).
+	const int32 Pestered = GetFliesPromptWorker();
+	if (Pestered != FliesPromptLogged)
+	{
+		if (Pestered != INDEX_NONE)
+		{
+			float Seconds = -1.f;
+			if (const AFlySystem* Flies = AFlySystem::Get(this)) Flies->GetPromptWorker(&Seconds);
+			UE_LOG(LogLeafline, Log, TEXT("Shift prompt: flies wait on worker %d's way home, %.1f s ahead; the cycle key shifts to it"), Pestered, Seconds);
+		}
+		FliesPromptLogged = Pestered;
 	}
 	UpdateDayFlow();
 	UpdateHarvestCamera(DeltaTime);

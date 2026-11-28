@@ -193,6 +193,17 @@ public:
 	static bool AreKnotsOn(const FTreeParams& P);
 	/** Places today's knots again (or clears them) and updates the bark material; the tree, its leaves and the day stay. */
 	void RebuildKnots();
+	/** Leaf.KnotDents: overrides FTreeParams::bKnotDents (-1: the params decide). */
+	static void SetKnotDentsOverride(int32 On);
+	/** Tests only (Leaf.KnotDents 1 force): the dents go into the field even without M_TreeBark5 (the mesh then hides an
+	 *  ant in a dent; for walk and field tests before the material exists). */
+	static void SetKnotDentsForce(bool bForce);
+	static bool AreKnotDentsOn(const FTreeParams& P);
+	/** The walking field has the knots' dents now (switched on, knots placed, and M_TreeBark5 there to show them). */
+	bool AreKnotDentsActive() const { return Field.HasDents(); }
+	/** Tests (Leaf.KnotOnRoute): adds a knot at P on the bark, its long axis along Along, with its dent if dents are on;
+	 *  gone at the next placement. Returns its index (knots are kept lowest first) or INDEX_NONE. */
+	int32 DebugAddKnot(const FVector& P, const FVector& Along);
 
 private:
 	/** Knots from the tree seed (own random stream) against the walking field; empty when knots are off. */
@@ -201,6 +212,9 @@ private:
 	void UpdateKnotMaterial();
 	/** The wood's material: the knot bark instance while there are knots to draw, else PickBark(). */
 	UMaterialInterface* PickWoodBark();
+	/** Puts the knots' dents into the walking field (and the skirt field), or takes them out: on only with the switch,
+	 *  knots and M_TreeBark5, whose pixel depth offset shows the dent on the unchanged mesh. */
+	void ApplyKnotDents();
 
 	TArray<FTreeKnot> Knots;
 
@@ -209,6 +223,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> KnotBarkMID;
+
+	/** M_TreeBark5 (M_TreeBark4 with a pixel depth offset in the dents) and its instance, while dents are on. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> Bark5Material;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> KnotDentMID;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> KnotTexture;

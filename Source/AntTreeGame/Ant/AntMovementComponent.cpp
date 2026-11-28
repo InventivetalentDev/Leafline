@@ -2,6 +2,8 @@
 #include "AntTreeGame.h"
 #include "Tree/TreeActor.h"
 #include "Tree/TreeSkeleton.h"
+#include "World/PuffballAvoid.h"
+#include "Ant/AntPawn.h"
 #include "Debug/LeafDebug.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
@@ -63,7 +65,7 @@ namespace
 	/** Leaf.FollowDiag 1: followers and walkers home that make no headway log what each step does (fillet-walk diagnosis). */
 	int32 GFollowDiagOn = 0;
 	FAutoConsoleVariableRef CVarFollowDiag(TEXT("Leaf.FollowDiag"), GFollowDiagOn,
-		TEXT("Leaf.FollowDiag 0|1: followers (recruits, riders) and ants walking home that make no headway log each step's details."));
+		TEXT("Leaf.FollowDiag 0|1: followers (recruits, riders) and ants walking home that make no headway log each step's details, and every follower is checked each step: 'FollowDiag wrong branch' when it stands on another branch than the route point it follows away from a junction, 'FollowDiag jump' when one step moves it farther than the step allows, 'FollowDiag stall' when it makes no 20 cm of headway in 4 s."));
 	struct FFollowDiag
 	{
 		FVector ProgressPos = FVector::ZeroVector;
@@ -89,10 +91,47 @@ namespace
 			return false;
 		}
 		if (D.Clock - D.ProgressTime < 4.0 || D.Logged >= 60) return false;
+		if (D.Logged == 0)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag stall: %s (%s) made no 20 cm of headway in 4 s at %s"), *M->GetOwner()->GetName(), *UEnum::GetValueAsString(M->GetState()), *Pos.ToCompactString());
+		}
 		if (D.Logged >= 12 && D.Clock - D.LastLog < 0.25) return false;
 		D.LastLog = D.Clock;
 		++D.Logged;
 		return true;
+	}
+
+	/** Leaf.FollowDiag's per-step checks: whether this follower was on a wrong branch last step (one line per episode). */
+	TMap<const UAntMovementComponent*, bool> GFollowWrongBranch;
+
+	/** Leaf.FollowDiag: a follower may stand on branch A while the route point it follows is on branch B: the same branch;
+	 *  a branch and its parent within the parent's radius plus twice the child's plus 20 cm (plus its fillet zone) of where
+	 *  the child starts; two children of one branch, or a child and its own child, each that near its start (a fork, a twig
+	 *  on a bough's junction); the ground and a trunk or root within 1.5 m of the ground. Anything else is a wrong branch. */
+	bool FollowNearJunction(const FTreeSkeleton& Sk, double GroundZ, int32 A, int32 B, const FVector& P)
+	{
+		if (A == B) return true;
+		const bool bA = Sk.Branches.IsValidIndex(A), bB = Sk.Branches.IsValidIndex(B);
+		if (!bA && !bB) return true;
+		if (!bA || !bB) return Sk.Branches[bA ? A : B].Level <= 0 && P.Z - GroundZ < 150.0;
+		auto AtBase = [&Sk, &P](int32 C)
+		{
+			const FTreeBranch& Ch = Sk.Branches[C];
+			if (!Sk.Branches.IsValidIndex(Ch.Parent) || Ch.Samples.Num() == 0) return false;
+			float PR = 0.f;
+			TreeSkeleton::SampleAt(Sk.Branches[Ch.Parent], Ch.ParentT, &PR);
+			const double CR = Ch.SampleRadius.Num() > 0 ? Ch.SampleRadius[0] : 0.0;
+			const double Reach = PR + 2.0 * CR + 20.0 + (Ch.FilletK > 0.f ? (double)Ch.FilletOuter : 0.0);
+			return FVector::DistSquared(P, Ch.Samples[0]) <= Reach * Reach;
+		};
+		const FTreeBranch& BA = Sk.Branches[A];
+		const FTreeBranch& BB = Sk.Branches[B];
+		if (BA.Parent == B) return AtBase(A);
+		if (BB.Parent == A) return AtBase(B);
+		if (BA.Parent != INDEX_NONE && BA.Parent == BB.Parent) return AtBase(A) && AtBase(B);
+		if (Sk.Branches.IsValidIndex(BA.Parent) && Sk.Branches[BA.Parent].Parent == B) return AtBase(A) && AtBase(BA.Parent);
+		if (Sk.Branches.IsValidIndex(BB.Parent) && Sk.Branches[BB.Parent].Parent == A) return AtBase(B) && AtBase(BB.Parent);
+		return false;
 	}
 
 	/** Leaf.RideRamp: -1 follows each ant's bRideRamp; 0 or 1 sets it for every ant (new workers too). */
@@ -101,7 +140,7 @@ namespace
 	int32 GRideLogOn = 0;
 	FAutoConsoleVariableRef CVarRideLog(TEXT("Leaf.RideLog"), GRideLogOn,
 		TEXT("Leaf.RideLog 0|1: the player's trail rides log speed, the next slow point and the camera's framing every 0.25 s."));
-	const TCHAR* const RideEaseNames[4] = { TEXT("none"), TEXT("junction"), TEXT("bend"), TEXT("end") };
+	const TCHAR* const RideEaseNames[5] = { TEXT("none"), TEXT("junction"), TEXT("bend"), TEXT("end"), TEXT("fork") };
 }
 
 void UAntMovementComponent::SetRideRampOverride(int32 Value) { GRideRampOverride = Value < 0 ? -1 : (Value != 0 ? 1 : 0); }
@@ -177,6 +216,18 @@ void UAntMovementComponent::SetState(EAntState NewState)
 		*UEnum::GetValueAsString(State), *UEnum::GetValueAsString(NewState));
 	if (State == EAntState::Riding) LogRideEnd(NewState);
 	State = NewState;
+	// A ride, grip, cut or fall in between is no crossing, and an active correction does not resume after it.
+	ResetJunctionSteer();
+}
+
+void UAntMovementComponent::ResetJunctionSteer()
+{
+	JunctionLastBranch = INDEX_NONE;
+	JunctionChild = JunctionParent = INDEX_NONE;
+	JunctionAfter = 0.f;
+	JunctionRearm = 0.f;
+	bJunctionSpent = false;
+	JunctionWeightUsed = 0.f;
 }
 
 void UAntMovementComponent::TeleportTo(const FVector& Location, const FVector& Facing)
@@ -184,6 +235,7 @@ void UAntMovementComponent::TeleportTo(const FVector& Location, const FVector& F
 	Pos = Location;
 	Forward = Facing.GetSafeNormal();
 	bPlaced = false;
+	ResetJunctionSteer();
 	SnapToSurface();
 }
 
@@ -285,13 +337,13 @@ FVector UAntMovementComponent::ComputeWish(const FVector& N) const
 	return (Fwd * (MoveInput.Y * FwdGain) + Right * MoveInput.X).GetClampedToMaxSize(1.0);
 }
 
-float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight) const
+float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, bool bAllowBehind) const
 {
 	OutFwd = OutRight = FVector::ZeroVector;
 	// Only on bark that faces the camera: seen through the cutaway from behind, "right on screen" is the opposite turn
 	// round the branch, and a fresh press there would reverse an orbit. The fit is already 0 at the silhouette, so the
-	// hand-over to the old rule is continuous.
-	if (FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
+	// hand-over to the old rule is continuous. (The junction steer reads behind too: there is no orbit to keep there.)
+	if (!bAllowBehind && !Tuning.bExactBehind && FVector::DotProduct(N, bHasCamPos ? FVector(CamPos - Pos) : -CamForward) <= 0.0) return 0.f;
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
 	// Two unit tangent directions at the ant: along the branch (or screen-up on the bark) and across it.
 	FVector T1 = Axis.IsNearlyZero() ? FVector::ZeroVector : ProjectOnPlane(Axis, N);
@@ -334,29 +386,34 @@ float UAntMovementComponent::MakeExactScreenBasis(const FVector& N, const FVecto
 
 void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axis, FVector& OutFwd, FVector& OutRight, int32 Mode) const
 {
-	if (Mode == 1 || (Mode < 0 && Tuning.bExactScreenDir))
+	if (Mode == 1 || Mode == 2 || (Mode < 0 && Tuning.bExactScreenDir))
 	{
 		// Exact mapping where the bark is seen well enough; back to the old rule where it is seen edge-on.
 		FVector EF, ER, LF, LR;
-		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER);
+		const float Fit = MakeExactScreenBasis(N, Axis, EF, ER, Mode == 2);
 		const float W = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
+		if (Mode < 0) ReadFit = Fit;
 		if (W >= 1.f)
 		{
 			OutFwd = EF;
 			OutRight = ER;
-			return;
 		}
-		MakeScreenBasis(N, Axis, LF, LR, 0);
-		if (W <= 0.f)
+		else
 		{
-			OutFwd = LF;
-			OutRight = LR;
-			return;
+			MakeScreenBasis(N, Axis, LF, LR, 0);
+			if (W <= 0.f)
+			{
+				OutFwd = LF;
+				OutRight = LR;
+			}
+			else
+			{
+				OutFwd = FMath::Lerp(LF, EF, (double)W).GetSafeNormal();
+				OutRight = FMath::Lerp(LR, ER, (double)W).GetSafeNormal();
+				if (OutFwd.IsNearlyZero()) OutFwd = W >= 0.5f ? EF : LF;
+				if (OutRight.IsNearlyZero()) OutRight = W >= 0.5f ? ER : LR;
+			}
 		}
-		OutFwd = FMath::Lerp(LF, EF, (double)W).GetSafeNormal();
-		OutRight = FMath::Lerp(LR, ER, (double)W).GetSafeNormal();
-		if (OutFwd.IsNearlyZero()) OutFwd = W >= 0.5f ? EF : LF;
-		if (OutRight.IsNearlyZero()) OutRight = W >= 0.5f ? ER : LR;
 		return;
 	}
 	const FVector CamRightV = FVector::CrossProduct(CamUp, CamForward);
@@ -432,6 +489,24 @@ void UAntMovementComponent::MakeScreenBasis(const FVector& N, const FVector& Axi
 	OutRight = R.GetSafeNormal();
 }
 
+FString UAntMovementComponent::DescribeReading() const
+{
+	if (!Tuning.bExactScreenDir) return TEXT("old rule (bExactScreenDir off)");
+	FString Out;
+	const float W = ReadFit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), ReadFit);
+	if (W >= 1.f) Out = FString::Printf(TEXT("exact (fit %.2f)"), ReadFit);
+	else if (W <= 0.f) Out = ReadFit <= 0.f ? FString(TEXT("old rule (bark edge-on or seen through the wood)")) : FString::Printf(TEXT("old rule (fit %.2f, grazing view)"), ReadFit);
+	else Out = FString::Printf(TEXT("exact %d%% / old rule %d%% (fit %.2f)"), FMath::RoundToInt(W * 100.f), 100 - FMath::RoundToInt(W * 100.f), ReadFit);
+	return Out;
+}
+
+FString UAntMovementComponent::ReadingTag() const
+{
+	if (!Tuning.bExactScreenDir) return FString();
+	const float W = ReadFit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), ReadFit);
+	return W < 0.5f ? FString(TEXT(" (old rule)")) : FString();
+}
+
 void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FVector& Axis)
 {
 	if (State != EAntState::Walking)
@@ -439,6 +514,7 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		HeldFwd = HeldRight = FVector::ZeroVector;
 		SnapChoice = -1;
 		HeldIdle = 0.f;
+		ResetJunctionSteer();
 		return;
 	}
 	if (MoveInput.SizeSquared() <= 0.01)
@@ -449,7 +525,10 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 		{
 			HeldFwd = HeldRight = FVector::ZeroVector;
 			SnapChoice = -1;
+			ResetJunctionSteer();
 		}
+		JunctionWeightUsed = 0.f;
+		JunctionLastBranch = CurrentBranch;
 		return;
 	}
 	HeldIdle = 0.f;
@@ -461,14 +540,123 @@ void UAntMovementComponent::UpdateHeldInput(float Dt, const FVector& N, const FV
 	if (bNew)
 	{
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
+		HeldTag = ReadingTag();
 		SnapChoice = -1;
+		ResetJunctionSteer(); // a fresh reading: nothing to correct
+		JunctionLastBranch = CurrentBranch;
 	}
 	else if (Tuning.bHeldFollowsLook && bPlayerLooking)
 	{
 		// The player is turning the camera: the held direction follows their look (not the camera's own roll).
 		MakeScreenBasis(N, Axis, HeldFwd, HeldRight);
+		HeldTag = ReadingTag();
+		ResetJunctionSteer();
+		JunctionLastBranch = CurrentBranch;
+	}
+	else
+	{
+		SteerHeldAtJunction(Dt, N, Axis);
 	}
 	HeldStickDir = Dir;
+}
+
+int32 UAntMovementComponent::SteerJunctionChild(int32 A, int32 B) const
+{
+	if (!Tree.IsValid() || A == B) return INDEX_NONE;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	if (!Br.IsValidIndex(A) || !Br.IsValidIndex(B)) return INDEX_NONE;
+	const int32 Child = Br[B].Parent == A ? B : (Br[A].Parent == B ? A : INDEX_NONE);
+	if (Child == INDEX_NONE) return INDEX_NONE;
+	// Roots are left out: where they meet the trunk at the ground the ant is near home and the views are low and odd.
+	if (Br[A].Level < 0 || Br[B].Level < 0) return INDEX_NONE;
+	return Br[Child].SampleRadius.Num() > 0 && Br[Child].SampleRadius[0] >= Tuning.JunctionMinRadius ? Child : INDEX_NONE;
+}
+
+void UAntMovementComponent::SteerHeldAtJunction(float Dt, const FVector& N, const FVector& Axis)
+{
+	JunctionWeightUsed = 0.f;
+	const int32 Last = JunctionLastBranch;
+	JunctionLastBranch = CurrentBranch;
+	if (!Tuning.bJunctionSteer || HeldFwd.IsNearlyZero() || State != EAntState::Walking || !Tree.IsValid())
+	{
+		ResetJunctionSteer();
+		JunctionLastBranch = CurrentBranch;
+		return;
+	}
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	// A crossing between a branch and its parent or child starts the follow: the carried direction has just been bent
+	// through the junction's curve, and the screen reading says where the stick points now. Before the crossing nothing
+	// changes (the walks measured were right up to it).
+	const int32 Child = (Last != INDEX_NONE && CurrentBranch != Last) ? SteerJunctionChild(Last, CurrentBranch) : INDEX_NONE;
+	if (Child != INDEX_NONE)
+	{
+		const bool bSameJunction = Child == JunctionChild;
+		// The same junction again (back across its seam, a gust's push) neither restarts a running follow nor fires again
+		// before the ant has been away from it; another junction restarts the follow with its own reading.
+		if (!bSameJunction || (!bJunctionSpent && JunctionAfter <= 0.f))
+		{
+			const FTreeBranch& C = Br[Child];
+			JunctionChild = Child;
+			JunctionParent = C.Parent;
+			JunctionAnchor = Pos;
+			const float Base = C.SampleRadius.Num() > 0 ? C.SampleRadius[0] : 0.f;
+			JunctionRearm = FMath::Max3(C.FilletOuter, 3.f * Base, 150.f) + FMath::Max(Tuning.JunctionRearmCm, 0.f);
+			JunctionAfter = Tuning.JunctionAfterSeconds;
+			bJunctionSpent = true;
+		}
+	}
+	// Used up: re-armed for that junction once the ant is well away from where it fired.
+	if (bJunctionSpent && JunctionAfter <= 0.f && FVector::Dist(Pos, JunctionAnchor) > JunctionRearm)
+	{
+		bJunctionSpent = false;
+		JunctionChild = JunctionParent = INDEX_NONE;
+	}
+	if (JunctionAfter <= 0.f) return;
+	// The follow belongs to that junction's two branches: onto a third (a twig, the next limb) it stops.
+	if (CurrentBranch != JunctionChild && CurrentBranch != JunctionParent)
+	{
+		JunctionAfter = 0.f;
+		return;
+	}
+	// The last tick follows only for the time that was left.
+	const float Step = FMath::Min(Dt, JunctionAfter);
+	JunctionAfter -= Step;
+	// The live camera's reading of the stick, trusted as far as the bark is seen well (the exact mapping's fit); where it
+	// is not (edge-on, a rolled grazing view) the carried direction stays.
+	FVector F, R;
+	float Trust = 1.f;
+	if (Tuning.bExactScreenDir)
+	{
+		const float Fit = MakeExactScreenBasis(N, Axis, F, R, Tuning.bJunctionExactBehind);
+		Trust = Fit <= 0.f ? 0.f : FMath::SmoothStep(Tuning.ExactMinFit, FMath::Max(Tuning.ExactFullFit, Tuning.ExactMinFit + 0.001f), Fit);
+	}
+	else
+	{
+		MakeScreenBasis(N, Axis, F, R, 0);
+	}
+	if (Trust <= 0.f || F.IsNearlyZero() || R.IsNearlyZero()) return;
+	// Where the held stick points now, carried and as read; the basis turns as one rotation about the normal by the
+	// fraction of the angle between them, so its two axes keep their angle and never meet. A reading that is mirrored
+	// against the carried basis (seen through the wood) is not copied: only the held stick's direction converges, the
+	// carried handedness stays, so a diagonal never cancels or flips mid-turn.
+	const FVector HeldWish = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+	const FVector ReadWish = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
+	if (HeldWish.IsNearlyZero() || ReadWish.IsNearlyZero()) return;
+	const FVector A = ProjectOnPlane(HeldWish, N).GetSafeNormal(), B = ProjectOnPlane(ReadWish, N).GetSafeNormal();
+	if (A.IsNearlyZero() || B.IsNearlyZero()) return;
+	const double Angle = FMath::Atan2(FVector::DotProduct(FVector::CrossProduct(A, B), N), FVector::DotProduct(A, B));
+	if (Tuning.bJunctionGate)
+	{
+		// Only as far as the carried direction disagrees with the reading: one that is already right stays as it is.
+		Trust *= FMath::SmoothStep(Tuning.JunctionGateFromDeg, FMath::Max(Tuning.JunctionGateFullDeg, Tuning.JunctionGateFromDeg + 1.f), (float)FMath::RadiansToDegrees(FMath::Abs(Angle)));
+		if (Trust <= 0.f) return;
+	}
+	// Exponential in time with the trust inside the rate, so the share closed per second does not depend on the frame rate.
+	const double Alpha = 1.0 - FMath::Exp(-FMath::Max(Tuning.JunctionFollowRate, 0.f) * Trust * Step);
+	const FQuat Turn(N, Angle * Alpha);
+	HeldFwd = ProjectOnPlane(Turn.RotateVector(HeldFwd), N).GetSafeNormal();
+	HeldRight = ProjectOnPlane(Turn.RotateVector(HeldRight), N).GetSafeNormal();
+	JunctionWeightUsed = Trust;
 }
 
 int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, const FVector& Around, int32 Current) const
@@ -487,6 +675,34 @@ int32 UAntMovementComponent::ChooseSnap(const FVector& Dir, const FVector& A, co
 	}
 	if (Current >= 0 && Current < 4 && BestScore <= FVector::DotProduct(Dir, Cands[Current]) + Tuning.SnapStickiness) return Current;
 	return Best;
+}
+
+void UAntMovementComponent::GetWishDebug(FVector& OutHeld, FVector& OutFresh) const
+{
+	OutHeld = OutFresh = FVector::ZeroVector;
+	if (MoveInput.SizeSquared() <= 0.01) return;
+	if (!HeldFwd.IsNearlyZero()) OutHeld = (HeldFwd * MoveInput.Y + HeldRight * MoveInput.X).GetSafeNormal();
+	// The branch axis at the ant, as TickWalking finds it.
+	FVector Axis = FVector::ZeroVector;
+	if (Tree.IsValid() && Tree->GetSkeleton().Branches.IsValidIndex(CurrentBranch))
+	{
+		const FTreeBranch& B = Tree->GetSkeleton().Branches[CurrentBranch];
+		int32 Nearest = 0;
+		double Best = TNumericLimits<double>::Max();
+		for (int32 i = 0; i < B.Samples.Num(); ++i)
+		{
+			const double D2 = FVector::DistSquared(Pos, B.Samples[i]);
+			if (D2 < Best) { Best = D2; Nearest = i; }
+		}
+		if (B.Samples.Num() > 1)
+		{
+			const int32 Lo = FMath::Max(Nearest - 1, 0), Hi = FMath::Min(Nearest + 1, B.Samples.Num() - 1);
+			Axis = (B.Samples[Hi] - B.Samples[Lo]).GetSafeNormal();
+		}
+	}
+	FVector F, R;
+	MakeScreenBasis(SurfaceNormal, Axis, F, R);
+	OutFresh = (F * MoveInput.Y + R * MoveInput.X).GetSafeNormal();
 }
 
 FVector UAntMovementComponent::PreviewWish(const FVector2D& Input, const FVector& N, const FVector& Axis, float BranchBlend, float RadiusHere, float DistToEnd) const
@@ -561,7 +777,7 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 		if (BranchBlend >= 0.99f) { Rule = FString::Printf(TEXT("screen direction, branch: %s"), Snap); RuleColor = FColor::Orange; }
 		else if (BranchBlend > 0.01f) { Rule = FString::Printf(TEXT("screen direction, %d%% branch (%s)"), FMath::RoundToInt(BranchBlend * 100.f), Snap); RuleColor = FColor::Yellow; }
 		else { Rule = TEXT("screen direction, free"); }
-		if (Tuning.bExactScreenDir) Rule += TEXT(", exact (trial)");
+		if (Tuning.bExactScreenDir) Rule += TEXT(", exact mapping");
 	}
 	else if (bWantsMove && !bWheel && ThinBlend > 0.01f) { Rule = TEXT("thin-branch rules (gentle stick)"); RuleColor = FColor::Magenta; }
 	else if (BranchBlend >= 0.99f) { Rule = TEXT("steering wheel"); RuleColor = FColor::Orange; }
@@ -686,10 +902,16 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 	if (bWalking)
 	{
 		const FColor Dim(RuleColor.R / 2 + 40, RuleColor.G / 2 + 40, RuleColor.B / 2 + 40);
-		DrawPath(FwdPreview, RuleColor, 4.f, TEXT("W"));
-		DrawPath(PreviewWish(FVector2D(0.0, -1.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("S"));
-		DrawPath(PreviewWish(FVector2D(-1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("A"));
-		DrawPath(PreviewWish(FVector2D(1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, TEXT("D"));
+		// The labels say which reading the paths come from when it is not the exact mapping: the held one (taken at the
+		// press) while the stick is held, else what a press now would read; so in a fallback the W path and its label
+		// show where the ant will go and why.
+		FVector LiveF, LiveR;
+		MakeScreenBasis(N, Axis, LiveF, LiveR);
+		const FString Tag = (bScreen && !HeldFwd.IsNearlyZero()) ? HeldTag : (bScreen ? ReadingTag() : FString());
+		DrawPath(FwdPreview, RuleColor, 4.f, *(FString(TEXT("W")) + Tag));
+		DrawPath(PreviewWish(FVector2D(0.0, -1.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("S")) + Tag));
+		DrawPath(PreviewWish(FVector2D(-1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("A")) + Tag));
+		DrawPath(PreviewWish(FVector2D(1.0, 0.0), N, Axis, BranchBlend, RadiusHere, DistToEnd), Dim, 2.5f, *(FString(TEXT("D")) + Tag));
 		if (bWantsMove)
 		{
 			DrawPath(LastWish, FColor::White, 5.f, nullptr);
@@ -709,6 +931,13 @@ void UAntMovementComponent::UpdateInputViz(float Dt, const FVector& Axis, float 
 	if (bWalking) LogWindSpeed(SpeedLine, Level, RadiusHere, Axis);
 	LeafDebug::InputVizColor = RuleColor;
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("Input view (F3): %s"), *Rule));
+	if (bScreen)
+	{
+		FVector LiveF, LiveR;
+		MakeScreenBasis(N, Axis, LiveF, LiveR);
+		LeafDebug::InputVizLines.Add(FString::Printf(TEXT("a press now reads: %s%s"), *DescribeReading(),
+			HeldFwd.IsNearlyZero() ? TEXT("") : *FString::Printf(TEXT("   held since the press:%s"), HeldTag.IsEmpty() ? TEXT(" exact") : *HeldTag)));
+	}
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("branch %d (level %d), radius %.0f cm   branch rules %d%%   snapshot %s"),
 		CurrentBranch, Level, RadiusHere, FMath::RoundToInt(BranchBlend * 100.f), bScreen ? (HeldFwd.IsNearlyZero() ? TEXT("none (live camera)") : TEXT("held")) : TEXT("n/a")));
 	LeafDebug::InputVizLines.Add(FString::Printf(TEXT("stick (%.2f, %.2f)   camera turning %.0f deg/s   ControlStyle %d, snap on branches %s"),
@@ -1167,6 +1396,8 @@ void UAntMovementComponent::StartFollow(const TArray<FTrailPoint>& Points, int32
 	bRideRampActive = bPlayerRide && IsRideRampOn();
 	RideSpeedNow = Tuning.RideSpeed;
 	FollowBranch.Reset();
+	FollowForks.Reset();
+	++FollowSerial;
 	RideTime = 0.f;
 	RideDist = 0.0;
 	RideTop = 0.f;
@@ -1186,9 +1417,9 @@ void UAntMovementComponent::LogRideEnd(EAntState NewState)
 		: NewState == EAntState::Gripping ? TEXT("grip")
 		: NewState == EAntState::Falling ? TEXT("blown off")
 		: TEXT("state change");
-	UE_LOG(LogLeafline, Log, TEXT("%s: ride over (%s): %.1f m in %.1f s, average %.0f cm/s, top %.0f cm/s, ramp %s; eased for %d junctions, %d bends, %d end; %d snaps, %d projection fails, max lag %.0f cm"),
+	UE_LOG(LogLeafline, Log, TEXT("%s: ride over (%s): %.1f m in %.1f s, average %.0f cm/s, top %.0f cm/s, ramp %s; eased for %d junctions, %d forks, %d bends, %d end; %d snaps, %d projection fails, max lag %.0f cm"),
 		*GetOwner()->GetName(), Why, RideDist / 100.0, RideTime, RideTime > 0.f ? RideDist / RideTime : 0.0, RideTop,
-		bRideRampActive ? TEXT("on") : TEXT("off"), RideEases[1], RideEases[2], RideEases[3], FollowSnaps - RideSnaps0,
+		bRideRampActive ? TEXT("on") : TEXT("off"), RideEases[1], RideEases[4], RideEases[2], RideEases[3], FollowSnaps - RideSnaps0,
 		ProjFailCount - RideFails0, RideMaxLag);
 	bPlayerRide = false;
 	bRideRampActive = false;
@@ -1218,17 +1449,24 @@ double UAntMovementComponent::RideDistToSlow(double Window, int32& OutKind, int3
 		}
 		return FollowBranch[i];
 	};
-	// A chord of about 30 cm from point k (Step -1 or +1 along the array), for the bend test.
+	// A chord of about 30 cm from point k (Step -1 or +1 along the array), for the bend test. It stops before a step
+	// more than three times longer than what it has so far, so a short dogleg between two long straight steps (short
+	// routes) is measured on its own instead of being smoothed away.
 	auto Chord = [&](int32 k, int32 Step)
 	{
 		int32 j = k;
+		double Acc = 0.0;
 		for (int32 n = 0; n < 12 && FollowPoints.IsValidIndex(j + Step); ++n)
 		{
+			const double Seg = FVector::Dist(FollowPoints[j].Pos, FollowPoints[j + Step].Pos);
+			if (Acc >= 5.0 && Seg > 3.0 * Acc) break;
 			j += Step;
-			if (FVector::DistSquared(FollowPoints[j].Pos, FollowPoints[k].Pos) >= 30.0 * 30.0) break;
+			Acc += Seg;
+			if (Acc >= 30.0) break;
 		}
 		return FollowPoints[j].Pos - FollowPoints[k].Pos;
 	};
+	const bool bForks = Tuning.bRideEaseForks && FollowForks.Num() == Num;
 	const bool bBends = Tuning.RideBendDeg < 179.f;
 	const double CosBend = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(Tuning.RideBendDeg, 1.f, 179.f)));
 	// The ant is FollowFrac along the segment from FollowIndex to First: measure from there.
@@ -1241,6 +1479,7 @@ double UAntMovementComponent::RideDistToSlow(double Window, int32& OutKind, int3
 		const int32 B = BranchAt(k);
 		if (B != Prev) { OutKind = 1; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		Prev = B;
+		if (bForks && FollowForks[k]) { OutKind = 4; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		if (!FollowPoints.IsValidIndex(k + FollowDir)) { OutKind = 3; OutIndex = k; return FMath::Max(Dist, 0.0); }
 		if (bBends)
 		{
@@ -1318,12 +1557,21 @@ void UAntMovementComponent::TickFollow(float Dt)
 	if (State == EAntState::Riding && bRideRampActive) Speed = UpdateRideRamp(Dt);
 	// A ramped ride is substepped like walking (MaxSubstep), so the faster straight steps toward the point followed
 	// never cut across thin wood. Without the ramp a ride steps once a frame, as before.
+	// A ramped ride takes steps no longer than RideStepLimit (half the branch radius, at most MaxSubstep), half as many
+	// again as its speed needs so a lagging ant can catch up within that limit: even a 100 ms frame at the top speed
+	// (Step clamps frames there) moves at most 2 cm a step on a 4 cm twig, never across it.
 	const FVector RideFrom = Pos;
-	const int32 Steps = bRideRampActive ? FMath::Clamp(FMath::CeilToInt(Speed * Dt / FMath::Max(Tuning.MaxSubstep, 1.f)), 1, 8) : 1;
+	int32 Steps = 1;
+	double MaxMove = -1.0;
+	if (bRideRampActive)
+	{
+		MaxMove = RideStepLimit();
+		Steps = FMath::Clamp(FMath::CeilToInt(1.5 * Speed * Dt / MaxMove), 1, 64);
+	}
 	const bool bWasPlayerRide = bPlayerRide;
 	for (int32 s = 0; s < Steps && (State == EAntState::Riding || State == EAntState::Returning); ++s)
 	{
-		TickFollowStep(Dt / Steps, Speed);
+		TickFollowStep(Dt / Steps, Speed, MaxMove);
 	}
 	if (bWasPlayerRide)
 	{
@@ -1334,9 +1582,42 @@ void UAntMovementComponent::TickFollow(float Dt)
 	}
 }
 
-void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
+double UAntMovementComponent::RideStepLimit() const
+{
+	double R = 1.0e6;
+	if (Tree.IsValid())
+	{
+		const TArray<FTreeBranch>& Branches = Tree->GetSkeleton().Branches;
+		auto RadiusNear = [&Branches](int32 B, const FVector& P)
+		{
+			const FTreeBranch& Br = Branches[B];
+			double Best = TNumericLimits<double>::Max();
+			float Radius = 1.0e6f;
+			for (int32 i = 0; i < Br.Samples.Num(); ++i)
+			{
+				const double D2 = FVector::DistSquared(P, Br.Samples[i]);
+				if (D2 < Best) { Best = D2; Radius = Br.SampleRadius[i]; }
+			}
+			return (double)Radius;
+		};
+		if (Branches.IsValidIndex(CurrentBranch)) R = RadiusNear(CurrentBranch, Pos);
+		// A little ahead on the trail (the look-ahead has looked its branch up): onto a thinner twig.
+		const int32 Ahead = FollowIndex + 3 * FollowDir;
+		if (FollowBranch.IsValidIndex(Ahead) && Branches.IsValidIndex(FollowBranch[Ahead]))
+		{
+			R = FMath::Min(R, RadiusNear(FollowBranch[Ahead], FollowPoints[Ahead].Pos));
+		}
+	}
+	return FMath::Clamp(0.5 * R, 2.0, (double)FMath::Max(Tuning.MaxSubstep, 2.f));
+}
+
+void UAntMovementComponent::TickFollowStep(float Dt, float Speed, double MaxMove)
 {
 	const FTreeField* F = GetField();
+	// Where this step starts: on the bark (projected by the last step). A ramped ride falls back here, never to a point
+	// nobody projected.
+	const FVector LastGood = Pos;
+	const bool bChecked = MaxMove >= 0.0;
 	// The point being followed waits for an ant that falls behind (a concave corner where the ground meets the trunk,
 	// a sharp turn), so the straight step toward it never cuts through wood and pins the ant there. The wait is
 	// bounded so a stuck ant still gets on, and a follow only finishes once the ant has reached the end.
@@ -1361,10 +1642,16 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 		// is on the bark. A small jump, rare, and it keeps every follower on its route.
 		if (FollowLag > 30.0 && FollowWait > 1.f)
 		{
-			Pos = Cur;
-			FollowLag = 0.0;
-			FollowWait = 0.f;
-			++FollowSnaps;
+			// A ramped ride snaps only onto a point projected onto the bark (a short route's straight step can run through
+			// wood); if that fails it keeps waiting, and the point moves on after 2 s as before.
+			FVector SnapPos = Cur, SnapN;
+			if (!bChecked || F->Project(SnapPos, SnapN, Tuning.RideHeight))
+			{
+				Pos = bChecked ? SnapPos : Cur;
+				FollowLag = 0.0;
+				FollowWait = 0.f;
+				++FollowSnaps;
+			}
 		}
 		const bool bAtEnd = !FollowPoints.IsValidIndex(NextIdx);
 		FollowWait = (FollowLag > 30.0 || bAtEnd) ? FollowWait + Dt : 0.f;
@@ -1397,7 +1684,7 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 
 	// Ease onto the path (riding starts up to RideReach away), then track it.
 	const FVector Start = Pos;
-	Pos = MoveTowards(Pos, Target, Speed * 2.0 * Dt + 1.0);
+	Pos = MoveTowards(Pos, Target, bChecked ? FMath::Min(Speed * 2.0 * Dt + 1.0, MaxMove) : Speed * 2.0 * Dt + 1.0);
 	const FVector Tried = Pos;
 	FVector N;
 	double Err = 0.0;
@@ -1405,8 +1692,37 @@ void UAntMovementComponent::TickFollowStep(float Dt, float Speed)
 	if (!bProjOk)
 	{
 		++ProjFailCount;
-		Pos = Start;
+		Pos = bChecked ? LastGood : Start;
 		N = SurfaceNormal;
+	}
+	if (GFollowDiagOn && Tree.IsValid() && bProjOk)
+	{
+		// The soak's checks: on the route point's branch (away from junctions), and no step longer than the step allows.
+		int32 Here = INDEX_NONE, There = INDEX_NONE;
+		F->Distance(Pos, &Here);
+		F->Distance(Target, &There);
+		const bool bWrong = !FollowNearJunction(Tree->GetSkeleton(), F->GroundZ, Here, There, Pos);
+		bool& bWasWrong = GFollowWrongBranch.FindOrAdd(this);
+		if (bWrong && !bWasWrong)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag wrong branch: %s (%s) stands on branch %d, the route point it follows is on branch %d, away from a junction, at %s (target %s, lag %.1f cm, point %d of %d)"),
+				*GetOwner()->GetName(), *UEnum::GetValueAsString(State), Here, There, *Pos.ToCompactString(), *Target.ToCompactString(), FollowLag,
+				FollowIndex, FollowPoints.Num());
+		}
+		bWasWrong = bWrong;
+		// Through the wood: one step farther than it allows AND the bark under the ant now faces the other way (it was put
+		// on the far side of what it stood on). A longer step without that is the projection out of a junction's crease.
+		const double Moved = FVector::Dist(Start, Pos);
+		const double Allowed = (bChecked ? FMath::Min(Speed * 2.0 * Dt + 1.0, MaxMove) : Speed * 2.0 * Dt + 1.0) + 2.0;
+		const double Turn = FVector::DotProduct(SurfaceNormal.GetSafeNormal(), N.GetSafeNormal());
+		if (Moved > Allowed && Turn < 0.0)
+		{
+			int32 FromBr = INDEX_NONE;
+			F->Distance(Start, &FromBr);
+			UE_LOG(LogLeafline, Warning, TEXT("FollowDiag jump through the wood: %s (%s) moved %.1f cm in one step (the step allows %.1f) and the bark under it turned %.0f degrees, branch %d to %d, at %s"),
+				*GetOwner()->GetName(), *UEnum::GetValueAsString(State), Moved, Allowed, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Turn, -1.0, 1.0))),
+				FromBr, Here, *Pos.ToCompactString());
+		}
 	}
 	if (FollowDiagDue(this, Pos, Dt))
 	{
@@ -1651,7 +1967,24 @@ void UAntMovementComponent::ApplyTransform()
 	ShownPos = Pos;
 	ShownUp = Up;
 	FVector P = Pos, N = SurfaceNormal;
-	const bool bLift = State != EAntState::Falling && Tree.IsValid() && Tree->LiftOntoSkirts(P, N, Tuning.RideHeight);
+	bool bLift = State != EAntState::Falling && Tree.IsValid() && Tree->LiftOntoSkirts(P, N, Tuning.RideHeight);
+	// Game Off N2: recruits and scouts walking home go round a puffball (display only, like the lift; World/PuffballAvoid.h).
+	FQuat Turn = FQuat::Identity;
+	const AAntPawn* AntOwner = Cast<AAntPawn>(Owner);
+	FVector RoundOffset;
+	float RoundYaw = 0.f;
+	if (State != EAntState::Falling && AntOwner && (AntOwner->IsRecruit() || State == EAntState::Returning) && Tree.IsValid()
+		&& LeafPuffballs::WalkRound(GetWorld(), this, P, Forward, N, RoundOffset, RoundYaw))
+	{
+		FVector RP = P + RoundOffset, RN = N;
+		if (Tree->GetVisualField().Project(RP, RN, Tuning.RideHeight))
+		{
+			P = RP;
+			N = RN;
+			Turn = FQuat(N, RoundYaw);
+			bLift = true;
+		}
+	}
 	USceneComponent* Shown = ShownComponent.Get();
 	if (bLift)
 	{
@@ -1661,7 +1994,7 @@ void UAntMovementComponent::ApplyTransform()
 		if (Shown)
 		{
 			const FQuat Inv = Q.Inverse();
-			Shown->SetRelativeLocationAndRotation(Inv.RotateVector(P - Pos), Inv * Tilt * Q);
+			Shown->SetRelativeLocationAndRotation(Inv.RotateVector(P - Pos), Inv * Turn * Tilt * Q);
 		}
 	}
 	else if (bShownLifted && Shown)

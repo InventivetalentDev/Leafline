@@ -18,6 +18,7 @@ class ADayDirector;
 class ULeaflineAudioLoop;
 class ALineSystem;
 class FLeafSet;
+class FTreeField;
 
 /** Where a worker's last piece came from: a line is built from here, not from where send-home was pressed. */
 struct FAntCutRecord
@@ -135,7 +136,8 @@ struct FAntIdleTuning
 enum class EBlowOffCause : uint8
 {
 	Wind,
-	Bird // the bird's wing gust (World/BirdSystem.*)
+	Bird, // the bird's wing gust (World/BirdSystem.*)
+	Flies // pestered by a swarm (World/FlySystem.*): the piece drops, the ant does not fall and walks on home
 };
 
 /** A worker ant. The same class is used for the controlled ant and unattended ones. */
@@ -205,6 +207,17 @@ public:
 	void SetWorker(int32 Index, int32 Path);
 	int32 GetWorkerIndex() const { return WorkerIndex; }
 	int32 GetPathIndex() const { return PathIndex; }
+	/** The trail recording rule (UpdateRecording, Leaf.TestCircle): a new point at P (bark normal N) when it is Spacing from
+	 *  the last point, or, with bTurns, when the bark has turned more than TurnDegrees since the last point and P is at
+	 *  least 1 cm from it (FDayTuning::bRecordTurns). */
+	static bool ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
+		bool bTurns, float TurnDegrees);
+	/** Recording by turn's step check (UpdateRecording, Leaf.TestCircle): appends the points to record for the step from
+	 *  LastPos to P, P last. Where the straight step comes within 0.25 cm of the wood (or enters it), its middle projected
+	 *  onto the walking field (Height above the wood) goes in first, and the same for each half, up to 8 pieces: the
+	 *  recording samples once a frame, so in a long frame (or a fast ride) an ant circling a thin twig moves round it
+	 *  between two samples, and the straight step between them passes through the twig. */
+	static void AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out);
 
 	/** Held buttons, fed by the controller every frame while possessed. */
 	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld);
@@ -236,9 +249,12 @@ public:
 	 * on the trail home and the walks to the leaves its line would work (World/RouteRisk.h). Works with the switch off too
 	 * (AutoPlay's routecut); bQuantised for the arc's colour steps (hundredths, cached a second).
 	 */
-	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false) const;
-	/** The judgement made at this scout's last cut (null if none: the switch was off, or a recruit). */
+	RouteRisk::FJudgement JudgeRoute(int32 Leaf, float Size01, bool bQuantised = false, bool bCutLeafBitten = false) const;
+	/** The arc's judgement at this scout's last cut, made just before the bite (null if none: the switch was off, or a recruit). */
 	const RouteRisk::FJudgement* GetCutJudgement() const { return CutJudgement.bValid ? &CutJudgement : nullptr; }
+	/** The line's judgement of that cut, made just after it on the walk ALineSystem::AddLine builds from (short routes add
+	 *  the cut spot to the walk); the line keeps its maximum (the monitor). Null if none. */
+	const RouteRisk::FJudgement* GetLineJudgement() const { return LineJudgement.bValid ? &LineJudgement : nullptr; }
 	/** True while R1 is on (Leaf.Tune cut bRouteRisk). */
 	bool IsRouteRiskOn() const;
 	/** R1's monitor (recruits): the highest exposure the cut arc judged for this ant's line (-1: none) and the line's number.
@@ -276,14 +292,21 @@ public:
 	void DepositAndVanish(const FVector& Entrance);
 	bool IsVanishing() const { return VanishTime >= 0.f; }
 
-	/** Wind (or the bird's wing gust) knocked the ant off: it drops its fragment, falls and walks home. */
+	/** Wind (or the bird's wing gust) knocked the ant off: it drops its fragment, falls and walks home. With the cause
+	 *  Flies the ant only lets its piece go and walks on home empty (same callbacks: the roster, the line's counts). */
 	void BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause = EBlowOffCause::Wind);
+	/** Guards (World/FlySystem.*, tier 2): the piece carried now has a tiny guard ant on it and passes a swarm untouched. */
+	bool IsPieceGuarded() const { return bPieceGuarded && IsCarrying(); }
+	void SetPieceGuarded(bool bGuarded);
 	/** Bait (the bird, tier 2): the piece is put down where the ant stands and the ant is as before its cut (no line). */
 	void DropCarried();
 	bool IsGripping() const;
 	/** Shift to any ant (FDayTuning::bShiftWalksOn): a scout walking home that the player watches grips where it stands
 	 *  while the grip is held, keeping its route; let go, it walks on home along it. */
 	void PauseReturnForGrip();
+	/** Debug (AutoPlay holdgrip50): hold or let go of grip now, from a fixed step, instead of on the next player tick. The
+	 *  controller's held input takes over on its next tick. Only for the controlled ant. */
+	void DebugGripNow(bool bOn);
 	bool IsGripPausedReturn() const { return bGripPausedReturn; }
 	/** Taken over while so held: the grip is the player's from now on (letting go leaves it standing). */
 	void EndReturnPause() { bGripPausedReturn = false; }
@@ -316,6 +339,8 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "Ant")
 	TObjectPtr<UProceduralMeshComponent> FragmentMesh;
+	/** Guards (N3 tier 2): the ant mesh at a third size standing on the carried piece (made on first use). */
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GuardMesh;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> FragmentMID;
@@ -343,6 +368,9 @@ private:
 	float MandiblesLevel01() const;
 	void UpdateRiding(float Dt);
 	void UpdateRecording();
+	/** Adds a recorded point at P to this worker's trail; with StepField (recording by turn), the step from the last point
+	 *  in pieces that stay off the wood (AppendSteppedPoints). */
+	void LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVector& N, const FTreeField* StepField);
 	void UpdateGrip();
 	void UpdateWind(float Dt);
 	/** P3: the wind's drift on the controlled ant while it walks empty (FWindTuning::bEmptyPush), handed to the movement
@@ -373,9 +401,15 @@ private:
 	int32 WorkerIndex = INDEX_NONE;
 	int32 PathIndex = INDEX_NONE;
 	FVector LastRecordPos = FVector::ZeroVector;
+	FVector LastRecordNormal = FVector::UpVector;
 	/** Trail points this scout laid during the current ride (-1: not riding) and their length, logged when the ride ends. */
 	int32 RideLaid = -1;
 	double RideLaidLength = 0.0;
+	/** A ramped ride lays its trail along the ridden one: how far along it (index, fraction) the laying has got. */
+	int32 RideRecIndex = 0;
+	double RideRecFrac = 0.0;
+	bool bRideRecOn = false;
+	int32 RideRecSerial = -1;
 	bool bCutHeld = false;
 	bool bPrevCutHeld = false;
 	bool bFollowHeld = false;
@@ -405,6 +439,7 @@ private:
 	FAntCutRecord LastCut;
 	/** R1: the judgement at the last cut, the cut's cache (leaf walks, judgements by size) and whether the trail is tinted. */
 	RouteRisk::FJudgement CutJudgement;
+	RouteRisk::FJudgement LineJudgement;
 	mutable RouteRisk::FCutCache RouteCache;
 	bool bRouteTinted = false;
 	float RouteJudgedMax = -1.f;
@@ -414,6 +449,10 @@ private:
 	void UpdateRouteTint();
 	FCutFlash CutFlash;
 	bool bRecruit = false;
+	/** Guards (tier 2): the carried piece is guarded (cleared with the piece). */
+	bool bPieceGuarded = false;
+	/** Flies: the ant shakes its head as it lets its piece go (seconds since, < 0 none; visual only). */
+	float FliesShakeTime = -1.f;
 	bool bSimDriven = false;
 	bool bAutoCut = false;
 	float AutoCutCleanRoll = 1.f;

@@ -17,6 +17,7 @@
 #include "Tree/TreeSkeleton.h"
 #include "World/DayDirector.h"
 #include "World/WindSystem.h"
+#include "World/BirdSystem.h"
 
 namespace
 {
@@ -406,7 +407,7 @@ namespace
 	 * past the bough it needs, back 70 cm round the limb. Every return but the loop's runs farther than 35 cm from the
 	 * way out, so only short routes cut them. OutParts: metres added by each (loop, round, past, out).
 	 */
-	bool BuildWanderWalk(const ATreeActor* Tree, const TArray<FTrailPoint>& W, int32 Leaf, TArray<FTrailPoint>& Out, FVector4& OutParts)
+	bool BuildWanderWalk(const ATreeActor* Tree, const TArray<FTrailPoint>& W, int32 Leaf, TArray<FTrailPoint>& Out, FVector4& OutParts, int32 Laps = 1)
 	{
 		const FTreeField& F = Tree->GetField();
 		const FTreeSkeleton& S = Tree->GetSkeleton();
@@ -490,7 +491,7 @@ namespace
 			TreeSkeleton::SampleAt(Trunk, Sa / FMath::Max(Trunk.Length(), 1.f), nullptr, &Up);
 			Up = (Up - N * FVector::DotProduct(Up, N)).GetSafeNormal();
 			const FVector Side = FVector::CrossProduct(N, Up).GetSafeNormal();
-			for (int32 k = 1; k <= 24; ++k)
+			for (int32 k = 1; k <= 24 * Laps; ++k)
 			{
 				const double T = 2.0 * PI * k / 24.0;
 				Guides.Add(Project(P + N * 30.0 + Side * 250.0 * (1.0 - FMath::Cos(T)) + Up * 250.0 * FMath::Sin(T)));
@@ -509,8 +510,12 @@ namespace
 			Round(Trunk, Sb, Ref, 0.f, &R);
 			const float ThetaMax = FMath::Min(1000.f / FMath::Max(R, 50.f), 0.5f * PI);
 			const int32 Steps = FMath::Max(4, FMath::CeilToInt(ThetaMax * R / 40.f));
-			for (int32 k = 1; k <= Steps; ++k) Guides.Add(Project(Round(Trunk, Sb, Ref, ThetaMax * k / Steps)));
-			for (int32 k = Steps; k >= 0; --k) Guides.Add(Project(Round(Trunk, Sb + 80.f, Ref, ThetaMax * k / Steps)));
+			for (int32 Lap = 0; Lap < Laps; ++Lap)
+			{
+				if (Lap > 0) for (int32 k = 1; k <= 2; ++k) Guides.Add(Project(Round(Trunk, Sb + 80.f - 40.f * k, Ref, 0.f))); // down again
+				for (int32 k = 1; k <= Steps; ++k) Guides.Add(Project(Round(Trunk, Sb, Ref, ThetaMax * k / Steps)));
+				for (int32 k = Steps; k >= 0; --k) Guides.Add(Project(Round(Trunk, Sb + 80.f, Ref, ThetaMax * k / Steps)));
+			}
 			int32 Resume = INDEX_NONE;
 			for (int32 i = B + 1; i < TEnd - 20; ++i) if (FVector::Dist(W[i].Pos, Guides.Last()) < 15.0) { Resume = i; break; }
 			if (Resume == INDEX_NONE) Resume = After(B, B + 1, 80.0);
@@ -526,9 +531,13 @@ namespace
 			float R = 0.f;
 			Round(Trunk, St, Ref, 0.f, &R);
 			const float Off = 70.f / FMath::Max(R + 30.f, 50.f);
-			for (int32 k = 1; k <= 18; ++k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, 0.f)));
-			for (int32 k = 1; k <= 3; ++k) Guides.Add(Project(Round(Trunk, St + 700.f, Ref, Off * k / 3.f)));
-			for (int32 k = 17; k >= 2; --k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, Off)));
+			for (int32 Lap = 0; Lap < Laps; ++Lap)
+			{
+				if (Lap > 0) Guides.Add(Project(Round(Trunk, St + 700.f * 2.f / 18.f, Ref, 0.f))); // across again
+				for (int32 k = Lap > 0 ? 3 : 1; k <= 18; ++k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, 0.f)));
+				for (int32 k = 1; k <= 3; ++k) Guides.Add(Project(Round(Trunk, St + 700.f, Ref, Off * k / 3.f)));
+				for (int32 k = 17; k >= 2; --k) Guides.Add(Project(Round(Trunk, St + 700.f * k / 18.f, Ref, Off)));
+			}
 			const int32 Resume = After(TEnd, Idx1, 70.0);
 			OutParts.Z = Len(Guides, Mark) / 100.0;
 			Next = Resume != INDEX_NONE ? Resume : Idx1;
@@ -547,8 +556,12 @@ namespace
 				TreeSkeleton::SampleAt(Limb, Sl / FMath::Max(Limb.Length(), 1.f), &R, &Tan);
 				const FVector Top = FVector::UpVector - Tan.GetSafeNormal() * FVector::DotProduct(FVector::UpVector, Tan.GetSafeNormal());
 				const float Off = FMath::Min(70.f / FMath::Max(R + 30.f, 30.f), 1.f);
-				for (int32 k = 1; k <= 14; ++k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, 0.f)));
-				for (int32 k = 14; k >= 1; --k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, Off)));
+				for (int32 Lap = 0; Lap < Laps; ++Lap)
+				{
+					if (Lap > 0) Guides.Add(Project(Round(Limb, Sl + 400.f / 14.f, Top, 0.f))); // across again
+					for (int32 k = Lap > 0 ? 2 : 1; k <= 14; ++k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, 0.f)));
+					for (int32 k = 14; k >= 1; --k) Guides.Add(Project(Round(Limb, Sl + 400.f * k / 14.f, Top, Off)));
+				}
 				const int32 Resume = After(L, Idx2, 70.0);
 				OutParts.W = Len(Guides, Mark) / 100.0;
 				Next = Resume != INDEX_NONE ? Resume : Idx2;
@@ -570,6 +583,50 @@ namespace
 			for (int32 k = 1; k <= Steps; ++k) Emit(Project(FMath::Lerp(PA, PB, double(k) / Steps)));
 		}
 		return Out.Num() > W.Num();
+	}
+
+	/** Leaf.TestWander's check of a line route: every segment touching a point not on the scout's walk (a laid point),
+	 *  sampled every 1 cm: no sample inside the wood or more than 3.5 cm off it (the walk's own points may sit at their own
+	 *  height), and the nearest branch only ever passes to the same branch, its parent or a child (or ground and trunk). */
+	void TestRouteSegments(const ATreeActor* Tree, const TArray<FTrailPoint>& Walk, const TArray<FTrailPoint>& Route,
+		int32& OutLaid, int32& OutSegs, int32& OutWood, int32& OutAir, int32& OutGap)
+	{
+		const FTreeField& F = Tree->GetField();
+		const FTreeSkeleton& Sk = Tree->GetSkeleton();
+		TSet<FIntVector> OnWalk;
+		auto Key = [](const FVector& P) { return FIntVector(FMath::RoundToInt(P.X * 10.0), FMath::RoundToInt(P.Y * 10.0), FMath::RoundToInt(P.Z * 10.0)); };
+		for (const FTrailPoint& P : Walk) OnWalk.Add(Key(P.Pos));
+		TArray<uint8> Laid;
+		for (int32 i = 0; i < Route.Num(); ++i)
+		{
+			Laid.Add(i > 0 && i + 1 < Route.Num() && !OnWalk.Contains(Key(Route[i].Pos)) ? 1 : 0);
+			OutLaid += Laid.Last();
+		}
+		for (int32 i = 1; i < Route.Num(); ++i)
+		{
+			if (!Laid[i - 1] && !Laid[i]) continue;
+			++OutSegs;
+			const FVector P0 = Route[i - 1].Pos, P1 = Route[i].Pos;
+			int32 Branch = INDEX_NONE;
+			const double D0 = F.Distance(P0, &Branch);
+			const double D1 = F.Distance(P1);
+			const double Low = FMath::Min(0.25, FMath::Min(D0, D1) - 0.25), High = FMath::Max(3.5, FMath::Max(D0, D1) + 2.0);
+			const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(P0, P1)));
+			bool bWood = false, bAir = false, bGap = false;
+			for (int32 j = 1; j <= N; ++j)
+			{
+				int32 Here = INDEX_NONE;
+				const FVector X = FMath::Lerp(P0, P1, double(j) / N);
+				const double Dj = F.Distance(X, &Here);
+				bWood |= Dj < Low;
+				bAir |= Dj > High;
+				bGap |= !ATrailNetwork::BranchesJoined(Sk, F.GroundZ, Branch, Here, X);
+				Branch = Here;
+			}
+			OutWood += bWood ? 1 : 0;
+			OutAir += bAir ? 1 : 0;
+			OutGap += bGap ? 1 : 0;
+		}
 	}
 
 	double WalkLength(const TArray<FTrailPoint>& Pts)
@@ -700,12 +757,13 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTestWander(
 		TEXT("Leaf.TestWander"),
-		TEXT("Leaf.TestWander [metres] [size] [seed]: short routes test. The next scout lays a wandering walk (a loop, a trip round the trunk, past the limb and back, out along the limb and back) to a leaf whose direct walk is about that long (default 45 m), cuts it and is sent home: the line's log line gives its route walked, loops-only and short."),
+		TEXT("Leaf.TestWander [metres] [size] [seed] [laps]: short routes test. The next scout lays a wandering walk (a loop, a trip round the trunk, past the limb and back, out along the limb and back, each laps times at the same place) to a leaf whose direct walk is about that long (default 45 m), cuts it and is sent home. Logs the walk, the loops-only route, the line's short route and a check of every laid segment of it."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			const float Target = (Args.Num() > 0 ? FCString::Atof(*Args[0]) : 45.f) * 100.f;
 			const float Size = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.5f;
 			const int32 Seed = Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 7;
+			const int32 Laps = Args.Num() > 3 ? FMath::Clamp(FCString::Atoi(*Args[3]), 1, 10) : 1;
 			ADayDirector* D = ADayDirector::Get(World);
 			ATreeActor* Tree = ATreeActor::Get(World);
 			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
@@ -756,7 +814,7 @@ namespace
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: %d candidate leaves, %d tried, %d walks built; nearest %.0f m off the target"), Ranked.Num(), Tried, Walked, BestErr / 100.0);
 			TArray<FTrailPoint> Wander;
 			FVector4 Parts;
-			if (!BuildWanderWalk(Tree, Direct, Best, Wander, Parts))
+			if (!BuildWanderWalk(Tree, Direct, Best, Wander, Parts, Laps))
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: could not add wandering to the walk to leaf %d"), Best);
 				return;
@@ -769,16 +827,608 @@ namespace
 			}
 			for (const FTrailPoint& P : Wander) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
 			Ant->GetAntMovement()->TeleportTo(Wander.Last().Pos, Wander.Last().Pos - Wander[Wander.Num() - 2].Pos);
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: worker %d to leaf %d (%.1f m up, %.1f m from the nest in a straight line): direct walk %.1f m, wandering walk %.1f m (loop %.1f, round the trunk %.1f, past the limb %.1f, out along the limb %.1f m), %d points"),
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: worker %d to leaf %d (%.1f m up, %.1f m from the nest in a straight line): direct walk %.1f m, wandering walk %.1f m (%d laps: loop %.1f, round the trunk %.1f, past the limb %.1f, out along the limb %.1f m), %d points"),
 				Ant->GetWorkerIndex(), Best, (Leaves.Get(Best).Base.Z - NestLoc.Z) / 100.0, FVector::Dist(Leaves.Get(Best).Base, NestLoc) / 100.0,
-				WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0,
+				WalkLength(Direct) / 100.0, WalkLength(Wander) / 100.0, Laps,
 				Parts.X, Parts.Y, Parts.Z, Parts.W, Wander.Num());
 			if (!Ant->DebugCutLeaf(Best, Size))
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestWander: could not cut leaf %d"), Best);
 				return;
 			}
+			const FAntCutRecord Cut = Ant->GetLastCut();
+			const int32 WalkPath = Ant->GetPathIndex();
+			const double T0 = FPlatformTime::Seconds();
 			D->SendHome(Ant);
+			const double SendMs = (FPlatformTime::Seconds() - T0) * 1000.0;
+			// For comparison (not on the send-home path any more): the loops-only route the switch-off rule would give.
+			TArray<FTrailPoint> LoopsOnly;
+			D->GetTrails()->BuildReturnRoute(Cut.Pos, Cut.Normal, WalkPath, 100.f,
+				[Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); }, LoopsOnly);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: send home took %.1f ms; loops-only route %.1f m"), SendMs, WalkLength(LoopsOnly) / 100.0);
+			// Check the line's route: every segment that touches a laid point (one not on the scout's walk), every 1 cm.
+			const ALineSystem* LS = ALineSystem::Get(World);
+			if (LS && LS->GetLines().Num() > 0 && LS->GetLines().Last().Worker == Ant->GetWorkerIndex())
+			{
+				const TArray<FTrailPoint>& Route = LS->GetLines().Last().Route;
+				int32 Laid = 0, Segs = 0, Wood = 0, Air = 0, Gap = 0;
+				TestRouteSegments(Tree, D->GetTrails()->GetPoints(WalkPath), Route, Laid, Segs, Wood, Air, Gap);
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestWander: line route check: %d points laid off the walk, %d segments touching them checked every 1 cm: %d into the wood, %d off the bark, %d across unjoined branches"),
+					Laid, Segs, Wood, Air, Gap);
+			}
+		}));
+
+	// --- Short routes: scripted checks of the strict shortcut test on made-up branches (Leaf.ShortcutCheck) ---
+
+	/** A straight branch for a made-up skeleton: samples every 10 cm from From to To, one radius. */
+	FTreeBranch MakeBranch(const FVector& From, const FVector& To, float Radius, int32 Level, int32 Parent, float ParentT)
+	{
+		FTreeBranch B;
+		const double Len = FVector::Dist(From, To);
+		const int32 N = FMath::Max(2, FMath::CeilToInt(Len / 10.0));
+		for (int32 i = 0; i <= N; ++i)
+		{
+			B.Samples.Add(FMath::Lerp(From, To, double(i) / N));
+			B.SampleRadius.Add(Radius);
+			B.SampleDist.Add(float(Len * i / N));
+			B.Bounds += B.Samples.Last();
+		}
+		B.Bounds = B.Bounds.ExpandBy(Radius + 1.0);
+		B.Level = Level;
+		B.Parent = Parent;
+		B.ParentT = ParentT;
+		B.BlendK = FMath::Min(0.3f * Radius, 30.f);
+		return B;
+	}
+
+	struct FShortcutCase
+	{
+		const TCHAR* Name;
+		FTrailPoint A, B;
+		bool bExpectOk;
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs CmdShortcutCheck(
+		TEXT("Leaf.ShortcutCheck"),
+		TEXT("Leaf.ShortcutCheck: short routes' strict shortcut test (ATrailNetwork::CheckShortcut) on made-up branches 50 m up: two 14 cm twigs side by side with a 6 cm and a 2 cm gap, a thin twig tip grazing the step over a bough (child of the bough, and unrelated), a twig running alongside its parent bough 4 cm off it far from its junction, a step cutting the corner of a 45 degree junction (all refused), and two that must pass (along a plain bough; across a junction onto the twig that carries straight on); plus the branch rule alone. Logs each verdict, its reason and PASS or FAIL against the expectation."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld*)
+		{
+			const double Z = 5000.0, H = 1.5;
+			FTreeSkeleton Sk;
+			Sk.Branches.Add(MakeBranch(FVector(-3000, 0, 0), FVector(-3000, 0, 8000), 100.f, 0, INDEX_NONE, 0.f)); // 0 trunk, far off
+			// Two twigs side by side (siblings on the trunk), 14 cm radius: a 6 cm gap (1, 2) and a 2 cm gap (1, 3).
+			Sk.Branches.Add(MakeBranch(FVector(0, 0, Z), FVector(300, 0, Z), 14.f, 3, 0, 0.6f));   // 1
+			Sk.Branches.Add(MakeBranch(FVector(0, 34, Z), FVector(300, 34, Z), 14.f, 3, 0, 0.6f)); // 2: 6 cm from 1
+			Sk.Branches.Add(MakeBranch(FVector(0, -30, Z), FVector(300, -30, Z), 14.f, 3, 0, 0.6f)); // 3: 2 cm from 1
+			// A bough with a thin twig whose tip hangs 1 cm over its top (4: bough, 5: its twig), and the same with an
+			// unrelated twig (6: bough, 7: twig on the trunk).
+			Sk.Branches.Add(MakeBranch(FVector(0, 300, Z), FVector(300, 300, Z), 40.f, 2, 0, 0.62f));            // 4
+			Sk.Branches.Add(MakeBranch(FVector(100, 300, Z + 43), FVector(100, 300, Z + 103), 2.f, 3, 4, 0.33f)); // 5
+			Sk.Branches.Add(MakeBranch(FVector(0, 500, Z), FVector(300, 500, Z), 40.f, 2, 0, 0.64f));            // 6
+			Sk.Branches.Add(MakeBranch(FVector(100, 500, Z + 43), FVector(100, 500, Z + 103), 2.f, 3, 0, 0.66f)); // 7
+			// A plain bough (8), and a bough (9) with a twig (10) leaving it at 45 degrees upward.
+			Sk.Branches.Add(MakeBranch(FVector(0, 700, Z), FVector(300, 700, Z), 40.f, 2, 0, 0.68f)); // 8
+			Sk.Branches.Add(MakeBranch(FVector(0, 900, Z), FVector(400, 900, Z), 40.f, 2, 0, 0.7f));  // 9
+			const FVector TwigDir = FVector(1, 0, 1).GetSafeNormal();
+			Sk.Branches.Add(MakeBranch(FVector(150, 900, Z), FVector(150, 900, Z) + TwigDir * 300.0, 14.f, 3, 9, 0.375f)); // 10
+			// A bough (11) and a twig (12) leaving it at its start and drifting slowly away beside it: 3 m out the two are
+			// still only 4 cm apart (and their tops level), far from the junction.
+			Sk.Branches.Add(MakeBranch(FVector(0, 1100, Z), FVector(400, 1100, Z), 40.f, 2, 0, 0.72f)); // 11
+			Sk.Branches.Add(MakeBranch(FVector(0, 1100, Z), FVector(400, 1100 + 51.8 * 4.0 / 3.0, Z + 26.0 * 4.0 / 3.0), 14.f, 3, 11, 0.f)); // 12
+			// A bough (13) and the twig (14) that carries straight on from its end: a junction a walk crosses without a bend.
+			Sk.Branches.Add(MakeBranch(FVector(0, 1300, Z), FVector(200, 1300, Z), 40.f, 2, 0, 0.74f));  // 13
+			Sk.Branches.Add(MakeBranch(FVector(200, 1300, Z), FVector(400, 1300, Z), 40.f, 3, 13, 1.f)); // 14
+			// Round 3. Two 4 cm sibling twigs 3 cm apart (16, 17) on a bough far off (15).
+			Sk.Branches.Add(MakeBranch(FVector(-600, 1700, Z - 300), FVector(-300, 1700, Z - 300), 20.f, 2, 0, 0.76f)); // 15
+			Sk.Branches.Add(MakeBranch(FVector(0, 1700, Z), FVector(200, 1700, Z), 4.f, 3, 15, 0.5f));                // 16
+			Sk.Branches.Add(MakeBranch(FVector(0, 1711, Z), FVector(200, 1711, Z), 4.f, 3, 15, 0.6f));                // 17
+			// A thin 3 cm twig a scout rounds (18).
+			Sk.Branches.Add(MakeBranch(FVector(0, 1900, Z), FVector(200, 1900, Z), 3.f, 3, 0, 0.78f));                // 18
+			// A 4 cm parent (19) and its 4 cm child (20) leaving at 20 degrees: 25 cm out they are 1.1 cm apart.
+			const FVector ChildDir = FVector(FMath::Cos(FMath::DegreesToRadians(20.0)), FMath::Sin(FMath::DegreesToRadians(20.0)), 0.0);
+			Sk.Branches.Add(MakeBranch(FVector(0, 2100, Z), FVector(300, 2100, Z), 4.f, 2, 0, 0.8f));                 // 19
+			Sk.Branches.Add(MakeBranch(FVector(0, 2100, Z), FVector(0, 2100, Z) + ChildDir * 300.0, 4.f, 3, 19, 0.f)); // 20
+			// A 4 cm twig for the bark-level chord (21).
+			Sk.Branches.Add(MakeBranch(FVector(0, 2300, Z), FVector(200, 2300, Z), 4.f, 3, 0, 0.82f));                // 21
+			// Last round, H2: two unblended 4 cm branches meeting at 75 degrees (22, and its child 23).
+			const FVector Dir75 = FVector(FMath::Cos(FMath::DegreesToRadians(75.0)), FMath::Sin(FMath::DegreesToRadians(75.0)), 0.0);
+			Sk.Branches.Add(MakeBranch(FVector(0, 2500, Z), FVector(300, 2500, Z), 4.f, 2, 0, 0.84f));                // 22
+			Sk.Branches.Last().BlendK = 0.f;
+			Sk.Branches.Add(MakeBranch(FVector(150, 2500, Z), FVector(150, 2500, Z) + Dir75 * 200.0, 4.f, 3, 22, 0.5f)); // 23
+			Sk.Branches.Last().BlendK = 0.f;
+			FTreeField F;
+			F.GroundZ = 0.0;
+			F.Build(Sk, false);
+			const FVector Up = FVector::UpVector;
+			const FVector TwigTop = FVector(-1, 0, 1).GetSafeNormal();
+			const FVector T12a = FVector(330, 1100 + 51.8 * 330.0 / 300.0, Z + 26.0 * 330.0 / 300.0 + 14.0 + H), T12n = Up;
+			// The branch rule on its own: joined only where the twig leaves the bough, never two that are merely close.
+			const bool bJoinNear = ATrailNetwork::BranchesJoined(Sk, 0.0, 11, 12, FVector(207, 1100 + 51.8 * 207.0 / 300.0, Z + 26.0 * 207.0 / 300.0 + 5.0));
+			const bool bJoinFar = ATrailNetwork::BranchesJoined(Sk, 0.0, 11, 12, FVector(300, 1128, Z + 40));
+			const bool bJoinSiblings = ATrailNetwork::BranchesJoined(Sk, 0.0, 1, 2, FVector(100, 17, Z + 14));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck branch rule: bough and its twig at their junction ring %s (expected joined), 3 m out %s (expected not), two sibling twigs side by side %s (expected not): %s"),
+				bJoinNear ? TEXT("joined") : TEXT("not joined"), bJoinFar ? TEXT("joined") : TEXT("not joined"), bJoinSiblings ? TEXT("joined") : TEXT("not joined"),
+				bJoinNear && !bJoinFar && !bJoinSiblings ? TEXT("PASS") : TEXT("FAIL"));
+			const TArray<FShortcutCase> Cases = {
+				{ TEXT("two twigs, 6 cm gap"), { FVector(50, 0, Z + 14 + H), Up }, { FVector(170, 34, Z + 14 + H), Up }, false },
+				{ TEXT("two twigs, 2 cm gap"), { FVector(50, 0, Z + 14 + H), Up }, { FVector(170, -30, Z + 14 + H), Up }, false },
+				{ TEXT("twig tip grazing the step (twig on this bough)"), { FVector(40, 300, Z + 40 + H), Up }, { FVector(160, 300, Z + 40 + H), Up }, false },
+				{ TEXT("twig tip grazing the step (unrelated twig)"), { FVector(40, 500, Z + 40 + H), Up }, { FVector(160, 500, Z + 40 + H), Up }, false },
+				{ TEXT("bough to its twig where they run close, far from the junction"), { FVector(250, 1100, Z + 40 + H), Up }, { T12a, T12n }, false },
+				{ TEXT("along a plain bough"), { FVector(40, 700, Z + 40 + H), Up }, { FVector(180, 700, Z + 40 + H), Up }, true },
+				{ TEXT("across the junction onto the twig that carries straight on"), { FVector(120, 1300, Z + 40 + H), Up }, { FVector(280, 1300, Z + 40 + H), Up }, true },
+				{ TEXT("over a 45 degree junction onto its twig (cuts the corner)"), { FVector(60, 900, Z + 40 + H), Up },
+					{ FVector(150, 900, Z) + TwigDir * 120.0 + TwigTop * (14.0 + H), TwigTop }, false },
+				// Round 3, high 3: a 4 cm parent and child 1.1 cm apart 25 cm from the child's start (inside the old junction
+				// radius, outside the ring), top to top and flank to flank.
+				{ TEXT("4 cm parent to child across a 1.1 cm gap, top to top"), { FVector(25, 2100, Z + 4 + H), Up },
+					{ FVector(0, 2100, Z) + ChildDir * (25.0 / ChildDir.X) + FVector(0, 0, 4 + H), Up }, false },
+				{ TEXT("4 cm parent to child across a 1.1 cm gap, flank to flank"),
+					{ FVector(25, 2100, Z) + FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) * (4 + H), FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3)) },
+					{ FVector(0, 2100, Z) + ChildDir * (25.0 / ChildDir.X) + FVector(-ChildDir.Y, ChildDir.X, 0) * (-(4 + H) * FMath::Sin(PI / 3)) + FVector(0, 0, (4 + H) * FMath::Cos(PI / 3)),
+						(FVector(ChildDir.Y, -ChildDir.X, 0) * FMath::Sin(PI / 3) + FVector(0, 0, FMath::Cos(PI / 3))).GetSafeNormal() }, false },
+				// Last round, H2: top to top over the crease of two unblended 4 cm branches meeting at 75 degrees, 19 and 31 cm.
+				{ TEXT("75 degree unblended junction, 19 cm top to top"), { FVector(140, 2500, Z + 4 + H), Up },
+					{ FVector(150, 2500, Z) + Dir75 * 14.0 + FVector(0, 0, 4 + H), Up }, false },
+				{ TEXT("75 degree unblended junction, 31 cm top to top"), { FVector(130, 2500, Z + 4 + H), Up },
+					{ FVector(150, 2500, Z) + Dir75 * 19.0 + FVector(0, 0, 4 + H), Up }, false },
+				// ... and a 2.5 cm chord between two bark-level points (a scripted walk lies on the bark) on a 4 cm twig, which
+				// dips 0.2 cm into the wood.
+				{ TEXT("2.5 cm bark-level chord on a 4 cm twig"),
+					{ FVector(100, 2300, Z) + FVector(0, -FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) * 4.0,
+						FVector(0, -FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) },
+					{ FVector(100, 2300, Z) + FVector(0, FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) * 4.0,
+						FVector(0, FMath::Sin(FMath::DegreesToRadians(18.21)), FMath::Cos(FMath::DegreesToRadians(18.21))) }, false },
+			};
+			int32 Good = 0;
+			for (const FShortcutCase& Case : Cases)
+			{
+				const TCHAR* Why = TEXT("");
+				TArray<FTrailPoint> Laid;
+				double L = 0.0, Above = 0.0;
+				const bool bOk = ATrailNetwork::CheckShortcut(F, Sk, Case.A, Case.B, &Laid, &L, &Why, &Above);
+				const bool bAsExpected = bOk == Case.bExpectOk;
+				Good += bAsExpected ? 1 : 0;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck %s: %s (%s; %.0f cm straight, %.2f cm above the trail at most where checked%s), expected %s: %s"), Case.Name,
+					bOk ? TEXT("accepted") : TEXT("refused"), Why, FVector::Dist(Case.A.Pos, Case.B.Pos), Above,
+					bOk ? *FString::Printf(TEXT(", %.0f cm laid in %d points"), L, Laid.Num()) : TEXT(""),
+					Case.bExpectOk ? TEXT("accepted") : TEXT("refused"), bAsExpected ? TEXT("PASS") : TEXT("FAIL"));
+			}
+			int32 Total = Cases.Num();
+			auto Report = [&](const TCHAR* Name, bool bPass, const FString& What)
+			{
+				++Total;
+				Good += bPass ? 1 : 0;
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck %s: %s: %s"), Name, *What, bPass ? TEXT("PASS") : TEXT("FAIL"));
+			};
+			// High 1: a scout walked twig 17 (samples 20 cm apart, a low frame rate) and the flank of its sibling 16, 3 cm
+			// away, and cut on 17's top between two samples. The nearest sample facing the same way is on 16; the start must
+			// still be on 17, with a checked stretch to the cut.
+			{
+				TArray<FTrailPoint> Walk;
+				const FVector Flank = FVector(0, FMath::Sin(PI / 3), FMath::Cos(PI / 3));
+				for (int32 x = 0; x <= 200; x += 10) Walk.Add({ FVector(x, 1700, Z) + Flank * (4 + H), Flank }); // on 16
+				const int32 OnB = Walk.Num();
+				for (int32 x = 10; x <= 190; x += 20) Walk.Add({ FVector(x, 1711, Z + 4 + H), Up });            // on 17
+				const FVector Cut(100, 1711, Z + 4 + H);
+				int32 Nearest = INDEX_NONE;
+				double Best = TNumericLimits<double>::Max();
+				for (int32 i = 0; i < Walk.Num(); ++i)
+				{
+					const double D2 = FVector::DistSquared(Walk[i].Pos, Cut);
+					if (FVector::DotProduct(Walk[i].Normal, Up) >= 0.3 && D2 < Best) { Best = D2; Nearest = i; }
+				}
+				TArray<FTrailPoint> Connector;
+				const int32 Start = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				Report(TEXT("cut between samples beside a sibling twig"), Start >= OnB && Nearest < OnB,
+					FString::Printf(TEXT("nearest same-facing sample %d (on %s, %.1f cm), start %d (on %s, %.1f cm, %d laid points to the cut)"),
+						Nearest, Nearest >= OnB ? TEXT("the cut's twig") : TEXT("the sibling"), FMath::Sqrt(Best), Start,
+						Start == INDEX_NONE ? TEXT("none") : (Start >= OnB ? TEXT("the cut's twig") : TEXT("the sibling")),
+						Start == INDEX_NONE ? 0.0 : FVector::Dist(Walk[Start].Pos, Cut), Connector.Num()));
+			}
+			// High 2: a scout rounded the thin twig 18 between samples (its samples near the cut are on the side and the
+			// underside, facing away) and cut on the top; yesterday's trail runs along the top right there. Nothing of its own
+			// qualifies, so the route must be its raw walk: every point its own (yesterday's trail is never an input).
+			{
+				TArray<FTrailPoint> Walk, Yesterday;
+				for (int32 x = 0; x <= 40; x += 10) Walk.Add({ FVector(x, 1900, Z + 3 + H), Up });
+				for (int32 k = 1; k <= 6; ++k)
+				{
+					const double A = PI * k / 6.0; // from the top round the side to the underside
+					const FVector N(0, FMath::Sin(A), FMath::Cos(A));
+					Walk.Add({ FVector(40 + 5 * k, 1900, Z) + N * (3 + H), N });
+				}
+				for (int32 x = 75; x <= 120; x += 10) Walk.Add({ FVector(x, 1900, Z - 3 - H), -Up });
+				for (int32 x = 60; x <= 160; x += 10) Yesterday.Add({ FVector(x, 1900, Z + 3 + H), Up });
+				const FVector Cut(100, 1900, Z + 3 + H);
+				TArray<FTrailPoint> Connector, Raw;
+				const int32 Start = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				ATrailNetwork::RawWalkRoute(F, Sk, Walk, Cut, Up, Raw);
+				int32 Own = 0, FromYesterday = 0;
+				for (const FTrailPoint& R : Raw)
+				{
+					Own += Walk.ContainsByPredicate([&R](const FTrailPoint& W) { return W.Pos.Equals(R.Pos, 0.01); }) ? 1 : 0;
+					FromYesterday += Yesterday.ContainsByPredicate([&R](const FTrailPoint& Y) { return Y.Pos.Equals(R.Pos, 0.01); }) ? 1 : 0;
+				}
+				const bool bEndsAtCut = Raw.Num() > 0 && Raw.Last().Pos.Equals(Cut, 0.01);
+				Report(TEXT("twig-rounding cut with its samples facing away, beside yesterday's trail"),
+					Start == INDEX_NONE && FromYesterday == 0 && Own + (bEndsAtCut ? 1 : 0) == Raw.Num(),
+					FString::Printf(TEXT("start %d (none expected), raw walk of %d points: %d its own, %d from yesterday's trail, %s"),
+						Start, Raw.Num(), Own, FromYesterday, bEndsAtCut ? TEXT("ends at the cut") : TEXT("ends on its walk short of the cut")));
+				// With the cut recorded in the walk (as a cut now does), the start is the cut itself.
+				Walk.Add({ Cut, Up });
+				const int32 Start2 = ATrailNetwork::PlanShortStart(F, Sk, Walk, Cut, Up, Connector);
+				Report(TEXT("the same with the cut recorded in the walk"), Start2 == Walk.Num() - 1,
+					FString::Printf(TEXT("start %d (the cut's sample is %d)"), Start2, Walk.Num() - 1));
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.ShortcutCheck: %d of %d as expected"), Good, Total);
+		}));
+
+	// --- Short routes: two scouts on opposite sides of the trunk (Leaf.TestSides) ---
+
+	/** Exposure and side of the tree along a route, by 5 m height band: mean exposure (the wind map's 0..1), the mean
+	 *  heading round the trunk (degrees, 0 = +X), and how many points. */
+	FString SideProfile(const ATreeActor* Tree, const AWindSystem* Wind, const TArray<FTrailPoint>& Route, double BaseZ)
+	{
+		struct FBand { double Exp = 0.0, Sx = 0.0, Sy = 0.0; int32 N = 0; };
+		TMap<int32, FBand> Bands;
+		const FVector Axis = Tree->GetSkeleton().TrunkBase;
+		for (const FTrailPoint& P : Route)
+		{
+			FBand& B = Bands.FindOrAdd(FMath::FloorToInt((P.Pos.Z - BaseZ) / 500.0));
+			B.Exp += Wind ? Wind->GetExposure(P.Pos, P.Normal) : 0.0;
+			const FVector Out = (P.Pos - Axis).GetSafeNormal2D();
+			B.Sx += Out.X;
+			B.Sy += Out.Y;
+			++B.N;
+		}
+		Bands.KeySort([](int32 A, int32 B) { return A < B; });
+		FString Text;
+		for (const TPair<int32, FBand>& It : Bands)
+		{
+			const FBand& B = It.Value;
+			const double Heading = FMath::RadiansToDegrees(FMath::Atan2(B.Sy, B.Sx));
+			Text += FString::Printf(TEXT(" [%d-%d m: exposure %.2f, heading %.0f, %d pts]"), It.Key * 5, It.Key * 5 + 5, B.Exp / FMath::Max(B.N, 1),
+				Heading < 0.0 ? Heading + 360.0 : Heading, B.N);
+		}
+		return Text;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTestSides(
+		TEXT("Leaf.TestSides"),
+		TEXT("Leaf.TestSides [seed]: short routes test. Scout 1 walks straight to a leaf on the windward side, scout 2 wanders (Leaf.TestWander's detours) to one on the lee side; both walks start together at the nest. Both cut and are sent home. Logs, for line 2: route points taken from another trail (must be 0), and the exposure and heading round the trunk by 5 m band of its route and of the loops-only route (the switch-off rule)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const int32 Seed = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			const AWindSystem* Wind = AWindSystem::Get(World);
+			ALineSystem* LS = ALineSystem::Get(World);
+			if (!D || !Tree || !D->GetNest() || !D->GetTrails() || !LS)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestSides: needs a running day"));
+				return;
+			}
+			const FVector NestLoc = D->GetNest()->GetActorLocation();
+			const FTreeSkeleton& Sk = Tree->GetSkeleton();
+			// Leaves with pieces and a limb and a bough under them, in the lowest 20 m of such leaves, ranked by how squarely
+			// they face into the wind (scout 1) or away from it (scout 2); the two at least 120 degrees apart round the trunk.
+			const FLeafSet& Leaves = Tree->GetLeaves();
+			const FVector Upwind = Wind ? -Wind->GetDirection().GetSafeNormal2D() : FVector::ForwardVector;
+			const FVector Axis = Sk.TrunkBase;
+			TArray<int32> Cands;
+			double MinZ = TNumericLimits<double>::Max();
+			for (int32 i = 0; i < Leaves.Num(); ++i)
+			{
+				const FTreeLeaf& L = Leaves.Get(i);
+				if (!L.CanCut() || Leaves.PiecesLeft(i, 0.5f, 0.38f) < 1) continue;
+				int32 Depth = 0;
+				for (int32 b = L.Branch; Sk.Branches.IsValidIndex(b); b = Sk.Branches[b].Parent) ++Depth;
+				if (Depth < 3) continue;
+				Cands.Add(i);
+				MinZ = FMath::Min(MinZ, (double)L.Base.Z);
+			}
+			TArray<TPair<double, int32>> Windward, Lee;
+			for (const int32 i : Cands)
+			{
+				const FTreeLeaf& L = Leaves.Get(i);
+				if (L.Base.Z > MinZ + 2000.0) continue;
+				const double Facing = FVector::DotProduct((L.Base - Axis).GetSafeNormal2D(), Upwind);
+				const double Low = (L.Base.Z - MinZ) / 2000.0 * 0.3 + FRandomStream(Seed * 7919 + i).FRandRange(0.f, 0.05f);
+				Windward.Add({ Facing - Low, i });
+				Lee.Add({ -Facing - Low, i });
+			}
+			auto ByScore = [](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key > Y.Key; };
+			Windward.Sort(ByScore);
+			Lee.Sort(ByScore);
+			int32 L1 = INDEX_NONE, L2 = INDEX_NONE;
+			TArray<FTrailPoint> W1, Direct2, W2;
+			FVector4 Parts;
+			for (int32 k = 0; k < FMath::Min(Windward.Num(), 20) && L1 == INDEX_NONE; ++k)
+			{
+				if (BuildTestWalk(Tree, NestLoc, Windward[k].Value, W1)) L1 = Windward[k].Value;
+			}
+			for (int32 k = 0; k < FMath::Min(Lee.Num(), 30) && L1 != INDEX_NONE && L2 == INDEX_NONE; ++k)
+			{
+				const int32 Leaf = Lee[k].Value;
+				const FVector H1 = (Leaves.Get(L1).Base - Axis).GetSafeNormal2D(), H2 = (Leaves.Get(Leaf).Base - Axis).GetSafeNormal2D();
+				if (FVector::DotProduct(H1, H2) > FMath::Cos(FMath::DegreesToRadians(120.f))) continue;
+				if (BuildTestWalk(Tree, NestLoc, Leaf, Direct2) && BuildWanderWalk(Tree, Direct2, Leaf, W2, Parts)) L2 = Leaf;
+			}
+			if (L1 == INDEX_NONE || L2 == INDEX_NONE)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestSides: no pair of leaves on opposite sides with walks (%d candidates)"), Cands.Num());
+				return;
+			}
+			{
+				const FVector H1 = (Leaves.Get(L1).Base - Axis).GetSafeNormal2D(), H2 = (Leaves.Get(L2).Base - Axis).GetSafeNormal2D();
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: leaf %d windward (heading %.0f, %.1f m up), leaf %d lee (heading %.0f, %.1f m up), %.0f degrees apart round the trunk; wind from heading %.0f"),
+					L1, FMath::RadiansToDegrees(FMath::Atan2(H1.Y, H1.X)), (Leaves.Get(L1).Base.Z - NestLoc.Z) / 100.0,
+					L2, FMath::RadiansToDegrees(FMath::Atan2(H2.Y, H2.X)), (Leaves.Get(L2).Base.Z - NestLoc.Z) / 100.0,
+					FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(H1, H2), -1.0, 1.0))),
+					FMath::RadiansToDegrees(FMath::Atan2(Upwind.Y, Upwind.X)));
+			}
+			int32 Path1 = INDEX_NONE, Path2 = INDEX_NONE;
+			int32 Worker2 = INDEX_NONE;
+			FAntCutRecord Cut2;
+			for (int32 k = 0; k < 2; ++k)
+			{
+				const int32 Leaf = k == 0 ? L1 : L2;
+				const TArray<FTrailPoint>& W = k == 0 ? W1 : W2;
+				AAntPawn* Ant = D->DebugTakeNextScout();
+				if (!Ant)
+				{
+					UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestSides: no scout to send"));
+					return;
+				}
+				for (const FTrailPoint& P : W) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
+				Ant->GetAntMovement()->TeleportTo(W.Last().Pos, W.Last().Pos - W[W.Num() - 2].Pos);
+				if (!Ant->DebugCutLeaf(Leaf, 0.5f))
+				{
+					UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestSides: could not cut leaf %d"), Leaf);
+					return;
+				}
+				(k == 0 ? Path1 : Path2) = Ant->GetPathIndex();
+				if (k == 1)
+				{
+					Worker2 = Ant->GetWorkerIndex();
+					Cut2 = Ant->GetLastCut();
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: scout %d (worker %d) to leaf %d on the %s side, walk %.1f m"), k + 1,
+					Ant->GetWorkerIndex(), Leaf, k == 0 ? TEXT("windward") : TEXT("lee"), WalkLength(W) / 100.0);
+				D->SendHome(Ant);
+			}
+			const FColonyLine* Line2 = nullptr;
+			for (const FColonyLine& L : LS->GetLines()) if (L.Worker == Worker2) Line2 = &L;
+			if (!Line2)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestSides: line 2 was not laid"));
+				return;
+			}
+			// Route points that are another trail's points and not this scout's (the walks share their first metres).
+			auto Key = [](const FVector& P) { return FIntVector(FMath::RoundToInt(P.X * 10.0), FMath::RoundToInt(P.Y * 10.0), FMath::RoundToInt(P.Z * 10.0)); };
+			TSet<FIntVector> Own, Other;
+			for (const FTrailPoint& P : D->GetTrails()->GetPoints(Path2)) Own.Add(Key(P.Pos));
+			for (int32 p = 0; p < D->GetTrails()->NumPaths(); ++p)
+			{
+				if (p == Path2) continue;
+				// The line's own trail (AddRoutePath copies its route) is not another trail.
+				const TArray<FTrailPoint>& Pp = D->GetTrails()->GetPoints(p);
+				if (D->GetTrails()->IsRoutePath(p) && Pp.Num() == Line2->Route.Num() && Pp.Num() > 0
+					&& Pp[0].Pos.Equals(Line2->Route[0].Pos, 0.01) && Pp.Last().Pos.Equals(Line2->Route.Last().Pos, 0.01))
+				{
+					continue;
+				}
+				for (const FTrailPoint& P : D->GetTrails()->GetPoints(p)) Other.Add(Key(P.Pos));
+			}
+			int32 Taken = 0, OnOwn = 0;
+			for (const FTrailPoint& P : Line2->Route)
+			{
+				const FIntVector K = Key(P.Pos);
+				OnOwn += Own.Contains(K) ? 1 : 0;
+				Taken += !Own.Contains(K) && Other.Contains(K) ? 1 : 0;
+			}
+			TArray<FTrailPoint> LoopsOnly;
+			D->GetTrails()->BuildReturnRoute(Cut2.Pos, Cut2.Normal, Path2, 100.f,
+				[Tree](const FVector& A, const FVector& B) { return Tree->StaysOnBark(A, B); }, LoopsOnly);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: line %d (scout 2): %d route points, %d on its own walk, %d taken from another trail; %.1f m (loops-only %.1f m)"),
+				Line2->Number, Line2->Route.Num(), OnOwn, Taken, WalkLength(Line2->Route) / 100.0, WalkLength(LoopsOnly) / 100.0);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: line route profile:%s"), *SideProfile(Tree, Wind, Line2->Route, NestLoc.Z));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: loops-only profile:%s"), *SideProfile(Tree, Wind, LoopsOnly, NestLoc.Z));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestSides: scout 1 walk profile:%s"), *SideProfile(Tree, Wind, W1, NestLoc.Z));
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdConfirm(
+		TEXT("Leaf.Confirm"),
+		TEXT("Leaf.Confirm: the confirm button on the screen showing now (title, move card, recap, nest), as AutoPlay presses it (tests that move trees)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		{
+			if (ADayDirector* D = ADayDirector::Get(World))
+			{
+				const EDayPhase Was = D->GetPhase();
+				D->MenuConfirm();
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.Confirm: %s to %s"), *UEnum::GetValueAsString(Was), *UEnum::GetValueAsString(D->GetPhase()));
+			}
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTestCircle(
+		TEXT("Leaf.TestCircle"),
+		TEXT("Leaf.TestCircle [laps] [frame cm] [max radius cm] [seed]: a scout walks to a leaf on a thin twig (radius at most max radius, default 5 cm), circles the twig laps times (default 3; 0: half a turn down to its underside, 30 cm along it, half a turn back up, no loop) as a player sprinting round it would (positions every frame cm, default 6.7: 400 cm/s at 60 fps), its trail recorded by the game's own rule (AAntPawn::ShouldRecordPoint and, by turn, AppendSteppedPoints; FDayTuning::bRecordTurns), cuts and is sent home: recruits then follow its line round the twig. Logs the recorded points round the twig and how many recorded steps pass through the wood (with Leaf.FollowDiag 1 the followers are checked)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const int32 Laps = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 0, 20) : 3;
+			const double FrameStep = Args.Num() > 1 ? FMath::Max(0.5, FCString::Atod(*Args[1])) : 6.7;
+			const double MaxR = Args.Num() > 2 ? FMath::Max(1.0, FCString::Atod(*Args[2])) : 5.0;
+			const int32 Seed = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 7;
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!D || !Tree || !D->GetNest() || !D->GetTrails())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: needs a running day"));
+				return;
+			}
+			const FTreeField& F = Tree->GetField();
+			const FTreeSkeleton& Sk = Tree->GetSkeleton();
+			const FLeafSet& Leaves = Tree->GetLeaves();
+			const FVector NestLoc = D->GetNest()->GetActorLocation();
+			constexpr double H = 1.5;
+			// Leaves with pieces on a twig thin enough near them, lowest first (a short walk), shuffled a little by the seed.
+			TArray<TPair<double, int32>> Ranked;
+			FRandomStream R(Seed);
+			for (int32 i = 0; i < Leaves.Num(); ++i)
+			{
+				const FTreeLeaf& L = Leaves.Get(i);
+				if (!L.CanCut() || Leaves.PiecesLeft(i, 0.5f, 0.38f) < 1 || !Sk.Branches.IsValidIndex(L.Branch)) continue;
+				const FTreeBranch& B = Sk.Branches[L.Branch];
+				const float Sa = NearestArc(B, L.Base);
+				float Rad = 0.f;
+				TreeSkeleton::SampleAt(B, FMath::Clamp(Sa / FMath::Max(B.Length(), 1.f), 0.f, 1.f), &Rad);
+				if (Rad > MaxR || Rad < 2.0) continue;
+				Ranked.Add({ L.Base.Z + R.FRandRange(0.f, 300.f), i });
+			}
+			Ranked.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+			int32 Leaf = INDEX_NONE;
+			TArray<FTrailPoint> Walk;
+			for (int32 k = 0; k < FMath::Min(Ranked.Num(), 30) && Leaf == INDEX_NONE; ++k)
+			{
+				if (BuildTestWalk(Tree, NestLoc, Ranked[k].Value, Walk) && Walk.Num() > 20) Leaf = Ranked[k].Value;
+			}
+			if (Leaf == INDEX_NONE)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: no leaf on a twig of at most %.1f cm with a test walk (%d candidates)"), MaxR, Ranked.Num());
+				return;
+			}
+			// Where to circle: the walk's last point on the leaf's twig at least 25 cm before the leaf.
+			const FTreeBranch& Twig = Sk.Branches[Leaves.Get(Leaf).Branch];
+			int32 At = INDEX_NONE;
+			double Back = 0.0;
+			for (int32 i = Walk.Num() - 1; i > 0; --i)
+			{
+				Back += FVector::Dist(Walk[i].Pos, Walk[i - 1].Pos);
+				int32 Br = INDEX_NONE;
+				F.Distance(Walk[i - 1].Pos, &Br);
+				if (Back >= 25.0 && Br == Leaves.Get(Leaf).Branch) { At = i - 1; break; }
+			}
+			if (At == INDEX_NONE) At = FMath::Max(Walk.Num() - 4, 0);
+			const float Sc = NearestArc(Twig, Walk[At].Pos);
+			const float TwigLen = FMath::Max(Twig.Length(), 1.f);
+			FVector Tan;
+			float Rad = 0.f;
+			const FVector C0 = TreeSkeleton::SampleAt(Twig, FMath::Clamp(Sc / TwigLen, 0.f, 1.f), &Rad, &Tan);
+			Tan = Tan.GetSafeNormal();
+			FVector Ref = Walk[At].Pos - C0;
+			Ref = (Ref - Tan * FVector::DotProduct(Ref, Tan)).GetSafeNormal();
+			if (Ref.IsNearlyZero()) Ref = FVector::CrossProduct(Tan, FVector::RightVector).GetSafeNormal();
+			// The scout's path round the twig at its ride height, in 0.5 cm steps, through keyframes (cm along the twig,
+			// angle round it): laps turns 3 cm along the twig per turn, or (laps 0) half a turn down to the underside over
+			// 5 cm, 30 cm along it, half a turn back up over 5 cm. Then its positions every FrameStep of that path (one per
+			// frame), each recorded or not by the game's rule.
+			TArray<FVector2D> Keys;
+			if (Laps > 0) Keys = { FVector2D(0, 0), FVector2D(3.0 * Laps, 2.0 * PI * Laps) };
+			else Keys = { FVector2D(0, 0), FVector2D(5, PI), FVector2D(35, PI), FVector2D(40, 2.0 * PI) };
+			TArray<FTrailPoint> Path;
+			for (int32 kf = 1; kf < Keys.Num(); ++kf)
+			{
+				const FVector2D K0 = Keys[kf - 1], K1 = Keys[kf];
+				const double SegLen = FMath::Sqrt(FMath::Square(K1.X - K0.X) + FMath::Square((Rad + H) * (K1.Y - K0.Y)));
+				const int32 Fine = FMath::Max(1, FMath::CeilToInt(SegLen / 0.5));
+				for (int32 k = (kf == 1 ? 0 : 1); k <= Fine; ++k)
+				{
+					const double T = double(k) / Fine;
+					const double A = FMath::Lerp(K0.Y, K1.Y, T);
+					const float Sk2 = FMath::Clamp(Sc + float(FMath::Lerp(K0.X, K1.X, T)), 0.f, TwigLen);
+					float Rk = 0.f;
+					FVector Tk;
+					const FVector Ck = TreeSkeleton::SampleAt(Twig, Sk2 / TwigLen, &Rk, &Tk);
+					Tk = Tk.GetSafeNormal();
+					FVector Rr = (Ref - Tk * FVector::DotProduct(Ref, Tk)).GetSafeNormal();
+					const FVector Dir = Rr * FMath::Cos(A) + FVector::CrossProduct(Tk, Rr) * FMath::Sin(A);
+					FVector Q = Ck + Dir * (Rk + H), N;
+					if (!F.Project(Q, N, H)) continue;
+					Path.Add({ Q, N });
+				}
+			}
+			const float EndS = Sc + float(Keys.Last().X);
+			const float Spacing = D->Tuning.PathSpacing;
+			const bool bTurns = D->Tuning.bRecordTurns;
+			const float TurnDeg = D->Tuning.RecordTurnDegrees;
+			TArray<FTrailPoint> Recorded;
+			FVector LastPos = Walk[At].Pos, LastN = Walk[At].Normal;
+			double Along = 0.0, NextFrame = FrameStep;
+			for (int32 k = 1; k < Path.Num(); ++k)
+			{
+				Along += FVector::Dist(Path[k - 1].Pos, Path[k].Pos);
+				if (Along < NextFrame && k + 1 < Path.Num()) continue;
+				NextFrame += FrameStep;
+				if (AAntPawn::ShouldRecordPoint(Path[k].Pos, Path[k].Normal, LastPos, LastN, Spacing, bTurns, TurnDeg))
+				{
+					// By turn, the step from the last point in pieces that stay off the wood, as UpdateRecording lays it.
+					if (bTurns) AAntPawn::AppendSteppedPoints(F, LastPos, Path[k], H, Recorded);
+					else Recorded.Add(Path[k]);
+					LastPos = Path[k].Pos;
+					LastN = Path[k].Normal;
+				}
+			}
+			// The recorded steps round the twig that pass through the wood (checked every 0.5 cm).
+			int32 Through = 0;
+			double Deepest = 0.0, MaxTurn = 0.0;
+			// (From the first recorded point on: the scripted walk's own point lies on the bark, not at the trail's height.)
+			const TArray<FTrailPoint>& Round = Recorded;
+			for (int32 k = 1; k < Round.Num(); ++k)
+			{
+				const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(Round[k - 1].Pos, Round[k].Pos) / 0.5));
+				double Min = 1.0e9;
+				for (int32 j = 1; j < N; ++j) Min = FMath::Min(Min, F.Distance(FMath::Lerp(Round[k - 1].Pos, Round[k].Pos, double(j) / N)));
+				if (Min < 0.0)
+				{
+					++Through;
+					Deepest = FMath::Min(Deepest, Min);
+				}
+				MaxTurn = FMath::Max(MaxTurn, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Round[k - 1].Normal, Round[k].Normal), -1.0, 1.0))));
+			}
+			TArray<FTrailPoint> Full;
+			Full.Append(Walk.GetData(), At + 1);
+			Full.Append(Recorded);
+			// The walk goes on from its first point past where the circling ended along the twig.
+			int32 Resume = At + 1;
+			for (int32 i = At + 1; i < Walk.Num(); ++i)
+			{
+				if (NearestArc(Twig, Walk[i].Pos) >= EndS + 2.f) { Resume = i; break; }
+			}
+			for (int32 i = Resume; i < Walk.Num(); ++i) Full.Add(Walk[i]);
+			AAntPawn* Ant = D->DebugTakeNextScout();
+			if (!Ant)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: no scout to send"));
+				return;
+			}
+			for (const FTrailPoint& P : Full) D->GetTrails()->AddPoint(Ant->GetPathIndex(), P.Pos, P.Normal);
+			Ant->GetAntMovement()->TeleportTo(Full.Last().Pos, Full.Last().Pos - Full[Full.Num() - 2].Pos);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.TestCircle: worker %d circles a %.1f cm twig (branch %d) %d times at %s, frames every %.1f cm, recording by turn %s: %d points recorded round it, %d recorded steps through the wood (deepest %.2f cm), the largest turn between recorded points %.0f degrees; then to leaf %d (%.1f m up)"),
+				Ant->GetWorkerIndex(), Rad, Leaves.Get(Leaf).Branch, Laps, *Walk[At].Pos.ToCompactString(), FrameStep, bTurns ? TEXT("on") : TEXT("off"),
+				Recorded.Num(), Through, Deepest, MaxTurn, Leaf, (Leaves.Get(Leaf).Base.Z - NestLoc.Z) / 100.0);
+			if (!Ant->DebugCutLeaf(Leaf, 0.5f))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.TestCircle: could not cut leaf %d"), Leaf);
+				return;
+			}
+			D->SendHome(Ant);
+			const ALineSystem* LS = ALineSystem::Get(World);
+			if (LS && LS->GetLines().Num() > 0 && LS->GetLines().Last().Worker == Ant->GetWorkerIndex())
+			{
+				const TArray<FTrailPoint>& Route = LS->GetLines().Last().Route;
+				int32 RouteThrough = 0;
+				for (int32 k = 1; k < Route.Num(); ++k)
+				{
+					const int32 N = FMath::Max(1, FMath::CeilToInt(FVector::Dist(Route[k - 1].Pos, Route[k].Pos) / 0.5));
+					for (int32 j = 1; j < N; ++j)
+					{
+						if (F.Distance(FMath::Lerp(Route[k - 1].Pos, Route[k].Pos, double(j) / N)) < -1.0) { ++RouteThrough; break; }
+					}
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.TestCircle: line %d route, %d points, %.1f m: %d steps more than 1 cm into the wood"), LS->GetLines().Last().Number,
+					Route.Num(), WalkLength(Route) / 100.0, RouteThrough);
+			}
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTestLines(
@@ -816,6 +1466,13 @@ namespace
 		float HoldSpeed = 8.f;
 		/** holdgrip: the held scout grips through the hold (a player who grips when the bird dives or a gust comes). */
 		bool bHoldGrip = false;
+		/** holdgrip50: the held scout grips at the bird's call on every other dive at it (the first, third, ...), from the
+		 *  call to just after the pass (released at a sim time, so runs repeat), and stands still on the others: the bird's
+		 *  "held by gripping" outcome gets a number (overseer, 27 Nov). */
+		bool bHoldGripHalf = false;
+		int32 HeldDives = 0;
+		FDelegateHandle BirdPicked;
+		TWeakObjectPtr<ABirdSystem> BirdBound;
 		/** safecut: the scouts cut the largest piece the cut arc calls safe today (LargestSafeCut) instead of a random size, as a
 		 *  careful player does; the recruits copy it. The random draws stay, so the leaves picked are the same. */
 		bool bSafeCut = false;
@@ -860,6 +1517,25 @@ namespace
 		}
 		OutRatio = Wind->PredictRiskRatio(Ant->DiameterForSize(Best), Grip);
 		return Best;
+	}
+
+	/** holdgrip50: the bird has picked its target (from the fixed step; only debug input and a scheduled release here). */
+	void OnAutoBirdPicked(ABirdSystem* Bird, AAntPawn* Ant, float SecondsToPass)
+	{
+		if (!Auto.bHoldGripHalf || !Ant || Ant != Auto.Held.Get() || Auto.HoldUntil < 0.0) return;
+		ALineSystem* L = Auto.World.IsValid() ? ALineSystem::Get(Auto.World.Get()) : nullptr;
+		const int32 K = ++Auto.HeldDives;
+		if ((K % 2) == 1 && L)
+		{
+			LeafDebug::HoldGrip = 600.f; // released by the scheduled command, half a sim second after the pass
+			Ant->DebugGripNow(true);     // in this fixed step (review item 6), not on the next player tick
+			L->ScheduleAtSim(L->GetSimTime() + SecondsToPass + 0.5, TEXT("Leaf.Hold grip 0"));
+			UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d grips at the bird's call (dive %d at it), until 0.5 s after the pass"), Ant->GetWorkerIndex(), K);
+		}
+		else
+		{
+			UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d does not grip (dive %d at it)"), Ant->GetWorkerIndex(), K);
+		}
 	}
 
 	bool AutoTick(float)
@@ -1014,6 +1690,8 @@ namespace
 					if (bBroodFirst) Best = Brood;
 					for (int32 u = 0; u < LeaflineUpgrades::Count && !bBroodFirst; ++u)
 					{
+						// Puffballs (N2): AutoPlay never bursts one, so it never buys them (its runs stay comparable).
+						if (u == static_cast<int32>(ELeaflineUpgrade::Puffballs)) continue;
 						if (!D->IsNestRowVisible(u) || !GI->CanAfford(u)) continue;
 						if (Best == INDEX_NONE || GI->GetUpgradeCost(u) < GI->GetUpgradeCost(Best)) Best = u;
 					}
@@ -1046,7 +1724,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAutoPlay(
 		TEXT("Leaf.AutoPlay"),
-		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [safecut] [notbigcut] [routecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; safecut cuts the largest piece the cut arc calls safe instead of a random size; notbigcut the largest the arc does not call too big (ratio under 1); routecut has each scout cut the largest piece the route-aware arc (R1) labels safe in any gust or safe on this trail; quit exits a standalone game when done. 0 stops."),
+		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip|holdgrip50] [safecut] [notbigcut] [routecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile, holdgrip50 grip from the bird's call to just after the pass on every other dive at it; safecut cuts the largest piece the cut arc calls safe instead of a random size; notbigcut the largest the arc does not call too big (ratio under 1); routecut has each scout cut the largest piece the route-aware arc (R1) labels safe in any gust or safe on this trail; quit exits a standalone game when done. 0 stops."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			Auto.World = World;
@@ -1061,12 +1739,15 @@ namespace
 			Auto.HoldSeconds = 0.f;
 			Auto.HoldUntil = -1.0;
 			Auto.bHoldGrip = false;
+			Auto.bHoldGripHalf = false;
+			Auto.HeldDives = 0;
 			Auto.bSafeCut = false;
 			Auto.bRouteCut = false;
 			Auto.bNotBigCut = false;
 			for (int32 k = 2; k < Args.Num(); ++k)
 			{
-				if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
+				if (Args[k].ToLower() == TEXT("holdgrip50")) Auto.bHoldGripHalf = true;
+				else if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
 				else if (Args[k].ToLower().StartsWith(TEXT("hold"))) Auto.HoldSeconds = FMath::Max(FCString::Atof(*Args[k].Mid(4)), 0.f);
 				Auto.bBuy |= Args[k].ToLower() == TEXT("buy");
 				Auto.bQuit |= Args[k].ToLower() == TEXT("quit");
@@ -1080,6 +1761,15 @@ namespace
 			Auto.DaysDone = 0;
 			Auto.LaidOnDay = -1;
 			Auto.RunStart = FPlatformTime::Seconds();
+			if (Auto.bHoldGripHalf)
+			{
+				ABirdSystem* Bird = ABirdSystem::Get(World);
+				if (Bird && Auto.BirdBound.Get() != Bird)
+				{
+					Auto.BirdPicked = Bird->OnTargetPicked.AddStatic(&OnAutoBirdPicked);
+					Auto.BirdBound = Bird;
+				}
+			}
 			if (!Auto.Handle.IsValid() && Auto.DaysLeft > 0)
 			{
 				Auto.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&AutoTick), 0.25f);

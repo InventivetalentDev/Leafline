@@ -145,6 +145,8 @@ private:
 	bool bCursorShown = false;
 	bool bSwallowClick = false; // a menu click: the held mouse button is not "cut" until released
 	bool bSwallowConfirm = false;
+	/** Game Off N2: the cut button burst a puffball; it starts no cut until it is let go. */
+	bool bSwallowPuffballCut = false;
 	int32 PausePage = 0;
 	int32 PauseRow = 0;
 	int32 PrevNavX = 0;

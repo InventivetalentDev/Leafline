@@ -1,0 +1,833 @@
+// The puffball (Game Off N2, docs/briefs/gameoff-new-features.md): ABirdSystem's puffball half. Puffballs grow on bird
+// days once the Puffballs row is bought; the controlled ant bursts one and the bird leaves for the rest of the day. The
+// rule runs in the bird's fixed steps (Advance -> AdvancePuffballs); the shape, the spore cloud and the sound only follow.
+#include "World/BirdSystem.h"
+#include "World/PuffballAvoid.h"
+#include "AntTreeGame.h"
+#include "Ant/AntPawn.h"
+#include "Ant/AntMovementComponent.h"
+#include "Tree/TreeActor.h"
+#include "Tree/TreeField.h"
+#include "Tree/LeafSet.h"
+#include "World/WindSystem.h"
+#include "World/DayDirector.h"
+#include "World/FlySystem.h"
+#include "Colony/LineSystem.h"
+#include "Game/Upgrades.h"
+#include "Game/LeaflineGameInstance.h"
+#include "Audio/LeafSound.h"
+#include "ProceduralMeshComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "Misc/Paths.h"
+
+namespace
+{
+	/** What the walk-round reads (PublishPuffballs): each puffball's foot, its axis and how far ants keep off its axis. */
+	struct FAvoidPuff
+	{
+		FVector Pos;
+		FVector N;
+		float Need;
+	};
+	TArray<FAvoidPuff> GAvoid;
+	TWeakObjectPtr<const UWorld> GAvoidWorld;
+	/** The side each drawn ant passes each puffball on (+1 its right, -1 its left), kept from its approach until it has
+	 *  passed (display only). Keyed by the ant's movement component and the puffball's index. */
+	TMap<TPair<const void*, int32>, float> GWalkSide;
+
+	const TCHAR* StateName(EBirdState S)
+	{
+		switch (S)
+		{
+		case EBirdState::Circling: return TEXT("Circling");
+		case EBirdState::Diving: return TEXT("Diving");
+		case EBirdState::Away: return TEXT("Away");
+		default: return TEXT("Off");
+		}
+	}
+
+	/** The puffball grows upward: its axis leans from the bark's normal halfway toward straight up. */
+	FVector PuffAxis(const FVector& Normal)
+	{
+		return (Normal + FVector::UpVector * 0.6f).GetSafeNormal();
+	}
+
+	/** The wind map's ring round a puffball's foot, laid on the bark (boughs curve too much for a flat ring): Segs points
+	 *  on each edge, each projected onto the walking field Lift cm out. Computed once when the puffball grows. */
+	void LayRing(const FTreeField& Field, const FVector& Pos, const FVector& Normal, float Inner, float Outer, float Lift,
+		TArray<FVector>& OutIn, TArray<FVector>& OutOut)
+	{
+		constexpr int32 Segs = 28;
+		OutIn.Reset(Segs);
+		OutOut.Reset(Segs);
+		FVector U = FVector::CrossProduct(Normal, FVector::UpVector);
+		if (U.SizeSquared() < 1e-4) U = FVector::CrossProduct(Normal, FVector::ForwardVector);
+		U.Normalize();
+		const FVector V = FVector::CrossProduct(Normal, U);
+		for (int32 j = 0; j < Segs; ++j)
+		{
+			const double A = 2.0 * PI * j / Segs;
+			const FVector Dir = U * FMath::Cos(A) + V * FMath::Sin(A);
+			for (int32 e = 0; e < 2; ++e)
+			{
+				FVector Q = Pos + Dir * (e ? Outer : Inner) + Normal * Lift, N;
+				if (!Field.Project(Q, N, Lift)) Q = Pos + Dir * (e ? Outer : Inner) + Normal * Lift;
+				(e ? OutOut : OutIn).Add(Q);
+			}
+		}
+	}
+
+	/** A small per-vertex speckle (0..1) so the cap is not one flat tone. */
+	float Speckle(int32 A, int32 B, float Look)
+	{
+		const uint32 H = HashCombine(GetTypeHash(A * 7349 + B * 191), GetTypeHash(int32(Look * 9973.f)));
+		return float(H & 1023u) / 1023.f;
+	}
+}
+
+bool LeafPuffballs::WalkRound(const UWorld* World, const void* Key, const FVector& Pos, const FVector& Forward, const FVector& Up,
+	FVector& OutOffset, float& OutYaw)
+{
+	OutOffset = FVector::ZeroVector;
+	OutYaw = 0.f;
+	if (GAvoid.Num() == 0 || !World || GAvoidWorld.Get() != World) return false;
+	// In the bark's plane at the ant: ahead along its heading, and across it (positive on its right).
+	const FVector N = Up.GetSafeNormal();
+	const FVector F = (Forward - N * FVector::DotProduct(Forward, N)).GetSafeNormal();
+	if (F.IsNearlyZero()) return false;
+	const FVector Right = FVector::CrossProduct(N, F).GetSafeNormal();
+	bool bAny = false;
+	for (int32 i = 0; i < GAvoid.Num(); ++i)
+	{
+		const FAvoidPuff& P = GAvoid[i];
+		const TPair<const void*, int32> SideKey(Key, i);
+		float* Kept = GWalkSide.Num() > 0 ? GWalkSide.Find(SideKey) : nullptr;
+		const FVector D = Pos - P.Pos;
+		const FVector Dt = D - N * FVector::DotProduct(D, N);
+		const float Along = FVector::DotProduct(Dt, F);
+		const float Lat = FVector::DotProduct(Dt, Right);
+		const float Window = P.Need + 30.f;
+		if (FMath::Abs(Along) >= Window || FMath::Abs(Lat) >= P.Need + 30.f || D.SizeSquared() > FMath::Square(P.Need + 90.f))
+		{
+			if (Kept) GWalkSide.Remove(SideKey);
+			continue;
+		}
+		// The side is chosen once, on the approach (the side the ant is on, its right when dead on), and kept until it has
+		// passed, so the drawn ant never flips across the puffball when its route crosses the axis. The push eases in and
+		// out over the window (a cosine bump): the drawn path is an arc round the puffball and the ant turns along it.
+		const float Sgn = Kept ? *Kept : (Lat < -0.5f ? -1.f : 1.f);
+		if (!Kept) GWalkSide.Add(SideKey, Sgn);
+		const float OnSide = Sgn * Lat;
+		if (OnSide >= P.Need) continue;
+		const float T = FMath::Abs(Along) / Window;
+		const float W = 0.5f * (1.f + FMath::Cos(PI * T));
+		const float Push = (P.Need - OnSide) * W;
+		const float Slope = -(P.Need - OnSide) * 0.5f * PI / Window * FMath::Sin(PI * T) * FMath::Sign(Along);
+		OutOffset += Right * (Sgn * Push);
+		OutYaw += Sgn * FMath::Atan(Slope);
+		bAny = true;
+	}
+	return bAny;
+}
+
+void ABirdSystem::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (GAvoidWorld.Get() == GetWorld())
+	{
+		GAvoid.Reset();
+		GWalkSide.Reset();
+		GAvoidWorld = nullptr;
+	}
+	Super::EndPlay(Reason);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sim
+
+int32 ABirdSystem::PuffballLevel() const
+{
+	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	return GI ? GI->GetUpgradeLevel(ELeaflineUpgrade::Puffballs) : 0;
+}
+
+void ABirdSystem::PublishPuffballs() const
+{
+	GAvoid.Reset();
+	GAvoidWorld = GetWorld();
+	for (const FPuffball& P : Puffballs)
+	{
+		// A burst one stays on the bark as a flattened husk; the ants keep going round it.
+		GAvoid.Add({ P.Pos, P.Normal, P.Diameter * (P.bBurst ? 0.54f : 0.5f) + Tuning.PuffballWalkRound });
+	}
+}
+
+void ABirdSystem::GrowPuffballs(bool bForce)
+{
+	Puffballs.Reset();
+	GWalkSide.Reset();
+	PuffballsBurst = 0;
+	BurstRequest = INDEX_NONE;
+	BurstRequestBy = nullptr;
+	bBurstByCommand = false;
+	++PuffSetSerial;
+	PublishPuffballs();
+	const int32 Level = PuffballLevel();
+	if (!bForce)
+	{
+		// Level 0 or the switch off: nothing grows and nothing is logged (the game without puffballs).
+		if (!ArePuffballsOn() || Level < 1) return;
+		if (!bActiveToday)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, none grow (no bird today)"), Day);
+			return;
+		}
+	}
+	if (!Tree || !Tree->GetField().IsValid()) return;
+	const double StartTime = FPlatformTime::Seconds();
+	const FTreeField& Field = Tree->GetField();
+	const FLeafSet& Leaves = Tree->GetLeaves();
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	// Boughs the colony has cut on: a bitten leaf on the bough or one of its twigs, or a line's bough (yesterday's, which
+	// the bird watches; today's lines are not laid yet).
+	TSet<int32> CutOn;
+	for (int32 i = 0; i < Leaves.Num(); ++i)
+	{
+		const FTreeLeaf& L = Leaves.Get(i);
+		if (L.Bites == 0) continue;
+		const int32 B = BoughOf(Tree, L.Branch);
+		if (B != INDEX_NONE) CutOn.Add(B);
+	}
+	for (const FHuntBough& H : HuntBoughs) CutOn.Add(H.Bough);
+	// Where the colony works: from a little under the lowest leaf it can still cut to PuffballBandHeight above it, so a
+	// scout can reach one on its day (the crown goes on for a few hundred metres).
+	double LowZ = TNumericLimits<double>::Max();
+	for (int32 i = 0; i < Leaves.Num(); ++i)
+	{
+		if (Leaves.Get(i).CanCut()) LowZ = FMath::Min(LowZ, (double)Leaves.Get(i).Base.Z);
+	}
+	if (LowZ == TNumericLimits<double>::Max()) LowZ = Field.GroundZ;
+	const double BandLo = LowZ - 500.0, BandHi = LowZ + FMath::Max(Tuning.PuffballBandHeight, 0.f);
+	// Uncut boughs in the band first (shuffled below); then, should those leave fewer spots than wanted (on a kept tree a
+	// partly cut leaf can hold the band round boughs the bites already exclude), the uncut boughs outside it, nearest
+	// to the band first.
+	TArray<int32> Cands;
+	TArray<TPair<double, int32>> Outside;
+	int32 Boughs = 0;
+	for (int32 b = 0; b < Br.Num(); ++b)
+	{
+		const FTreeBranch& B = Br[b];
+		if (B.Level != 2) continue;
+		++Boughs;
+		if (B.bStub || B.Samples.Num() < 3 || B.SampleRadius.Num() != B.Samples.Num() || B.SampleDist.Num() != B.Samples.Num()) continue;
+		if (CutOn.Contains(b)) continue;
+		const double MidZ = B.Samples[B.Samples.Num() / 2].Z;
+		if (MidZ < BandLo || MidZ > BandHi) Outside.Add({ MidZ < BandLo ? BandLo - MidZ : MidZ - BandHi, b });
+		else Cands.Add(b);
+	}
+	const int32 InBand = Cands.Num();
+	Outside.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key || (A.Key == B.Key && A.Value < B.Value); });
+	// Their own stream (never the bird's, the wind's or the tree's): the same tree and day always give the same puffballs.
+	FRandomStream R((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 6007 + 1777)) & 0x7fffffff));
+	const int32 Lo = FMath::Max(Tuning.PuffballsMin, 0);
+	const int32 Want = R.RandRange(Lo, FMath::Max(Tuning.PuffballsMax, Lo));
+	for (int32 i = Cands.Num() - 1; i > 0; --i) Cands.Swap(i, R.RandRange(0, i));
+	for (const TPair<double, int32>& O : Outside) Cands.Add(O.Value);
+	int32 FromOutside = 0;
+	double FarthestOutside = 0.0;
+	const float DiaLo = FMath::Max(Tuning.PuffballDiameterMin, 2.f);
+	const float DiaHi = FMath::Max(Tuning.PuffballDiameterMax, DiaLo);
+	int32 Tried = 0, Thin = 0, Steep = 0, NoProject = 0, Elsewhere = 0, Under = 0, NearBranch = 0, NearLeaf = 0;
+	for (int32 c = 0; c < Cands.Num() && Puffballs.Num() < Want; ++c)
+	{
+		const int32 b = Cands[c];
+		const FTreeBranch& B = Br[b];
+		const int32 NS = B.Samples.Num();
+		for (int32 Attempt = 0; Attempt < 4; ++Attempt)
+		{
+			// The same draws on every attempt, so a rejected spot never moves the next bough's.
+			const double S = B.Length() * R.FRandRange(0.2f, 0.75f);
+			const float Dia = R.FRandRange(DiaLo, DiaHi);
+			const float Look = R.FRand();
+			++Tried;
+			int32 Seg = 0;
+			while (Seg < NS - 2 && B.SampleDist[Seg + 1] < S) ++Seg;
+			const double D0 = B.SampleDist[Seg], D1 = B.SampleDist[Seg + 1];
+			const double A = D1 > D0 ? FMath::Clamp((S - D0) / (D1 - D0), 0.0, 1.0) : 0.0;
+			const FVector C = FMath::Lerp(B.Samples[Seg], B.Samples[Seg + 1], A);
+			const float RingR = FMath::Lerp(B.SampleRadius[Seg], B.SampleRadius[Seg + 1], (float)A);
+			const FVector T = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
+			if (RingR < Tuning.PuffballMinBoughRadius) { ++Thin; continue; }
+			// A bough that climbs steeply has no upper side to speak of.
+			if (T.IsNearlyZero() || FMath::Abs(T.Z) > 0.8f) { ++Steep; continue; }
+			const FVector U = (FVector::UpVector - T * T.Z).GetSafeNormal();
+			FVector Q = C + U * (RingR + 20.0), N;
+			if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
+			// On this bough's own bark, not slid onto a twig, another branch or the ground.
+			int32 Nearest = INDEX_NONE;
+			Field.Distance(Q, &Nearest);
+			if (Nearest != b || FVector::DistSquared(Q, C + U * RingR) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; continue; }
+			if (N.Z < Tuning.PuffballMinUp) { ++Under; continue; }
+			// Clear of every other branch (its twigs' junctions) and of the leaves growing on the bough itself.
+			const double Clear = Tuning.PuffballClear + Dia;
+			bool bNear = false;
+			for (int32 o = 0; o < Br.Num() && !bNear; ++o)
+			{
+				if (o == b) continue;
+				const FTreeBranch& O = Br[o];
+				if (!O.Bounds.IsValid || O.Bounds.ComputeSquaredDistanceToPoint(Q) > Clear * Clear) continue;
+				if (Field.BranchDistance(o, Q) < Clear) bNear = true;
+			}
+			if (bNear) { ++NearBranch; continue; }
+			bool bLeaf = false;
+			if (const TArray<int32>* OnBough = Leaves.LeavesOnBranch(b))
+			{
+				for (int32 li : *OnBough)
+				{
+					const FTreeLeaf& L = Leaves.Get(li);
+					if (FVector::DistSquared(L.Base, Q) < Clear * Clear || FVector::DistSquared(L.Origin, Q) < Clear * Clear) { bLeaf = true; break; }
+				}
+			}
+			if (bLeaf) { ++NearLeaf; continue; }
+			FPuffball& P = Puffballs.AddDefaulted_GetRef();
+			P.Pos = Q;
+			P.Normal = N;
+			P.Along = (T - N * FVector::DotProduct(T, N)).GetSafeNormal();
+			P.Diameter = Dia;
+			P.Bough = b;
+			P.Look = Look;
+			LayRing(Field, P.Pos, P.Normal, Dia * Tuning.PuffballMapRingInner, Dia * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
+			if (c >= InBand)
+			{
+				++FromOutside;
+				FarthestOutside = FMath::Max(FarthestOutside, Outside[c - InBand].Key);
+			}
+			break;
+		}
+	}
+	FString List;
+	for (int32 i = 0; i < Puffballs.Num(); ++i)
+	{
+		const FPuffball& P = Puffballs[i];
+		List += FString::Printf(TEXT("%s%d on bough %d at %s (%.0f cm, %.0f m up, normal z %.2f, exposure %.2f)"), i ? TEXT("; ") : TEXT(""), i, P.Bough,
+			*P.Pos.ToCompactString(), P.Diameter, (P.Pos.Z - Field.GroundZ) / 100.0, P.Normal.Z, Wind ? Wind->GetExposure(P.Pos, P.Normal) : 0.f);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow (%d wanted%s), on boughs the colony has not cut on between %.0f and %.0f m up (%d of %d boughs; %d uncut ones outside that band)%s, %.1f ms: %s"),
+		Day, Puffballs.Num(), Want, bForce ? TEXT(", Leaf.Puffballs grow") : TEXT(""), (BandLo - Field.GroundZ) / 100.0, (BandHi - Field.GroundZ) / 100.0,
+		InBand, Boughs, Outside.Num(),
+		FromOutside ? *FString::Printf(TEXT("; %d of them outside the band, up to %.0f m from it"), FromOutside, FarthestOutside / 100.0) : TEXT(""),
+		(FPlatformTime::Seconds() - StartTime) * 1000.0, Puffballs.Num() ? *List : TEXT("none"));
+	if (Puffballs.Num() < FMath::Min(Want, 2))
+	{
+		UE_LOG(LogLeafline, Warning, TEXT("Puffballs: day %d, only %d grew (wanted %d) on %d uncut boughs in all"), Day, Puffballs.Num(), Want, InBand + Outside.Num());
+	}
+	if (Puffballs.Num() < Want)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: %d spots tried: %d thin, %d steep, %d no projection, %d slid elsewhere, %d not on the upper side, %d near a branch, %d near a leaf"),
+			Tried, Thin, Steep, NoProject, Elsewhere, Under, NearBranch, NearLeaf);
+	}
+	++PuffSetSerial;
+	PublishPuffballs();
+}
+
+bool ABirdSystem::CanBurst(const AAntPawn* Ant) const
+{
+	// Only the ant the player walks: never a recruit, and never a scout walking home by itself (watched or not).
+	if (!Ant || Ant->IsRecruit() || !Ant->IsPlayerControlled() || Ant->IsVanishing()) return false;
+	if (Director && Director->IsWatchingReturning(Ant)) return false;
+	const UAntMovementComponent* M = Ant->GetAntMovement();
+	if (!M) return false;
+	const EAntState S = M->GetState();
+	return S != EAntState::Falling && S != EAntState::WalkingHome && S != EAntState::Returning;
+}
+
+bool ABirdSystem::IsSameSide(const FVector& AntPos, const FVector& AntN, int32 Index, bool bCheckWood) const
+{
+	const FPuffball& P = Puffballs[Index];
+	// Not from the other side of the wood (an ant under the bough the puffball sits on): the bark faces the same way...
+	if (FVector::DotProduct(AntN, P.Normal) < -0.2f) return false;
+	if (!bCheckWood || !Tree || !Tree->GetField().IsValid()) return true;
+	// ...and, for the cut button's longer reach, no wood on the straight line between them, 6 cm off the bark.
+	double Hit = 1.0;
+	return !Tree->GetField().March(AntPos + AntN * 6.0, P.Pos + P.Normal * 6.0, 2.0, Hit);
+}
+
+int32 ABirdSystem::GetPuffballInReach(const AAntPawn* Ant) const
+{
+	if (Puffballs.Num() == 0 || !ArePuffballsOn() || !InShift() || !CanBurst(Ant)) return INDEX_NONE;
+	const FVector At = Ant->GetAntMovement()->GetSurfacePosition();
+	const FVector AtN = Ant->GetAntMovement()->GetSurfaceNormal();
+	int32 Best = INDEX_NONE;
+	double BestD = FMath::Square((double)Tuning.PuffballReach);
+	for (int32 i = 0; i < Puffballs.Num(); ++i)
+	{
+		if (Puffballs[i].bBurst) continue;
+		const double D = FVector::DistSquared(At, Puffballs[i].Pos);
+		if (D <= BestD && IsSameSide(At, AtN, i, true))
+		{
+			BestD = D;
+			Best = i;
+		}
+	}
+	return Best;
+}
+
+bool ABirdSystem::RequestBurst(AAntPawn* Ant)
+{
+	const int32 Index = GetPuffballInReach(Ant);
+	if (Index == INDEX_NONE) return false;
+	BurstRequest = Index;
+	BurstRequestBy = Ant;
+	bBurstByCommand = false;
+	return true;
+}
+
+void ABirdSystem::DebugBurst(int32 Index)
+{
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	BurstRequest = Index;
+	BurstRequestBy = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	bBurstByCommand = true;
+	UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballBurst %d: taken at the next fixed step (the bird is %s now)"), Index, StateName(State));
+}
+
+void ABirdSystem::DebugPlaceOnLine(int32 LineNumber, float Metres)
+{
+	const FColonyLine* Line = nullptr;
+	if (Lines)
+	{
+		for (const FColonyLine& L : Lines->GetLines())
+		{
+			if (L.Number == LineNumber) Line = &L;
+		}
+	}
+	if (!Line || Line->Route.Num() < 2 || !Tree)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballOnLine: no line %d today"), LineNumber);
+		return;
+	}
+	const TArray<FTrailPoint>& R = Line->Route;
+	double Run = 0.0;
+	int32 k = 0;
+	while (k + 1 < R.Num() - 1 && Run + FVector::Dist(R[k].Pos, R[k + 1].Pos) < Metres * 100.0)
+	{
+		Run += FVector::Dist(R[k].Pos, R[k + 1].Pos);
+		++k;
+	}
+	FVector Q = R[k].Pos, N = R[k].Normal;
+	if (!Tree->GetField().Project(Q, N, 0.0)) N = R[k].Normal;
+	FPuffball& P = Puffballs.AddDefaulted_GetRef();
+	P.Pos = Q;
+	P.Normal = N;
+	P.Along = ((R[k + 1].Pos - R[k].Pos) - N * FVector::DotProduct(R[k + 1].Pos - R[k].Pos, N)).GetSafeNormal();
+	P.Diameter = 0.5f * (Tuning.PuffballDiameterMin + Tuning.PuffballDiameterMax);
+	P.Bough = BoughOf(Tree, Line->CutBranch);
+	P.Look = 0.37f;
+	LayRing(Tree->GetField(), P.Pos, P.Normal, P.Diameter * Tuning.PuffballMapRingInner, P.Diameter * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
+	++PuffSetSerial;
+	PublishPuffballs();
+	UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffballOnLine: puffball %d on line %d's route, %.1f m from the nest at %s (route point %d of %d)"),
+		Puffballs.Num() - 1, LineNumber, Run / 100.0, *Q.ToCompactString(), k, R.Num());
+}
+
+void ABirdSystem::DebugGrowPuffballs(bool bForce)
+{
+	GrowPuffballs(bForce);
+	if (Puffballs.Num() == 0)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.Puffballs grow: none (level %d, bPuffball %d, bird %s today)"), PuffballLevel(), Tuning.bPuffball ? 1 : 0,
+			bActiveToday ? TEXT("out") : TEXT("not out"));
+	}
+}
+
+void ABirdSystem::AdvancePuffballs()
+{
+	// The switch turned off mid-day (Leaf.Tune bird bPuffball False, or Leaf.Bird 0): today's puffballs go at once.
+	if (!ArePuffballsOn())
+	{
+		if (Puffballs.Num() > 0)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Puffballs: switched off; today's %d puffballs are gone"), Puffballs.Num());
+			Puffballs.Reset();
+			++PuffSetSerial;
+			PublishPuffballs();
+		}
+		BurstRequest = INDEX_NONE;
+		BurstRequestBy = nullptr;
+		return;
+	}
+	const bool bShift = InShift();
+	if (BurstRequest != INDEX_NONE)
+	{
+		const int32 Index = BurstRequest;
+		const bool bCommand = bBurstByCommand;
+		AAntPawn* By = BurstRequestBy.Get();
+		BurstRequest = INDEX_NONE;
+		bBurstByCommand = false;
+		BurstRequestBy = nullptr;
+		if (!bShift)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Puffball: a burst is taken only during a shift"));
+		}
+		else if (!Puffballs.IsValidIndex(Index) || Puffballs[Index].bBurst)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Puffball: no whole puffball %d to burst"), Index);
+		}
+		else if (bCommand)
+		{
+			BurstPuffball(Index, By, TEXT("Leaf.PuffballBurst"));
+		}
+		// The cut button: still beside it at this step (a little slack for the frames between).
+		else if (CanBurst(By) && FVector::Dist(By->GetAntMovement()->GetSurfacePosition(), Puffballs[Index].Pos) <= Tuning.PuffballReach + 30.f
+			&& IsSameSide(By->GetAntMovement()->GetSurfacePosition(), By->GetAntMovement()->GetSurfaceNormal(), Index, true))
+		{
+			BurstPuffball(Index, By, TEXT("the cut button"));
+		}
+	}
+	if (!bShift) return;
+	// Walking into one bursts it. The controlled ant moves on the frame tick, so several fixed steps can see the same
+	// position and a ride (up to 11 m/s, about 37 cm a frame at 30 fps) can jump past a puffball between two looks: the
+	// test is against the path moved since the last check (a jump over 3 m, a teleport, counts as a fresh start).
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	if (!CanBurst(Mine))
+	{
+		LastContactAnt = nullptr;
+		return;
+	}
+	const FVector At = Mine->GetAntMovement()->GetSurfacePosition();
+	const FVector AtN = Mine->GetAntMovement()->GetSurfaceNormal();
+	const FVector From = LastContactAnt.Get() == Mine && FVector::DistSquared(LastContactPos, At) < FMath::Square(300.0) ? LastContactPos : At;
+	LastContactAnt = Mine;
+	LastContactPos = At;
+	for (int32 i = 0; i < Puffballs.Num(); ++i)
+	{
+		const FPuffball& P = Puffballs[i];
+		if (P.bBurst) continue;
+		const float Reach = P.Diameter * 0.5f + Tuning.PuffballContact;
+		if (FMath::PointDistToSegmentSquared(P.Pos, From, At) < FMath::Square(Reach) && IsSameSide(At, AtN, i, false))
+		{
+			BurstPuffball(i, Mine, TEXT("walked into it"));
+		}
+	}
+}
+
+void ABirdSystem::BurstPuffball(int32 Index, const AAntPawn* By, const TCHAR* How)
+{
+	FPuffball& P = Puffballs[Index];
+	P.bBurst = true;
+	++PuffballsBurst;
+	++PuffBurstSerial;
+	PublishPuffballs();
+	UE_LOG(LogLeafline, Log, TEXT("Puffball: %s bursts puffball %d (%s) on bough %d at %s; its spores drift downwind (wind %.2f)"),
+		By ? *Describe(By) : TEXT("the console"), Index, How, P.Bough, *P.Pos.ToCompactString(), Wind ? Wind->GetStrength() : 0.f);
+	LeaveForDay(Index);
+	// Flies (N3) within reach of the cloud scatter as if walked into.
+	if (AFlySystem* Flies = AFlySystem::Get(this)) Flies->ScatterNear(P.Pos, Tuning.PuffballFlyRadius, TEXT("the puffball's spores"));
+}
+
+void ABirdSystem::LeaveForDay(int32 Puffball)
+{
+	const EBirdState Was = State;
+	if (!bActiveToday || Was == EBirdState::Off)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird: not out (%s); puffball %d changes nothing for it"), !Tuning.bBird ? TEXT("Leaf.Bird 0") : TEXT("not a bird day, or the shift is over"), Puffball);
+		return;
+	}
+	if (bGoneForDay)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Bird: already gone for the day; puffball %d changes nothing"), Puffball);
+		return;
+	}
+	const FString What = Was == EBirdState::Diving
+		? FString::Printf(TEXT("diving at %s"), TargetBait != INDEX_NONE ? TEXT("the dropped piece") : *Describe(Target.Get()))
+		: Was == EBirdState::Circling ? FString(TEXT("circling")) : FString(TEXT("away after a pass"));
+	const int32 Unused = SwoopsLeft;
+	// It breaks off whatever it is doing: a dive pulls back out the way it came (BreakSerial), a circle flies off. Nothing
+	// hits it and it hits nothing; it simply leaves.
+	if (Was == EBirdState::Diving) ++BreakSerial;
+	GoneFrom = Was;
+	bGoneForDay = true;
+	SwoopsLeft = 0;
+	State = EBirdState::Away;
+	StateTime = 0.0;
+	AwayFor = 1e9;
+	Target = nullptr;
+	TargetBait = INDEX_NONE;
+	UE_LOG(LogLeafline, Log, TEXT("Bird: puffball %d burst while the bird was %s (state %s): it breaks off and leaves for the rest of the day (%d swoops made today, %d left unused)"),
+		Puffball, *What, StateName(Was), Swoops, Unused);
+}
+
+bool ABirdSystem::GetPuffballRing(int32 Index, const TArray<FVector>*& OutInner, const TArray<FVector>*& OutOuter, FVector& OutNormal) const
+{
+	if (!Puffballs.IsValidIndex(Index) || Puffballs[Index].bBurst || Puffballs[Index].RingIn.Num() == 0) return false;
+	OutInner = &Puffballs[Index].RingIn;
+	OutOuter = &Puffballs[Index].RingOut;
+	OutNormal = Puffballs[Index].Normal;
+	return true;
+}
+
+bool ABirdSystem::GetPuffball(int32 Index, FVector& OutPos, FVector& OutNormal, FVector& OutAlong, float& OutDiameter, bool& bOutBurst) const
+{
+	if (!Puffballs.IsValidIndex(Index)) return false;
+	const FPuffball& P = Puffballs[Index];
+	OutPos = P.Pos;
+	OutNormal = P.Normal;
+	OutAlong = P.Along;
+	OutDiameter = P.Diameter;
+	bOutBurst = P.bBurst;
+	return true;
+}
+
+void ABirdSystem::LogPuffballs() const
+{
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAntPawn* Mine = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	const FVector At = Mine && Mine->GetAntMovement() ? Mine->GetAntMovement()->GetSurfacePosition() : FVector::ZeroVector;
+	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, level %d, bPuffball %d, %d today, %d burst; the bird %s%s; in reach of the controlled ant: %d"),
+		Day, PuffballLevel(), Tuning.bPuffball ? 1 : 0, Puffballs.Num(), PuffballsBurst, StateName(State),
+		bGoneForDay ? *FString::Printf(TEXT(", gone for the day (it was %s)"), StateName(GoneFrom)) : TEXT(""), GetPuffballInReach(Mine));
+	for (int32 i = 0; i < Puffballs.Num(); ++i)
+	{
+		const FPuffball& P = Puffballs[i];
+		UE_LOG(LogLeafline, Log, TEXT("  puffball %d: bough %d at %s, %.1f cm, normal z %.2f, exposure %.2f, %s, %.1f m from the controlled ant"),
+			i, P.Bough, *P.Pos.ToCompactString(), P.Diameter, P.Normal.Z, Wind ? Wind->GetExposure(P.Pos, P.Normal) : 0.f,
+			P.bBurst ? TEXT("burst") : TEXT("whole"), Mine ? FVector::Dist(At, P.Pos) / 100.0 : -1.0);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Visible: the puffballs (one section), the spore cloud and the pop
+
+void ABirdSystem::BuildPuffballMesh()
+{
+	if (!PuffballMesh) return;
+	if (Puffballs.Num() == 0)
+	{
+		PuffballMesh->ClearAllMeshSections();
+		PuffballMesh->SetVisibility(false);
+		return;
+	}
+	constexpr int32 Segs = 18;
+	TArray<FVector> V;
+	TArray<int32> Tri;
+	TArray<FVector> Nrm;
+	TArray<FLinearColor> Col;
+	struct FRing { float R; float H; float Pore; float Top; };
+	TArray<FRing> Rings;
+	for (const FPuffball& P : Puffballs)
+	{
+		// Collapse after a burst (0 whole .. 1 spent): the cap sinks and wrinkles, the pore opens, the colour browns.
+		const float K = P.bBurst ? FMath::SmoothStep(0.f, 0.35f, FMath::Max(P.VisBurst, 0.f)) : 0.f;
+		const float Dia = P.Diameter;
+		const float Rad = Dia * 0.5f * (1.f + 0.08f * K);
+		const float Foot = FMath::Max(Tuning.PuffballFoot, 0.f) * Dia;
+		const float A = 0.5f * FMath::Max(Tuning.PuffballSquash, 0.2f) * Dia * (1.f - 0.5f * K); // the body's half height
+		const float Hc = Foot + A;
+		const float Top = Hc + A;
+		// The profile, foot to pore (radius, height along the axis, pore share, top share).
+		Rings.Reset();
+		Rings.Add({ 0.46f * Rad, -1.5f, 0.f, 0.f });  // sunk a little into the bark
+		Rings.Add({ 0.42f * Rad, 0.f, 0.f, 0.f });
+		Rings.Add({ 0.35f * Rad, Foot * 0.6f, 0.f, 0.f });
+		const float Th0 = FMath::Asin(0.4f), Th1 = PI - 0.32f;
+		constexpr int32 Body = 11;
+		for (int32 k = 0; k <= Body; ++k)
+		{
+			const float Th = FMath::Lerp(Th0, Th1, float(k) / Body);
+			const float H = Hc - A * FMath::Cos(Th);
+			Rings.Add({ Rad * FMath::Sin(Th), H, 0.f, FMath::Clamp((H - Hc) / A, 0.f, 1.f) });
+		}
+		const float Lip = FMath::Lerp(0.16f, 0.30f, K) * Rad;
+		Rings.Add({ Lip, Top - 0.02f * A, 0.25f, 1.f });
+		Rings.Add({ Lip * 0.62f, Top - 0.12f * A, 1.f, 1.f });
+		Rings.Add({ Lip * 0.42f, Top - 0.38f * A, 1.f, 1.f });
+		Rings.Add({ 0.f, Top - 0.42f * A, 1.f, 1.f });
+		const int32 NR = Rings.Num();
+		const FVector Ax = PuffAxis(P.Normal);
+		FVector X = (P.Along - Ax * FVector::DotProduct(P.Along, Ax)).GetSafeNormal();
+		if (X.IsNearlyZero()) X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
+		const FVector Y = FVector::CrossProduct(Ax, X);
+		const int32 Base = V.Num();
+		for (int32 r = 0; r < NR; ++r)
+		{
+			// The profile's slope gives the normal in the profile plane: (radial, axial), on the side the triangles face
+			// (outward on the body, up over the lip, toward the axis down in the pore).
+			const FRing& Ra = Rings[FMath::Max(r - 1, 0)];
+			const FRing& Rb = Rings[FMath::Min(r + 1, NR - 1)];
+			FVector2D Prof(Rb.H - Ra.H, -(Rb.R - Ra.R));
+			Prof.Normalize();
+			const bool bBody = r >= 3 && r < 3 + Body + 1;
+			for (int32 s = 0; s < Segs; ++s)
+			{
+				const float Phi = 2.f * PI * s / Segs;
+				const FVector Dir = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
+				// Not a perfect circle: a gentle lobing per puffball, and wrinkles once spent.
+				float Wob = 1.f;
+				if (bBody)
+				{
+					const float Sin = FMath::Sin(PI * (r - 3) / Body);
+					Wob += Sin * (0.035f * FMath::Sin(3.f * Phi + 6.f * P.Look) + 0.02f * FMath::Sin(5.f * Phi + 11.f * P.Look));
+					Wob -= K * Rings[r].Top * 0.10f * FMath::Abs(FMath::Sin(4.f * Phi + 9.f * P.Look));
+				}
+				V.Add(P.Pos + Dir * (Rings[r].R * Wob) + Ax * Rings[r].H);
+				Nrm.Add((Dir * Prof.X + Ax * Prof.Y).GetSafeNormal());
+				const float Sp = Speckle(r, s, P.Look);
+				FLinearColor C = r < 3 ? Tuning.PuffballColor * 0.82f : FMath::Lerp(Tuning.PuffballColor, Tuning.PuffballTopColor, FMath::Square(Rings[r].Top));
+				C = C * (0.94f + 0.12f * Sp);
+				C = FMath::Lerp(C, Tuning.PuffballPoreColor, Rings[r].Pore);
+				C = FMath::Lerp(C, Tuning.PuffballSpentColor, K * (1.f - Rings[r].Pore));
+				C.A = 1.f;
+				Col.Add(C);
+			}
+		}
+		for (int32 r = 0; r + 1 < NR; ++r)
+		{
+			for (int32 s = 0; s < Segs; ++s)
+			{
+				const int32 A0 = Base + r * Segs + s, A1 = Base + r * Segs + (s + 1) % Segs;
+				const int32 B0 = A0 + Segs, B1 = A1 + Segs;
+				Tri.Append({ A0, B0, A1, A1, B0, B1 });
+			}
+		}
+	}
+	PuffballMesh->CreateMeshSection_LinearColor(0, V, Tri, Nrm, {}, {}, {}, {}, Col, {}, false, false);
+	if (PuffballMaterial) PuffballMesh->SetMaterial(0, PuffballMaterial);
+	PuffballMesh->SetVisibility(true);
+}
+
+void ABirdSystem::UpdatePuffballVisual(float Dt)
+{
+	bool bRebuild = VisPuffSetSerial != PuffSetSerial;
+	if (bRebuild)
+	{
+		VisPuffSetSerial = PuffSetSerial;
+		VisPuffBurstSerial = PuffBurstSerial;
+		Spores.Reset();
+	}
+	if (PuffBurstSerial != VisPuffBurstSerial)
+	{
+		// Newly burst: the pop and a cloud of spores out of the pore (as often as bursts happened, even if several steps
+		// ran in this frame).
+		VisPuffBurstSerial = PuffBurstSerial;
+		for (FPuffball& P : Puffballs)
+		{
+			if (!P.bBurst || P.VisBurst >= 0.f) continue;
+			P.VisBurst = 0.f;
+			const FVector Ax = PuffAxis(P.Normal);
+			const FVector Pore = P.Pos + Ax * (P.Diameter * (FMath::Max(Tuning.PuffballFoot, 0.f) + FMath::Max(Tuning.PuffballSquash, 0.2f)));
+			static const bool bHavePop = FPaths::FileExists(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Leafline/AudioRaw/puffball_pop.wavraw")));
+			LeafSound::PlayAt(this, bHavePop ? TEXT("puffball_pop") : TEXT("pickup"), Pore, Tuning.PopVolume);
+			SporeRand.Initialize(int32(P.Look * 100000.f) + Day * 31);
+			const FVector X = FVector::CrossProduct(Ax, FVector::RightVector).GetSafeNormal();
+			const FVector Y = FVector::CrossProduct(Ax, X);
+			// The cloud grows with the puffball, a little less than in proportion (it was tuned on 12 cm ones).
+			const float Scale = FMath::Sqrt(P.Diameter / 12.f);
+			for (int32 i = 0; i < FMath::Max(Tuning.SporePuffs, 0); ++i)
+			{
+				FSpore& S = Spores.AddDefaulted_GetRef();
+				const float Phi = SporeRand.FRandRange(0.f, 2.f * PI);
+				const FVector Side = X * FMath::Cos(Phi) + Y * FMath::Sin(Phi);
+				S.Pos = Pore + Side * SporeRand.FRandRange(0.f, 2.f) * Scale;
+				// A jet up out of the pore, spreading; the slow ones hang back and make the cloud's body.
+				S.Vel = Ax * SporeRand.FRandRange(40.f, 150.f) * Scale + Side * SporeRand.FRandRange(5.f, 45.f) * Scale;
+				S.Life = FMath::Max(Tuning.SporeSeconds, 0.5f) * SporeRand.FRandRange(0.55f, 1.f);
+				S.Size0 = SporeRand.FRandRange(2.f, 4.f) * Scale;
+				S.Size1 = SporeRand.FRandRange(16.f, 36.f) * Scale;
+				S.Shade = SporeRand.FRandRange(0.8f, 1.25f);
+				S.Alpha = SporeRand.FRandRange(0.7f, 1.f);
+			}
+		}
+	}
+	for (FPuffball& P : Puffballs)
+	{
+		if (P.VisBurst < 0.f) continue;
+		const bool bCollapsing = P.VisBurst < 0.4f;
+		P.VisBurst += Dt;
+		bRebuild |= bCollapsing;
+	}
+	if (bRebuild) BuildPuffballMesh();
+	UpdateSpores(Dt);
+}
+
+void ABirdSystem::UpdateSpores(float Dt)
+{
+	if (!SporeMesh) return;
+	bool bAlive = false;
+	for (const FSpore& S : Spores) bAlive |= S.Age < S.Life;
+	if (!bAlive)
+	{
+		Spores.Reset();
+		if (SporeQuadCap > 0 || SporeMesh->GetNumSections() > 0) SporeMesh->ClearAllMeshSections();
+		SporeQuadCap = 0;
+		return;
+	}
+	const FVector WindDir = Wind ? Wind->GetDirection().GetSafeNormal() : FVector::ForwardVector;
+	const float Drift = Tuning.SporeDrift + Tuning.SporeDriftWind * (Wind ? Wind->GetStrength() : 0.f);
+	const FVector Goal = WindDir * Drift + FVector(0.f, 0.f, 6.f);
+	const float Ease = 1.f - FMath::Exp(-1.6f * Dt);
+	FVector Mid = FVector::ZeroVector;
+	int32 NumAlive = 0;
+	for (FSpore& S : Spores)
+	{
+		if (S.Age >= S.Life) continue;
+		S.Age += Dt;
+		S.Vel = FMath::Lerp(S.Vel, Goal, Ease);
+		S.Pos += S.Vel * Dt;
+		Mid += S.Pos;
+		++NumAlive;
+	}
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!PC || !PC->PlayerCameraManager || NumAlive == 0) return;
+	// Far off (over 80 m) the cloud is a few pixels: it drifts on, but its quads are not rebuilt.
+	if (FVector::DistSquared(Mid / NumAlive, PC->PlayerCameraManager->GetCameraLocation()) > FMath::Square(8000.0)) return;
+	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
+	const FVector CamRight = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y), CamUp = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
+	// Fixed quads per burst (three nested per spore: one quad of M_Exposure has a firm rim, as the wind cues' dust found);
+	// the section is made once and then updated in place, a spent spore collapsing to a point.
+	const int32 Quads = Spores.Num() * 3;
+	TArray<FVector> V;
+	TArray<FLinearColor> Col;
+	V.Reserve(Quads * 4);
+	Col.Reserve(Quads * 4);
+	for (const FSpore& S : Spores)
+	{
+		const bool bLive = S.Age < S.Life;
+		const float T = bLive ? S.Age / S.Life : 1.f;
+		const float Size = bLive ? FMath::Lerp(S.Size0, S.Size1, 1.f - FMath::Square(1.f - T)) : 0.f;
+		const float Alpha = bLive ? Tuning.SporeColor.A * S.Alpha * FMath::Clamp(T / 0.06f, 0.f, 1.f) * FMath::Pow(1.f - T, 1.5f) : 0.f;
+		FLinearColor C = Tuning.SporeColor * S.Shade;
+		C.A = Alpha * 0.45f;
+		for (int32 q = 0; q < 3; ++q)
+		{
+			const float Sz = Size * (1.f - 0.3f * q);
+			// The fly specks' corner order (FlySystem's AddQuad), so the quads face the camera.
+			V.Append({ S.Pos + CamRight * Sz - CamUp * Sz, S.Pos - CamRight * Sz - CamUp * Sz, S.Pos + CamRight * Sz + CamUp * Sz, S.Pos - CamRight * Sz + CamUp * Sz });
+			Col.Append({ C, C, C, C });
+		}
+	}
+	if (SporeQuadCap != Quads || SporeMesh->GetNumSections() == 0)
+	{
+		TArray<int32> Tri;
+		TArray<FVector> Nrm;
+		TArray<FVector2D> UV;
+		Tri.Reserve(Quads * 6);
+		UV.Reserve(Quads * 4);
+		Nrm.Init(-FRotationMatrix(CamRot).GetUnitAxis(EAxis::X), Quads * 4);
+		for (int32 q = 0; q < Quads; ++q)
+		{
+			const int32 B = q * 4;
+			Tri.Append({ B, B + 2, B + 1, B + 1, B + 2, B + 3 });
+			UV.Append({ FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) });
+		}
+		SporeMesh->CreateMeshSection_LinearColor(0, V, Tri, Nrm, UV, {}, {}, {}, Col, {}, false, false);
+		if (SporeMaterial) SporeMesh->SetMaterial(0, SporeMaterial);
+		SporeQuadCap = Quads;
+	}
+	else
+	{
+		SporeMesh->UpdateMeshSection_LinearColor(0, V, {}, {}, {}, {}, {}, Col, {}, false);
+	}
+}

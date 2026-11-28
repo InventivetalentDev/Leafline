@@ -176,7 +176,7 @@ namespace RouteRisk
 	 * after the scout's bite (as the line's patch will be). bQuantised: Size is rounded to hundredths and the result cached
 	 * for a second (the arc's colour steps); the label uses the exact size.
 	 */
-	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised = false);
+	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised = false, bool bCutLeafBitten = false);
 
 	/** The label line under the arc ("Safe in any gust", ...); proposal wording, see docs/ui-text.md. */
 	FString LabelText(const FJudgement& J);
@@ -191,5 +191,5 @@ namespace RouteRisk
 	 * judgement (logged; a Warning when the line meets more than a label 1 or 2 allowed).
 	 */
 	void CheckLine(const AWindSystem& Wind, const ATreeActor* Tree, int32 LineNumber, const FJudgement& J,
-		const TArray<FTrailPoint>& Route, const TArray<TArray<FTrailPoint>>& Approaches);
+		const TArray<FTrailPoint>& Route, const TArray<TArray<FTrailPoint>>& Approaches, const FJudgement* Arc = nullptr);
 }

@@ -13,6 +13,15 @@ class UStaticMeshComponent;
 class UStaticMesh;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class UProceduralMeshComponent;
+class ABirdSystem;
+struct FColonyLine;
+
+/** The bird has picked its target and starts its dive, or turns to a dropped piece mid-dive (Ant null for a piece).
+ *  Broadcast from the fixed sim step (ABirdSystem::Advance): a handler may read anything but must change nothing in the
+ *  sim directly (requests such as ABirdSystem::DropPiece are fine; they are taken at the next step). SecondsToPass is sim
+ *  time to the pass. For P1's "the bird is after Worker 2" prompt and P3's vignette. */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBirdTargetPicked, ABirdSystem* /*Bird*/, AAntPawn* /*Ant*/, float /*SecondsToPass*/);
 
 UENUM()
 enum class EBirdState : uint8
@@ -52,6 +61,11 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float LookAgain = 4.f;
 	/** From the call to the pass. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float WarnSeconds = 2.5f;
+	/** From the call to the pass when the target is an unattended scout (not a recruit, not the ant the player controls),
+	 *  so a player who shifts to it (P1) has time to drop the piece or reach cover. Fixed at the dive's start; the commit
+	 *  window (CommitSeconds before the pass) is the same. The overseer sets it (27 Nov: 4.0; WarnSeconds gives the old
+	 *  timing). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float WarnSecondsUnattended = 4.0f;
 	/** In the last this many seconds before the pass the bird is committed: a piece dropped then does not turn it (the
 	 *  piece stays on the bark as bait for its next look). Earlier drops turn it toward the piece. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float CommitSeconds = 1.0f;
@@ -62,10 +76,97 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float HitRadius = 120.f;
 	/** 0..1: how much the bird prefers the player's own laden ant (if it is on exposed bark with a clear way in). It ranks by
 	 *  exposure plus this, so 1 = always the player when eligible, 0 = the most exposed ant whoever it is. Dropped pieces
-	 *  still come first. */
+	 *  still come first. A scout the player only watches on its way home is not the player's own (IsPlayersOwn). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") float PlayerPreference = 1.f;
 	/** Most ants knocked off in one pass. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Schedule") int32 MaxHitsPerSwoop = 2;
+
+	/** P4, the bird hunts where the colony worked (Leaf.Tune bird bHuntOldLines): it watches the boughs of yesterday's lines
+	 *  (saved at day end) and of today's once they are laid, one group of them per swoop, and circles beside that group.
+	 *  Its target is a laden ant in that area; ants elsewhere are picked only while no laden ant is in the area at all.
+	 *  With no lines to watch (a new tree, a day after no lines) it hunts the whole crown, as with the switch off. On since
+	 *  27 Nov (auto20hold: haul +0.3 %, 12 pieces knocked off as with it off, every day ended, no rescue). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bHuntOldLines = true;
+	/** An ant this close (cm) to the bark of a watched bough or one of its twigs is in the bird's area. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntAreaMargin = 500.f;
+	/** Watched boughs whose middles lie within this distance (cm) of the swoop's focus bough form one area. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntGroupRadius = 2000.f;
+	/** The circle stands out from the trunk beyond the area, leaning this much toward upwind (0 straight out; the dive
+	 *  still comes in along its own clear corridor). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntCircleUpwind = 0.35f;
+	/** The HUD's bird line: the watched boughs count as around the controlled ant within this height (cm), else below or
+	 *  above it; "this bough" when the ant is in the watched area (HuntAreaMargin of their bark). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float HuntBandAround = 600.f;
+	/** P4, cover (Leaf.Tune bird bDiveFromAbove): the bird comes down to its pass, never up from below. Ways in less than
+	 *  MinDiveAngle degrees above the horizon are raised to it (same compass direction) before the wood check, so bark that
+	 *  faces down more than about 81 - MinDiveAngle degrees (a way in must leave the bark at 81 degrees or less) is covered
+	 *  by its own branch, as is any ant whose raised way in runs into wood. Off: any way in that leaves the bark, also from
+	 *  below, as before 27 Nov. On since 27 Nov with the rest of P4 (the overseer); 40 is the smallest angle in the
+	 *  Leaf.BirdCover sweep with no bark facing down reachable. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bDiveFromAbove = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") float MinDiveAngle = 40.f;
+	/** Review fix (28 Nov, Leaf.Tune bird bCoverAtPass): one cover rule wherever the bird decides. An ant or a dropped piece
+	 *  can be hit only if the bird's way in reaches the bark where it is now, by the test that picks targets
+	 *  (IsWayInClear): at the pick, at every re-check during the dive, at the pass for the target and for each neighbour
+	 *  within HitRadius, and before the bird turns to a piece dropped mid-dive. Off: the re-check tests only the old
+	 *  corridor, the pass only exposure and grip, and a dropped piece turns the bird however it lies (before 28 Nov). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bCoverAtPass = true;
+	/** Review fix (28 Nov, Leaf.Tune bird bWideApproach): when none of the usual ways in is clear, try a few more headings
+	 *  inside the allowed cone (30 and 60 degrees either side, three elevations), so a limb overhead that blocks the one
+	 *  heading left on bark facing straight upwind does not hide an ant all shift. Off: the usual six only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hunt") bool bWideApproach = true;
+
+	/** Game Off N2, the puffball (Leaf.Tune bird bPuffball): the Puffballs row at the nest (one level) and, once bought,
+	 *  PuffballsMin..PuffballsMax puffballs each bird day on the upper side of boughs the colony has not cut on, from the
+	 *  tree seed and the day (their own stream). The controlled ant bursts one by walking into it or with the cut button
+	 *  beside it: the bird breaks off whatever it is doing and leaves for the rest of the day; with flies on, swarms within
+	 *  PuffballFlyRadius scatter. Recruits and returning scouts walk round them and never burst them. Off: the row is
+	 *  hidden and nothing grows. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffball = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 PuffballsMin = 2;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 PuffballsMax = 3;
+	/** Diameter (cm), drawn per puffball between these (overseer, 28 Nov: about 24; the brief's 10 to 15 was too small to
+	 *  find). The owner's to tune. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMin = 20.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMax = 28.f;
+	/** The body's height over its diameter (a slightly squashed sphere), and the short foot under it over the diameter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballSquash = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballFoot = 0.18f;
+	/** The burst prompt and the cut button reach this far (cm, from the ant to the puffball's foot). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballReach = 70.f;
+	/** Walking into one: the ant comes within its radius plus this (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballContact = 8.f;
+	/** The upper side of a bough: the bark's normal points at least this far up (z of the unit normal). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMinUp = 0.6f;
+	/** Only where the bough is at least this thick (radius, cm), and this far (cm) plus the puffball's diameter from leaf
+	 *  stalks and other branches (20: at 40 a puffball over 30 cm found no spot in the band). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMinBoughRadius = 12.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballClear = 20.f;
+	/** Only on boughs whose middle lies from 5 m under the lowest leaf the colony can still cut to this far (cm) above it,
+	 *  where its scouts go (the crown reaches a few hundred metres up). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballBandHeight = 3000.f;
+	/** Recruits and returning scouts walk round one (display only), passing this far (cm) beyond its radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballWalkRound = 9.f;
+	/** With flies on (N3): swarms within this distance (cm) of a burst scatter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballFlyRadius = 600.f;
+	/** The spore cloud: how long it lasts (s), and how fast it drifts downwind (cm/s in still air, plus per unit of wind). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float SporeSeconds = 4.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float SporeDrift = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float SporeDriftWind = 160.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 SporePuffs = 36;
+	/** Colours (linear vertex colour). The puffball is lit: about half a pale real albedo, since in sun with the scene's
+	 *  exposure 0.66 drew pure white. The spores are unlit like the wind cues, so they stay low. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballColor = FLinearColor(0.33f, 0.30f, 0.23f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballTopColor = FLinearColor(0.27f, 0.23f, 0.16f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballPoreColor = FLinearColor(0.03f, 0.022f, 0.014f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballSpentColor = FLinearColor(0.13f, 0.105f, 0.07f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor SporeColor = FLinearColor(0.05f, 0.042f, 0.026f, 0.7f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PopVolume = 0.9f;
+	/** The wind map (hold Tab): a ring round each whole puffball within its reach, like the knots' ring, in this cream
+	 *  (vertex colour on the map's unlit material, so low values), from PuffballMapRingInner to Outer times the diameter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor PuffballMapColor = FLinearColor(0.62f, 0.55f, 0.38f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingInner = 0.62f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballMapRingOuter = 0.9f;
 
 	/** Size of the visible bird: SM_Bird as imported (real size, 1 m wingspan, 62 cm long) times this; the placeholder is
 	 *  sized like it. 5: a 5 m wingspan, about 25 times life size like the ants. */
@@ -111,8 +212,8 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float PassVolume = 0.8f;
 };
 
-/** What a pass did to one ant. */
-enum class EBirdOutcome : uint8 { Knocked, Held, Missed, Gone };
+/** What a pass did to one ant. Covered: the bird's way in does not reach its bark (bCoverAtPass). */
+enum class EBirdOutcome : uint8 { Knocked, Held, Missed, Gone, Covered };
 
 /** A piece dropped on the bark (tier 2). */
 struct FBirdBait
@@ -138,6 +239,7 @@ public:
 	ABirdSystem();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void Tick(float DeltaTime) override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Bird")
@@ -184,6 +286,14 @@ public:
 	/** The hint: on the first bird day, and also on the first bird day of this game session (display only: a save that is
 	 *  past its first bird day still sees the hint once; the swoop budget does not change). */
 	bool ShouldShowHint() const { return IsPresent() && (bFirstBirdDay || bHintDay); }
+	/** Today is the first bird day, or the first bird day of this game session (the hints' day; display only). */
+	bool IsHintDay() const { return bActiveToday && (bFirstBirdDay || bHintDay); }
+	/** Where the watched group is for an ant at AntPos (the HUD's bird line while it circles, for the controlled ant):
+	 *  0 this bough (the ant is in the watched area), 1 below it, 2 around it (within HuntBandAround in height), 3 above
+	 *  it; -1 without an area. */
+	int32 GetHuntBandFor(const FVector& AntPos) const;
+	/** Leaf.BirdArea goto: a spot on the focus bough's bark (its middle sample, on top) and the bough's direction. */
+	bool GetFocusBoughSpot(FVector& OutPos, FVector& OutAlong) const;
 	/** Pieces the bird knocked off today (all ants), and how many of those were recruits' (they also count as recruit losses). */
 	int32 GetPiecesTaken() const { return PiecesTaken; }
 	int32 GetRecruitPiecesTaken() const { return RecruitPiecesTaken; }
@@ -193,6 +303,76 @@ public:
 	float GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLook, FVector& OutLookAt);
 	/** Where the visible bird is drawn (debug: Leaf.BirdInfo aim). */
 	FVector GetVisiblePosition() const { return VisPos; }
+
+	/** See FOnBirdTargetPicked. GetDiveTarget (above) reads the same target. */
+	FOnBirdTargetPicked OnTargetPicked;
+	/** Sim seconds from the call to the pass of the current dive (WarnSeconds, or WarnSecondsUnattended at an unattended
+	 *  scout), fixed at the dive's start. */
+	float GetDiveWarn() const { return DiveWarn; }
+
+	/** bHuntOldLines: the bird watches an area today (switch on and some line's bough to watch). */
+	bool HasHuntArea() const { return Tuning.bHuntOldLines && AreaBranches.Num() > 0; }
+	/** The middle of the watched area (valid with HasHuntArea). */
+	FVector GetHuntAreaMid() const { return AreaMid; }
+	/** P lies in the watched area (within HuntAreaMargin of a watched bough or its twigs). False without an area. */
+	bool IsInHuntArea(const FVector& P) const;
+	/** The first-bird-day hint may say "It watches where the colony cut yesterday": the switch is on and yesterday's lines
+	 *  left boughs to watch. */
+	bool WatchesYesterday() const { return Tuning.bHuntOldLines && NumYesterdayBoughs > 0; }
+	/** The bough (level 2 branch) a branch belongs to: itself for a bough, the parent for a twig; INDEX_NONE otherwise. */
+	static int32 BoughOf(const ATreeActor* Tree, int32 Branch);
+	/** Each line's bough (the bough of the leaf its scout cut, which its patch shares), one entry per line; lines with no
+	 *  bough are left out. Saved at day end for the next day's bird. */
+	static void LineBoughs(const ATreeActor* Tree, const TArray<FColonyLine>& InLines, TArray<int32>& Out);
+	/** Leaf.BirdArea: the watched boughs, the focus group, and every laden ant in or out of the area. */
+	void LogHunt() const;
+	/** Leaf.BirdPick: every laden ant the bird could pick now (exposure, the player's own or not, rank, way in) and the
+	 *  target it would choose (ChooseTarget, no dive). */
+	void LogTargetChoice() const;
+	/** Leaf.BirdCover survey: sample bark points on the trunk, limbs and boughs and log, by which way the bark faces, how
+	 *  many the bird could pick (exposed, with a clear way in) and from which side it would come. Same checks as the
+	 *  schedule (GetExposure, FindApproach); changes nothing. */
+	void LogCoverSurvey(int32 Samples, int32 InSeed) const;
+	/** Leaf.BirdCover try: the Index-th sampled bark point of a kind ("under", "flank", "lee", "windward", "top") on a
+	 *  bough or twig ("lee" and "windward": the trunk), with its normal and the branch direction. False if none was found. */
+	bool FindCoverSpot(const FString& Kind, int32 Index, int32 InSeed, FVector& OutPos, FVector& OutNormal, FVector& OutAlong) const;
+	/** The cover rule's tests (Leaf.BirdCover round|neighbour|baitunder): the Index-th bough or twig spot where the windward
+	 *  side (exposed, with a way in) and the windward underside 100 cm or less away (exposed, so exposure alone would let
+	 *  the bird hit it) differ: the side's way in still has a clear corridor from the underside's pass point (the old
+	 *  re-check passes) but does not reach the underside's bark (the cover rule fails). Logs both. */
+	bool FindRoundSpots(int32 Index, int32 InSeed, FVector& OutSide, FVector& OutSideN, FVector& OutUnder, FVector& OutUnderN, FVector& OutAlong) const;
+
+	// Puffballs (Game Off N2; World/BirdPuffballs.cpp).
+	/** The Puffballs row shows and puffballs can grow: the bird and Leaf.Tune bird bPuffball are on. */
+	bool ArePuffballsOn() const { return Tuning.bBird && Tuning.bPuffball; }
+	/** The puffball the cut button would burst for this ant now; INDEX_NONE if none is in reach or the ant cannot burst
+	 *  one (only the controlled ant, walking, riding or gripping; never a recruit or a scout walking home). */
+	int32 GetPuffballInReach(const AAntPawn* Ant) const;
+	/** The cut button beside a puffball: the burst is taken at the next fixed step. False if none is in reach. */
+	bool RequestBurst(AAntPawn* Ant);
+	/** The bird left for the rest of today after a puffball burst (the HUD's "gone for the day"). */
+	bool IsGoneForDay() const { return bActiveToday && bGoneForDay; }
+	/** Today a puffball sent the bird away (the recap's line; until the next day starts). */
+	bool LeftAfterPuffball() const { return bGoneForDay; }
+	int32 NumPuffballs() const { return Puffballs.Num(); }
+	/** Changes whenever today's puffballs change (grown, cleared, one burst): the wind map rebuilds its rings. */
+	int32 GetPuffballVersion() const { return PuffSetSerial * 4096 + PuffBurstSerial; }
+	/** The wind map's ring round puffball Index (inner and outer edge, laid on the bark when it grew); false for a burst one
+	 *  or an invalid index. */
+	bool GetPuffballRing(int32 Index, const TArray<FVector>*& OutInner, const TArray<FVector>*& OutOuter, FVector& OutNormal) const;
+	/** The day-start hint ("Puffballs are out on the uncut boughs..."): whole puffballs today and the bird not gone yet. */
+	bool ShouldShowPuffballHint() const { return ArePuffballsOn() && Puffballs.Num() > PuffballsBurst && !bGoneForDay; }
+	/** Leaf.Puffballs grow: grow today's puffballs again by the day's rule (bForce: also without the level or a bird day). */
+	void DebugGrowPuffballs(bool bForce);
+	/** Leaf.PuffballBurst: burst puffball Index at the next fixed step, as if the controlled ant had (state tests). */
+	void DebugBurst(int32 Index);
+	/** Leaf.PuffballOnLine: one more puffball (tests) right on line LineNumber's route, Metres from the nest along it, so
+	 *  its recruits and returning scout pass it (they walk round it and never burst it). */
+	void DebugPlaceOnLine(int32 LineNumber, float Metres);
+	/** A puffball's foot, bark normal, the bough's direction there, diameter and whether it has burst. False if none. */
+	bool GetPuffball(int32 Index, FVector& OutPos, FVector& OutNormal, FVector& OutAlong, float& OutDiameter, bool& bOutBurst) const;
+	/** Leaf.Puffballs: today's puffballs, where, and how far from the controlled ant. */
+	void LogPuffballs() const;
 
 	static ABirdSystem* Get(const UObject* WorldContext);
 
@@ -209,23 +389,44 @@ private:
 	/** The pass point and the approach corridor toward it (sim): chosen at the dive's start, checked as the target moves. */
 	void ChooseApproach();
 	bool IsCorridorClear(const FVector& PassPoint, const FVector& Dir) const;
+	/** The cover rule's one test for a way in Dir to bark at T (normal N), pulling up Gap out: the bark faces it (it leaves
+	 *  the bark at 81 degrees or less from the normal), it comes from at least MinDiveAngle above the horizon with
+	 *  bDiveFromAbove, and its corridor from the pass point is clear of wood. */
+	bool IsWayInClear(const FVector& T, const FVector& N, float Gap, const FVector& Dir) const;
+	/** sin(MinDiveAngle). */
+	float MinDiveZ() const;
 	FVector PassPoint() const;
 	EBirdOutcome TestAnt(AAntPawn* Ant, float& OutExposure);
 	/** Laden ants a gust could blow off, scouts by roster index then recruits by pool index (a fixed order). */
 	void GatherLaden(TArray<AAntPawn*>& Out) const;
-	/** Best target now: exposed bait first (tier 2), else the most exposed laden ant. False if none. */
-	bool ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden) const;
+	/** Best target now: exposed bait first (tier 2), else the most exposed laden ant (bHuntOldLines: of those in the watched
+	 *  area while any laden ant is in it). False if none. OutInArea: laden ants in the area (0 without one). */
+	bool ChooseTarget(AAntPawn*& OutAnt, int32& OutBait, float& OutExposure, int32& OutLaden, int32& OutInArea) const;
 	void GoOff(const TCHAR* Why);
 	void ClearBaits();
+	/** bHuntOldLines: bring the watched boughs up to date with today's lines (cheap when nothing changed). */
+	void RefreshHunt();
+	/** Pick the group of watched boughs the bird circles beside (seeded, weighted by lines), and build its area. */
+	void ChooseHuntFocus(const TCHAR* Why);
+	void BuildHuntArea();
+	/** One watched bough's entry (adds it, or counts one more line on it). */
+	void AddHuntBough(int32 Bough, bool bToday);
 	bool InShift() const;
-	/** "worker 1 (yours)", "recruit 4". */
+	/** The ant is the player's own for the bird: controlled, and not a scout the player only watches on its way home
+	 *  (ADayDirector::IsWatchingReturning). PlayerPreference and the unattended scout's warning read this. */
+	bool IsPlayersOwn(const AAntPawn* A) const;
+	/** "worker 1 (yours)", "worker 2 (watched on its way home)", "recruit 4". */
 	FString Describe(const AAntPawn* Ant) const;
 	void PlaySound(const TCHAR* Name, const TCHAR* Fallback, float Volume, const FVector& At) const;
 
 	// Visible bird.
 	void UpdateVisual(float Dt);
-	/** The circle round a point upwind of Anchor (the followed ant), clear of wood. */
-	void ComputeCircle(const FVector& Anchor);
+	/** The circle round a point out from Anchor along Dir (upwind of the followed ant, or out beyond the watched area),
+	 *  clear of wood. */
+	void ComputeCircle(const FVector& Anchor, const FVector& Dir);
+	/** What the circle is centred on now: the watched area (bHuntOldLines), else the followed ant on the upwind side. False
+	 *  (OutAnchor untouched) with neither. */
+	bool CircleAnchorNow(FVector& OutAnchor, FVector& OutDir) const;
 	void BeginVisualDive();
 	/** The visible dive's curve at time T of the dive (its state time): position, and velocity (cm/s) and progress 0..1 if
 	 *  asked. For the current target and approach; display only. */
@@ -244,11 +445,53 @@ private:
 	bool FindApproach(const FVector& T, const FVector& N, float Gap, FVector& OutDir) const;
 	void SetVisible(bool bVisible);
 
+	// Puffballs (sim; World/BirdPuffballs.cpp).
+	struct FPuffball
+	{
+		FVector Pos = FVector::ZeroVector;      // its foot on the bark
+		FVector Normal = FVector::UpVector;     // the bark's normal there
+		FVector Along = FVector::ForwardVector; // the bough's direction there (look)
+		float Diameter = 12.f;
+		int32 Bough = INDEX_NONE;
+		float Look = 0.f;                       // 0..1, per puffball (shape and colour wobble)
+		TArray<FVector> RingIn, RingOut;        // the wind map's ring, on the bark (GrowPuffballs)
+		bool bBurst = false;
+		float VisBurst = -1.f;                  // visible: seconds since its burst was shown; < 0 whole
+	};
+	struct FSpore
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		float Age = 0.f, Life = 3.f, Size0 = 3.f, Size1 = 30.f, Shade = 1.f, Alpha = 1.f;
+	};
+	/** Today's puffballs (StartDay): none without the level, the switch, or a bird day (bForce: regardless). */
+	void GrowPuffballs(bool bForce);
+	/** One fixed step: the cut button's request and the controlled ant walking into one (Shift only). */
+	void AdvancePuffballs();
+	void BurstPuffball(int32 Index, const AAntPawn* By, const TCHAR* How);
+	/** The burst sends the bird away for the day, whatever its state. */
+	void LeaveForDay(int32 Puffball);
+	bool CanBurst(const AAntPawn* Ant) const;
+	/** The ant is on the puffball's side of the wood (bark facing the same way, within 100 degrees); with bCheckWood also
+	 *  no wood on the straight line between them (the cut button's 70 cm reach). */
+	bool IsSameSide(const FVector& AntPos, const FVector& AntN, int32 Index, bool bCheckWood) const;
+	int32 PuffballLevel() const;
+	/** Hands the whole puffballs to the walk-round (World/PuffballAvoid.h). */
+	void PublishPuffballs() const;
+	void UpdatePuffballVisual(float Dt);
+	void BuildPuffballMesh();
+	void UpdateSpores(float Dt);
+
 	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UStaticMeshComponent> BirdMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BirdMID;
 	UPROPERTY() TObjectPtr<UMaterialInterface> BasicMaterial;
 	UPROPERTY() TObjectPtr<UStaticMesh> SphereMesh;
 	UPROPERTY() TObjectPtr<UStaticMesh> CylinderMesh;
+	/** Puffballs: every puffball in one section (one draw call), and the spore cloud's soft quads. */
+	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UProceduralMeshComponent> PuffballMesh;
+	UPROPERTY(VisibleAnywhere, Category = "Bird") TObjectPtr<UProceduralMeshComponent> SporeMesh;
+	UPROPERTY() TObjectPtr<UMaterialInterface> PuffballMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInterface> SporeMaterial;
 	UPROPERTY(Transient) TObjectPtr<ATreeActor> Tree;
 	UPROPERTY(Transient) TObjectPtr<AWindSystem> Wind;
 	UPROPERTY(Transient) TObjectPtr<ADayDirector> Director;
@@ -295,6 +538,57 @@ private:
 	/** Sim: how the bird comes in to its pass (from the target's bark out along this), and how far out it pulls up. */
 	FVector ApproachDir = FVector::ForwardVector;
 	float DiveGap = 80.f;
+	/** The current dive's time from the call to the pass (WarnSeconds or WarnSecondsUnattended), set at its start. */
+	float DiveWarn = 2.5f;
+
+	// Where it hunts (bHuntOldLines; sim).
+	struct FHuntBough
+	{
+		int32 Bough = INDEX_NONE;
+		/** The bough and its twigs. */
+		TArray<int32> Branches;
+		/** Mean of their centreline samples. */
+		FVector Mid = FVector::ZeroVector;
+		int32 YesterdayLines = 0;
+		int32 TodayLines = 0;
+	};
+	TArray<FHuntBough> HuntBoughs;
+	/** Yesterday's lines that left a bough to watch (from the save). */
+	int32 NumYesterdayBoughs = 0;
+	/** Today's lines already counted into HuntBoughs. */
+	int32 HuntLinesSeen = 0;
+	/** HuntBoughs index of the swoop's focus; INDEX_NONE before one is chosen. */
+	int32 HuntFocus = INDEX_NONE;
+	/** Branches of the focus group (its boughs and their twigs), their bounds grown by HuntAreaMargin, and its middle. */
+	TArray<int32> AreaBranches;
+	FBox AreaBox = FBox(ForceInit);
+	FVector AreaMid = FVector::ZeroVector;
+	/** Today's dives at ants inside the watched area and elsewhere (the day summary). */
+	int32 DivesInArea = 0;
+	int32 DivesOutside = 0;
+
+	// Puffballs (sim).
+	TArray<FPuffball> Puffballs;
+	int32 PuffballsBurst = 0;
+	/** A puffball burst today sent the bird away; the state it was in then. */
+	bool bGoneForDay = false;
+	EBirdState GoneFrom = EBirdState::Off;
+	int32 BurstRequest = INDEX_NONE;
+	bool bBurstByCommand = false;
+	TWeakObjectPtr<AAntPawn> BurstRequestBy;
+	/** Walking into one: the controlled ant's position at the last check (the path since then is tested). */
+	TWeakObjectPtr<const AAntPawn> LastContactAnt;
+	FVector LastContactPos = FVector::ZeroVector;
+	/** Bumped when today's set changes (grown, cleared) and at each burst, so the visible part follows once. */
+	int32 PuffSetSerial = 0;
+	int32 PuffBurstSerial = 0;
+	// Puffballs (visible).
+	int32 VisPuffSetSerial = -1;
+	int32 VisPuffBurstSerial = 0;
+	TArray<FSpore> Spores;
+	FRandomStream SporeRand;
+	/** Quads in the spore section as made (it is updated in place while the count stays). */
+	int32 SporeQuadCap = 0;
 
 	// Visible bird (real time).
 	bool bVisShown = false;

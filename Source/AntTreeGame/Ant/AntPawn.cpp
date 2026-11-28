@@ -2,6 +2,7 @@
 #include "AntTreeGame.h"
 #include "Debug/LeafDebug.h"
 #include "Colony/LineSystem.h"
+#include "World/FlySystem.h"
 #include "Ant/AntMovementComponent.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
@@ -24,6 +25,9 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+
+/** A ride needs this much trail (cm) ahead of where it would start (P6): at a trail's very end there is nothing to ride. */
+static constexpr float RideMinLeft = 50.f;
 
 namespace
 {
@@ -473,6 +477,23 @@ void AAntPawn::UpdateIdle(float Dt)
 		IdleHead = FVector(HeadYaw, HeadPitch, 0.f) * Bl;
 		IdleLeg = FVector(Leg[0] * Bl, Leg[1] * Bl, (Leg[0] > 0.f || Leg[1] > 0.f) ? Stroke : 0.f);
 	}
+	if (FliesShakeTime >= 0.f)
+	{
+		// Flies: a quick shake of the head (and a flick of the antennae) as the piece goes. Visual only.
+		FliesShakeTime += Dt;
+		constexpr float ShakeSeconds = 0.8f;
+		if (FliesShakeTime >= ShakeSeconds)
+		{
+			FliesShakeTime = -1.f;
+		}
+		else
+		{
+			const float Shake = FMath::Sin(FliesShakeTime * 2.f * PI * 5.f) * 0.38f * FMath::Sin(PI * FliesShakeTime / ShakeSeconds);
+			IdleHead.X += Shake;
+			IdleAntL.X += 0.6f * Shake;
+			IdleAntR.X -= 0.6f * Shake;
+		}
+	}
 	PushIdle();
 
 	if (IdleLogging() && (IsPlayerControlled() || IdleStand > 0.f || IdleBlend > 0.f))
@@ -635,6 +656,49 @@ void AAntPawn::SetWorker(int32 Index, int32 Path)
 	WorkerIndex = Index;
 	PathIndex = Path;
 	LastRecordPos = GetActorLocation();
+	LastRecordNormal = Movement ? Movement->GetSurfaceNormal() : FVector::UpVector;
+}
+
+namespace
+{
+	/** Whether the straight step A-B comes within 0.25 cm of the wood (samples every 1 cm; Height is the trail's). */
+	bool StepTouchesWood(const FTreeField& F, const FVector& A, const FVector& B, double Height)
+	{
+		const int32 N = FMath::Max(2, FMath::CeilToInt(FVector::Dist(A, B)));
+		for (int32 j = 1; j < N; ++j)
+		{
+			if (F.Distance(FMath::Lerp(A, B, double(j) / N)) < Height - 1.25) return true;
+		}
+		return false;
+	}
+
+	void AppendStep(const FTreeField& F, const FVector& A, const FTrailPoint& B, double Height, int32 Depth, TArray<FTrailPoint>& Out)
+	{
+		if (Depth < 3 && StepTouchesWood(F, A, B.Pos, Height))
+		{
+			FVector M = FMath::Lerp(A, B.Pos, 0.5), N;
+			if (F.Project(M, N, Height) && FVector::DistSquared(M, A) > 0.25 && FVector::DistSquared(M, B.Pos) > 0.25)
+			{
+				AppendStep(F, A, FTrailPoint{ M, N }, Height, Depth + 1, Out);
+				AppendStep(F, M, B, Height, Depth + 1, Out);
+				return;
+			}
+		}
+		Out.Add(B);
+	}
+}
+
+void AAntPawn::AppendSteppedPoints(const FTreeField& F, const FVector& LastPos, const FTrailPoint& P, double Height, TArray<FTrailPoint>& Out)
+{
+	AppendStep(F, LastPos, P, Height, 0, Out);
+}
+
+bool AAntPawn::ShouldRecordPoint(const FVector& P, const FVector& N, const FVector& LastPos, const FVector& LastN, float Spacing,
+	bool bTurns, float TurnDegrees)
+{
+	const double D2 = FVector::DistSquared(P, LastPos);
+	if (D2 >= (double)Spacing * Spacing) return true;
+	return bTurns && D2 >= 1.0 && FVector::DotProduct(N.GetSafeNormal(), LastN.GetSafeNormal()) < FMath::Cos(FMath::DegreesToRadians(TurnDegrees));
 }
 
 void AAntPawn::SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld)
@@ -945,6 +1009,7 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	}
 	// R1: how the cut arc judges this piece on the trail home and the leaves, before the bite changes the leaf (scouts).
 	CutJudgement = RouteRisk::FJudgement();
+	LineJudgement = RouteRisk::FJudgement();
 	if (!bRecruit && IsRouteRiskOn()) CutJudgement = JudgeRoute(Leaf, Size);
 	// Where the piece comes out, taken before the bite changes the leaf.
 	FVector2f BiteC = FVector2f::ZeroVector;
@@ -966,6 +1031,17 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	LastCut.Normal = Movement->GetSurfaceNormal();
 	LastCut.Size = Size;
 	LastCut.Richness = CarriedRichness;
+	// Short routes: the cut's own spot goes into this scout's walk, so its line starts on the walk at the cut (never a
+	// chord from a sample on a neighbouring twig).
+	if (!bRecruit && PathIndex != INDEX_NONE && Director && Director->AreShortLinesOn())
+	{
+		if (ATrailNetwork* Trails = GetTrails())
+		{
+			Trails->AddPoint(PathIndex, LastCut.Pos, LastCut.Normal);
+			LastRecordPos = LastCut.Pos;
+			LastRecordNormal = LastCut.Normal;
+		}
+	}
 	if (!bRecruit && bClean)
 	{
 		LeafSound::Play(this, TEXT("cut_clean"), 0.7f);
@@ -986,6 +1062,10 @@ bool AAntPawn::TakeBite(int32 Leaf, float Size, float Cap, bool bAnimate)
 	if (CutJudgement.bValid)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Route risk: worker %d cut leaf %d: %s"), WorkerIndex, Leaf, *RouteRisk::Describe(CutJudgement));
+		// The line's judgement: the same cut on the walk as it is now (short routes have added the cut spot) and the leaf
+		// as bitten, so it judges exactly the route and patch ALineSystem::AddLine will build (and shares the walk's search).
+		LineJudgement = JudgeRoute(Leaf, Size, false, true);
+		UE_LOG(LogLeafline, Log, TEXT("Route risk line judgement: worker %d leaf %d: %s"), WorkerIndex, Leaf, *RouteRisk::Describe(LineJudgement));
 	}
 	return true;
 }
@@ -996,9 +1076,9 @@ bool AAntPawn::IsRouteRiskOn() const
 	return D && D->CleanCut.bRouteRisk;
 }
 
-RouteRisk::FJudgement AAntPawn::JudgeRoute(int32 Leaf, float Size01, bool bQuantised) const
+RouteRisk::FJudgement AAntPawn::JudgeRoute(int32 Leaf, float Size01, bool bQuantised, bool bCutLeafBitten) const
 {
-	return RouteRisk::Judge(*this, Leaf, Size01, RouteCache, bQuantised);
+	return RouteRisk::Judge(*this, Leaf, Size01, RouteCache, bQuantised, bCutLeafBitten);
 }
 
 void AAntPawn::UpdateRouteTint()
@@ -1311,7 +1391,10 @@ void AAntPawn::UpdateRiding(float Dt)
 		TrailCheckTimer = 0.15f;
 		int32 P, I;
 		ADayDirector* D = GetDirector();
-		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex);
+		// Only a trail with something left to ride counts (RideMinLeft), so a short spur at a fork never hides a longer
+		// trail in reach, nor shows the ride prompt.
+		bTrailInReach = Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), P, I, PathIndex,
+			RideMinLeft);
 		// On another worker's trail (not the one this ant is laying under its feet): walk faster.
 		Movement->SetOnTrail(bTrailInReach && Trails->FindRideStart(Movement->GetSurfacePosition(), 22.f, Movement->GetBodyForward(), P, I, PathIndex));
 	}
@@ -1323,19 +1406,32 @@ void AAntPawn::UpdateRiding(float Dt)
 	{
 		int32 Path, Index;
 		ADayDirector* D = GetDirector();
-		// Nothing left to ride at a trail's very end (under 50 cm along it): holding F there started and finished a ride
-		// every frame (two state changes a frame in the log).
-		double Left = 0.0;
-		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex))
-		{
-			const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
-			for (int32 i = Index + 1; i < Pts.Num() && Left < 50.0; ++i) Left += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
-		}
-		if (Left >= 50.0)
+		// Nothing left to ride at a trail's very end (under RideMinLeft along it): holding F there started and finished a
+		// ride every frame (two state changes a frame in the log). The search skips such points before it ranks.
+		if (Trails->FindRideStart(Movement->GetSurfacePosition(), D ? D->Tuning.RideReach : 60.f, Movement->GetBodyForward(), Path, Index, PathIndex,
+			RideMinLeft))
 		{
 			Movement->StartFollow(Trails->GetPoints(Path), Index, 1, EAntState::Riding, true);
+			// A speeding-up ride also eases before forks in the trails: where another trail leaves or joins this one.
+			int32 Forks = 0;
+			FString ForkAt;
+			if (Movement->IsRampedRide() && Movement->Tuning.bRideEaseForks)
+			{
+				TArray<uint8> ForkMask;
+				Trails->FindForks(Path, PathIndex, 25.f, ForkMask);
+				const TArray<FTrailPoint>& Pts = Trails->GetPoints(Path);
+				double Along = 0.0;
+				for (int32 i = 0; i < ForkMask.Num(); ++i)
+				{
+					if (i > 0) Along += FVector::Dist(Pts[i - 1].Pos, Pts[i].Pos);
+					if (!ForkMask[i]) continue;
+					if (++Forks <= 6) ForkAt += FString::Printf(TEXT("%s%.1f"), Forks > 1 ? TEXT(", ") : TEXT(" at "), Along / 100.0);
+				}
+				if (Forks > 0) ForkAt += TEXT(" m");
+				Movement->SetFollowForks(MoveTemp(ForkMask));
+			}
 			UE_LOG(LogLeafline, Log, TEXT("%s: riding trail %d from point %d of %d%s"), *GetName(), Path, Index, Trails->GetPoints(Path).Num(),
-				Movement->IsRideRampOn() ? TEXT(" (speeding up)") : TEXT(""));
+				Movement->IsRideRampOn() ? *FString::Printf(TEXT(" (speeding up; %d forks%s)"), Forks, *ForkAt) : TEXT(""));
 		}
 	}
 	else if (!bFollowHeld && State == EAntState::Riding)
@@ -1382,6 +1478,12 @@ void AAntPawn::UpdateGrip()
 	{
 		Movement->SetState(EAntState::Walking);
 	}
+}
+
+void AAntPawn::DebugGripNow(bool bOn)
+{
+	bGripHeld = bOn;
+	if (Movement) UpdateGrip();
 }
 
 float AAntPawn::GetGripMultiplier() const
@@ -1523,6 +1625,39 @@ void AAntPawn::StopWindPushNow(const TCHAR* Why)
 
 void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Cause)
 {
+	if (Cause == EBlowOffCause::Flies)
+	{
+		// Pestered by flies (World/FlySystem.*): the ant shakes its head and lets its piece go; it does not fall, and walks
+		// on home on the route it was following. The callbacks are a blow-off's, so the line counts the piece as lost, a
+		// recruit loses this trip, and the day's flow (HasWork, the roster) needs nothing new.
+		const bool bHadPiece = IsCarrying();
+		UE_LOG(LogLeafline, Log, TEXT("%s: pestered by flies, lets its piece go (fragment %.1f, state %s); it walks on home"),
+			*GetName(), CarriedMass, *UEnum::GetValueAsString(Movement->GetState()));
+		// Cleared first (ClearFragment hides the mesh), then the piece is shown again for its tumble, as a blow-off does.
+		ClearFragment();
+		if (bHadPiece && FragmentMesh)
+		{
+			// The piece slips from the jaws and tumbles down past the bark.
+			SwingTime = -1.f;
+			FragmentMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+			FragmentMesh->SetVisibility(true);
+			const FVector N = Movement->GetSurfaceNormal();
+			FlutterVelocity = N * 90.0 + FVector(0.0, 0.0, 40.0);
+			FlutterSpinAxis = FVector::CrossProduct(N, FVector::UpVector).GetSafeNormal();
+			if (FlutterSpinAxis.IsNearlyZero()) FlutterSpinAxis = FVector::ForwardVector;
+			FlutterTime = 0.f;
+		}
+		FliesShakeTime = 0.f;
+		if (bRecruit)
+		{
+			if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece, Cause);
+		}
+		else if (ADayDirector* D = GetDirector())
+		{
+			D->OnBlownOff(this, Cause);
+		}
+		return;
+	}
 	if (!bRecruit) LeafSound::Play(this, TEXT("blown_off"), 0.8f);
 	LeafSound::Stop(CutLoop);
 	if (Cause == EBlowOffCause::Bird)
@@ -1571,12 +1706,38 @@ void AAntPawn::BlowOff(float Force, float Hold, float Exposure, EBlowOffCause Ca
 	Movement->StartFall(Wind ? Wind->GetDirection() : FVector::ForwardVector);
 	if (bRecruit)
 	{
-		if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece);
+		if (ALineSystem* Lines = LineOwner.Get()) Lines->OnRecruitBlownOff(this, bHadPiece, Cause);
 	}
 	else if (ADayDirector* D = GetDirector())
 	{
-		D->OnBlownOff(this);
+		D->OnBlownOff(this, Cause);
 	}
+}
+
+void AAntPawn::SetPieceGuarded(bool bGuarded)
+{
+	bPieceGuarded = bGuarded && IsCarrying();
+	if (bPieceGuarded && !GuardMesh && FragmentMesh && Body && Body->GetStaticMesh())
+	{
+		GuardMesh = NewObject<UStaticMeshComponent>(this, TEXT("Guard"));
+		GuardMesh->SetupAttachment(FragmentMesh);
+		GuardMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		GuardMesh->SetCastShadow(false);
+		GuardMesh->RegisterComponent();
+	}
+	if (!GuardMesh) return;
+	if (bPieceGuarded)
+	{
+		// Standing on the piece's upper rim (the piece is upright in its XZ plane, centred R * 0.95 up), facing along it.
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		const float S = Flies ? Flies->Tuning.GuardScale : 0.33f;
+		const float R = 0.5f * DiameterForSize(CarriedSize);
+		if (GuardMesh->GetStaticMesh() != Body->GetStaticMesh()) GuardMesh->SetStaticMesh(Body->GetStaticMesh());
+		GuardMesh->SetMaterial(0, Body->GetMaterial(0));
+		GuardMesh->SetRelativeLocationAndRotation(FVector(-2.f, 0.f, R * 1.9f + 0.4f), FRotator::ZeroRotator);
+		GuardMesh->SetRelativeScale3D(FVector(S));
+	}
+	GuardMesh->SetVisibility(bPieceGuarded);
 }
 
 void AAntPawn::DropCarried()
@@ -1630,51 +1791,116 @@ void AAntPawn::UpdateRecording()
 	ATrailNetwork* Trails = GetTrails();
 	if (PathIndex == INDEX_NONE || !Trails) return;
 	const EAntState State = Movement->GetState();
-	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends.
-	if (State == EAntState::Riding && RideLaid < 0)
-	{
-		RideLaid = 0;
-		RideLaidLength = 0.0;
-	}
-	else if (State != EAntState::Riding && RideLaid >= 0)
+	// A ride lays this scout's own trail as a walk does: count it, and log it when the ride ends. A ride that starts in
+	// the frame another ended (F held at a trail's end where another trail goes on) has a new follow serial.
+	const int32 Serial = Movement->GetFollowSerial();
+	const bool bNewRide = State == EAntState::Riding && (RideLaid < 0 || Serial != RideRecSerial);
+	if (RideLaid >= 0 && (State != EAntState::Riding || bNewRide))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("%s: laid %d points of its own trail while riding, %.1f m (%.1f cm apart)"), *GetName(), RideLaid,
 			RideLaidLength / 100.0, RideLaid > 0 ? RideLaidLength / RideLaid : 0.0);
 		RideLaid = -1;
 	}
+	if (bNewRide)
+	{
+		RideLaid = 0;
+		RideLaidLength = 0.0;
+		RideRecSerial = Serial;
+		bRideRecOn = false;
+	}
+	if (State != EAntState::Riding) bRideRecOn = false;
 	if (State == EAntState::Returning || State == EAntState::Falling || State == EAntState::WalkingHome) return;
 	const ADayDirector* D = GetDirector();
 	const float Spacing = D ? D->Tuning.PathSpacing : 10.f;
-	const FVector P = Movement->GetSurfacePosition();
-	if (FVector::DistSquared(P, LastRecordPos) >= Spacing * Spacing)
+	const bool bTurns = D && D->Tuning.bRecordTurns;
+	const float TurnDeg = D ? D->Tuning.RecordTurnDegrees : 30.f;
+	// A speeding-up ride (P6) covers up to 18 cm a frame at 60 fps and over a metre in a long frame. It lays this scout's
+	// trail along the trail it rides instead: a point every Spacing up to the point followed, projected onto the bark (a
+	// short route's straight steps can run under it), however far the ride got this frame.
+	const bool bRampedRide = State == EAntState::Riding && Movement->IsRampedRide();
+	const ATreeActor* Tree = bRampedRide ? GetTree() : nullptr;
+	if (Tree)
 	{
-		// A fast ride (up to RideTopSpeed, P6) covers more than one spacing a frame: fill in points projected onto the bark,
-		// so the trail it lays is as dense as before. Ramped rides only, and only for a gap a ride makes (not a teleport).
-		const double Gap = FVector::Dist(P, LastRecordPos);
-		const int32 Fill = State == EAntState::Riding && Movement->IsRideRampOn() && Gap < Spacing * 10.0 && Trails->GetPoints(PathIndex).Num() > 0
-			? FMath::FloorToInt(Gap / Spacing) - 1 : 0;
-		const ATreeActor* Tree = Fill > 0 ? GetTree() : nullptr;
-		for (int32 k = 1; Tree && k <= Fill; ++k)
+		const TArray<FTrailPoint>& FP = Movement->GetFollowPoints();
+		const int32 Dir = Movement->GetFollowDir();
+		const int32 ToIndex = Movement->GetFollowIndex();
+		const double ToFrac = Movement->GetFollowFrac();
+		if (!bRideRecOn)
 		{
-			FVector Q = FMath::Lerp(LastRecordPos, P, double(k) / (Fill + 1)), N;
-			if (Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight))
-			{
-				Trails->AddPoint(PathIndex, Q, N);
-				if (RideLaid >= 0) ++RideLaid;
-			}
+			bRideRecOn = true;
+			RideRecIndex = ToIndex;
+			RideRecFrac = ToFrac;
 		}
-		Trails->AddPoint(PathIndex, P, Movement->GetSurfaceNormal());
+		// Half-spacing steps along the ridden trail; a point is laid wherever one is a full spacing from the last.
+		for (int32 Guard = 0; Guard < 20000 && FP.IsValidIndex(RideRecIndex) && FP.IsValidIndex(RideRecIndex + Dir)
+			&& ((RideRecIndex - ToIndex) * Dir < 0 || (RideRecIndex == ToIndex && RideRecFrac < ToFrac)); ++Guard)
+		{
+			const FVector A = FP[RideRecIndex].Pos, B = FP[RideRecIndex + Dir].Pos;
+			const double Seg = FMath::Max(FVector::Dist(A, B), 0.01);
+			const double EndFrac = RideRecIndex == ToIndex ? ToFrac : 1.0;
+			RideRecFrac = FMath::Min(RideRecFrac + 0.5 * Spacing / Seg, EndFrac);
+			FVector Q = FMath::Lerp(A, B, RideRecFrac), N;
+			if (RideRecFrac >= 1.0)
+			{
+				RideRecIndex += Dir;
+				RideRecFrac = 0.0;
+			}
+			if (!bTurns)
+			{
+				if (FVector::DistSquared(Q, LastRecordPos) < Spacing * Spacing || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
+			}
+			else
+			{
+				// By turn the bark's normal at the point decides too, so it is projected first.
+				if (FVector::DistSquared(Q, LastRecordPos) < 1.0 || !Tree->GetField().Project(Q, N, Movement->Tuning.RideHeight)) continue;
+				if (!ShouldRecordPoint(Q, N, LastRecordPos, LastRecordNormal, Spacing, true, TurnDeg)) continue;
+			}
+			LayRecorded(Trails, Q, N, bTurns ? &Tree->GetField() : nullptr);
+		}
+		return;
+	}
+	const FVector P = Movement->GetSurfacePosition();
+	const FVector PN = Movement->GetSurfaceNormal();
+	if (ShouldRecordPoint(P, PN, LastRecordPos, LastRecordNormal, Spacing, bTurns, TurnDeg))
+	{
+		const ATreeActor* StepTree = bTurns ? GetTree() : nullptr;
+		LayRecorded(Trails, P, PN, StepTree ? &StepTree->GetField() : nullptr);
+	}
+}
+
+void AAntPawn::LayRecorded(ATrailNetwork* Trails, const FVector& P, const FVector& N, const FTreeField* StepField)
+{
+	// With the step check (recording by turn): the step from the last point, in pieces that stay off the wood.
+	TArray<FTrailPoint, TInlineAllocator<8>> Pieces;
+	if (StepField)
+	{
+		TArray<FTrailPoint> Out;
+		AppendSteppedPoints(*StepField, LastRecordPos, FTrailPoint{ P, N }, Movement->Tuning.RideHeight, Out);
+		if (Out.Num() > 1)
+		{
+			UE_LOG(LogLeafline, Verbose, TEXT("%s: a recorded step would touch the wood; laid in %d pieces"), *GetName(), Out.Num());
+		}
+		Pieces.Append(Out);
+	}
+	else
+	{
+		Pieces.Add(FTrailPoint{ P, N });
+	}
+	for (const FTrailPoint& Pt : Pieces)
+	{
+		Trails->AddPoint(PathIndex, Pt.Pos, Pt.Normal);
 		if (RideLaid >= 0)
 		{
 			++RideLaid;
-			RideLaidLength += Gap;
+			RideLaidLength += FVector::Dist(Pt.Pos, LastRecordPos);
 		}
-		LastRecordPos = P;
-		// R1: the trail's exposure, point by point as it is laid (the running maximum the cut arc reads).
-		if (IsRouteRiskOn())
-		{
-			if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree());
-		}
+		LastRecordPos = Pt.Pos;
+		LastRecordNormal = Pt.Normal;
+	}
+	// R1: the trail's exposure, point by point as it is laid (the running maximum the cut arc falls back on).
+	if (IsRouteRiskOn())
+	{
+		if (const AWindSystem* Wind = AWindSystem::Get(this)) RouteRisk::GetPath(*Trails, PathIndex, *Wind, GetTree());
 	}
 }
 
@@ -1690,13 +1916,17 @@ void AAntPawn::StartReturn()
 	// The follower walks the straight line and projects onto the nearest bark: a jump is only taken where it stays on it.
 	auto CanCross = [Tree](const FVector& A, const FVector& B) { return Tree && Tree->StaysOnBark(A, B); };
 	const ADayDirector* Dir = GetDirector();
-	if (Dir && Tree && Dir->Tuning.bShortLines)
+	if (Dir && Tree && Dir->AreShortLinesOn())
 	{
 		// Short routes (P2): home the way its line goes, without the loops and side trips.
 		FShortRouteRules Rules;
 		Rules.Reach = Dir->Tuning.ShortcutReach;
 		Rules.Detour = Dir->Tuning.ShortcutDetour;
-		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, 100.f, CanCross, Tree->GetField(), Rules, Route);
+		FShortRouteStats S;
+		Trails->BuildShortRoute(Movement->GetSurfacePosition(), Movement->GetSurfaceNormal(), PathIndex, *Tree, Rules, Route, &S);
+		UE_LOG(LogLeafline, Log, TEXT("%s: short route home %.1f m (built in %.1f ms; search %.1f ms: steps found in %.1f, tested in %.1f; %d rounds: %d tested, %d known before, %d laid, %d refused%s%s%s)"), *GetName(),
+			S.Length / 100.0, S.Ms, S.SearchMs, S.GraphMs, S.TestMs, S.Rounds, S.Tests, S.Reused, S.Laid, S.Rejected, S.bCapped ? TEXT(", capped") : TEXT(""),
+			S.bOutOfTime ? TEXT(", out of time") : TEXT(""), S.bRawWalk ? TEXT(", raw walk (nothing of its own qualified)") : TEXT(""));
 	}
 	else
 	{
@@ -1725,10 +1955,18 @@ void AAntPawn::SetFragment(float Size01)
 	Movement->CarriedMass = CarriedMass;
 	BuildFragmentMesh(DiameterForSize(CarriedSize));
 	FragmentMesh->SetVisibility(true);
+	// Guards (N3 tier 2): a scout's piece is guarded from level 1 (recruits' pieces: by trip count, ALineSystem).
+	if (!bRecruit)
+	{
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		SetPieceGuarded(Flies && Flies->AreScoutPiecesGuarded());
+	}
 }
 
 void AAntPawn::ClearFragment()
 {
+	bPieceGuarded = false;
+	if (GuardMesh) GuardMesh->SetVisibility(false);
 	CarriedSize = 0.f;
 	CarriedMass = 0.f;
 	CarriedRichness = 1.f;

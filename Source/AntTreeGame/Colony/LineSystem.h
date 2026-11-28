@@ -12,6 +12,8 @@ class AWindSystem;
 class ADayDirector;
 class AAntPawn;
 class ABirdSystem;
+class AFlySystem;
+enum class EBlowOffCause : uint8;
 
 /** Recruit, line and harvest numbers. */
 USTRUCT(BlueprintType)
@@ -176,7 +178,7 @@ public:
 	void OnScoutPieceResolved(int32 Worker, bool bHome, float Mass);
 
 	// Recruit callbacks from AAntPawn.
-	void OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece);
+	void OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece, EBlowOffCause Cause);
 
 	/** Sim speed: 1 during shifts. The director sets HarvestSpeed or SkipSpeed. */
 	void SetSpeedFactor(float Factor) { SpeedFactor = FMath::Max(Factor, 0.f); }
@@ -209,6 +211,8 @@ public:
 	AAntPawn* GetRecruitPawn(int32 Index) const { return Recruits.IsValidIndex(Index) ? Recruits[Index].Pawn.Get() : nullptr; }
 	/** The bird (World/BirdSystem.*) steps in the same fixed steps, after the ants. */
 	void SetBird(ABirdSystem* InBird) { Bird = InBird; }
+	/** The flies (World/FlySystem.*) step in the same fixed steps, after the bird. */
+	void SetFlies(AFlySystem* InFlies) { Flies = InFlies; }
 	/** The patch around a leaf at a template size (cached by leaf and size). False if the leaf is invalid. */
 	bool GetPatchPreview(int32 Leaf, float Template, FPatchPreview& Out) const;
 	/** The leaves a line from a cut on CutLeaf at Template would work, as AddLine builds its patch (before the approaches
@@ -248,6 +252,7 @@ private:
 		int32 LegStart = 0;           // route index where the approach begins
 		int32 ReturnFrom = 0;         // route index to walk home from (where it stopped to cut)
 		double StateSince = 0.0;      // sim time of the last state change
+		bool bGuarded = false;        // Guards (N3 tier 2): this trip's piece carries a guard
 		FVector ProgressPos = FVector::ZeroVector; // fallen: where it last made headway, and when
 		double ProgressTime = 0.0;
 		TArray<FTrailPoint> Route;    // line route + approach
@@ -280,6 +285,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<AWindSystem> Wind;
 	UPROPERTY(Transient) TObjectPtr<ADayDirector> Director;
 	UPROPERTY(Transient) TObjectPtr<ABirdSystem> Bird;
+	UPROPERTY(Transient) TObjectPtr<AFlySystem> Flies;
 
 	TArray<FColonyLine> Lines;
 	TArray<FRecruit> Recruits;
@@ -301,6 +307,8 @@ private:
 	float CutReach = 80.f;
 	mutable double PreviewCacheTime = 0.0;
 	int32 RecruitLosses = 0;
+	/** Recruit departures today, in order (Guards pick every Nth by this count). */
+	int32 TripsToday = 0;
 	int32 Fallbacks = 0;
 	bool bGlowDirty = false;
 	double LastDeliveryReal = -1000.0;

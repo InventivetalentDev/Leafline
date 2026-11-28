@@ -1,5 +1,5 @@
 """Leafline audio generator. Pure synthesis (numpy only), fixed seed.
-Run: uv run --with numpy python Tools/audio/make_audio.py [outdir]
+Run: uv run --with numpy python Tools/audio/make_audio.py [outdir] [name ...]   (names: only those sounds, e.g. flies_hum)
 Key of all tonal material: C major (chime, upgrade, milestone, day_end, pad)."""
 import sys, wave, os
 import numpy as np
@@ -346,9 +346,81 @@ def bird_pass():
     y += 0.25 * band(noise(n, r), 150, 450, 2) * np.sin(np.pi * p) ** 2   # soft air body
     return norm(fade(y, 0.02, 0.12), -10.0)
 
+def flies_hum():
+    """The hum of a swarm of small flies (N3), a 4 s loop. Twelve buzzing voices at 190 to 260 Hz, rich in harmonics,
+    each with its own quick, irregular wobble in pitch and loudness (as each fly darts about). Every frequency and
+    modulation completes whole cycles over the loop, so it repeats without a seam. earshot (27 Nov): ranked "a swarm
+    of small flies buzzing, a thin high insect hum" z +4.7 (strong), sounds most like "a bee flying by" (z +4.2)."""
+    r = rng_for("fb"); L = 4.0; n = N(L); t = tarr(n); y = np.zeros(n)
+    for k in range(12):
+        f0 = round(r.uniform(190.0, 260.0) * L) / L
+        phase = TAU * f0 * t
+        for _ in range(3):
+            m = int(r.integers(16, 60)); dev = r.uniform(0.01, 0.03) * f0; ph = r.uniform(0, TAU)
+            # integral of dev * sin(2 pi m t / L + ph): whole cycles over the loop, so the phase closes
+            phase -= dev * L / m * (np.cos(TAU * m * t / L + ph) - np.cos(ph))
+        amp = np.ones(n)
+        nA = int(r.integers(2, 12)); amp *= 0.65 + 0.35 * np.sin(TAU * nA * t / L + r.uniform(0, TAU))
+        nS = int(r.integers(1, 4)); amp *= 0.35 + 0.65 * np.sin(TAU * nS * t / L + r.uniform(0, TAU)) ** 2
+        v = np.zeros(n)
+        for h in range(1, 25):
+            v += np.sin(h * phase) / h ** 0.9
+        y += v * amp * r.uniform(0.5, 1.0)
+    y = band(y, 200, 6000, 3)
+    return norm(y, -12.0)
+
+def puffball_pop_cork():
+    """The first puffball_pop (N2), replaced on 28 Nov by the softer take now called puffball_pop; kept for reference,
+    not written by default. 0.6 s: a soft cork-like pop (a body sliding from 520 to 300 Hz over about 25 ms, gone
+    in 50 ms) and then the spores breathing out (airy noise centred near 900 Hz, easing down to 450 Hz, swelling over
+    20 ms and fading over 0.2 s). Peak -9 dBFS like cut_done. earshot (28 Nov), picked from seven candidates (plain
+    noise bursts read "a snare hit" z +5 and more, with "gunshot" and "explosion" strong): describe "a snare hit" z +4.4
+    (nearest), "a wooden block hit" +3.0, "a cork pop" +2.6 (plausible), "a bubble pop" +2.3, "a gunshot" +2.25 (weak);
+    AudioSet top label "Burst, pop"; match "a soft pop, like a cork popping" weak (z +2.0, the best of the seven);
+    measure -27.7 LUFS, true peak -9.0 dBTP, attack 3 ms, decay 240 ms."""
+    r = rng_for("pe"); n = N(0.6); t = tarr(n); p = t / t[-1]
+    f = 300 + 220 * np.exp(-t / 0.025)
+    pop = np.sin(TAU * np.cumsum(f) / SR) * env_ad(n, 0.002, 0.05, 3.0)
+    air = pink(n, r); breath = np.zeros(n)
+    cen = 900 * 0.5 ** p                                               # the exhale darkens as it fades
+    for c in [250, 450, 800, 1300, 2200]:
+        breath += band(air, c * 0.65, c * 1.5, 2) * np.exp(-0.5 * (np.log2(cen / c) / 0.9) ** 2)
+    breath *= env_ad(n, 0.02, 0.2, 2.0)
+    pk = lambda x: x / (np.max(np.abs(x)) + 1e-12)
+    y = pk(pop) + 0.45 * pk(breath)
+    return norm(fade(y, 0.002, 0.08), -9.0)
+
+def puffball_pop():
+    """A puffball bursting (N2), the overseer's choice of 28 Nov (it was puffball_pop_soft, the best of 23 softer takes;
+    none put "a puff of air" or "a cork pop" above "a snare hit"). A bubble-like chirp rising 600 -> 1100 Hz (10 ms onset,
+    gone in 40 ms) and an airy puff after it (band noise centred 1.2 kHz easing to 600 Hz, nothing under 300 Hz, 30 ms
+    in, 0.25 s out). earshot: match "a puff of air" strong z +3.2 (would rank #3 of 322, after "a snare hit" +3.4 and "a
+    snare roll" +3.2), "a fast whoosh" +3.2, "a gunshot" +1.8 (no match), "a cork pop" +1.5; attack 8 ms, decay 361 ms,
+    brightness 1.7 kHz. (Taking the highs out made it worse: muffled low bursts read "a gunshot" z +2.8 to +4.0.)
+    Level: peak -13 dBFS, set to the first take's loudness (at -9 it measured -23.9 LUFS, 3.8 dB over the old -27.7);
+    with the in-game volumes (the pop 0.9, cut_clean and the deposit chime 0.7) its first 0.24 s sit between cut_clean
+    and the deposit chime (see Art/Audio/README.md)."""
+    r = rng_for("p5a"); n = N(0.6); t = tarr(n)
+    f = 600 + 500 * (1 - np.exp(-t / 0.02))
+    pop = np.sin(TAU * np.cumsum(f) / SR) * env_ad(n, 0.010, 0.04, 3.0)
+    p = t / t[-1]
+    air = pink(n, r); breath = np.zeros(n)
+    cen = 1200 * 0.5 ** p
+    for c in [450, 750, 1200, 1900, 3000]:
+        breath += band(air, c * 0.65, c * 1.5, 2) * np.exp(-0.5 * (np.log2(cen / c) / 0.9) ** 2)
+    breath = band(breath * env_ad(n, 0.03, 0.25, 2.0), 300, None, 3)
+    pk = lambda x: x / (np.max(np.abs(x)) + 1e-12)
+    return norm(fade(pk(pop) + 0.8 * pk(breath), 0.003, 0.08), -13.0)
+
 # ---------- main ----------
 def main():
     os.makedirs(OUT, exist_ok=True)
+    only = [a for a in sys.argv[2:]]
+    if only:
+        for name in only:
+            write(name, globals()[name]())
+        print("done ->", os.path.abspath(OUT), only)
+        return
     write("wind_calm_loop", wind_calm()); write("wind_gust_loop", wind_gust())
     write("gust_warning", gust_warning()); write("leaves_rustle_loop", leaves_rustle())
     for i in range(1, 7): write(f"step_{i:02d}", step(i))
@@ -357,6 +429,8 @@ def main():
         write(fn.__name__, fn())
     write("ambient_pad_loop", pad())
     write("bird_call", bird_call()); write("bird_pass", bird_pass())
+    write("flies_hum", flies_hum())
+    write("puffball_pop", puffball_pop())
     print("done ->", os.path.abspath(OUT))
 
 if __name__ == "__main__":

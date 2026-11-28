@@ -40,3 +40,5 @@ ROOT="$PWD" HOLDER=<your-name> Tools/tree_test.sh auto20
 - Your final report, in this order: branch and final commit; what changed (files, the switch, its default); the acceptance test with numbers, beside the baseline; what the owner must judge by playing; open questions. Screenshots and logs by absolute path.
 
 **Stopping a job.** Stopping a background Bash task (TaskStop) does not kill its Windows `bash.exe` children, so a lock waiter or wrapper can live on and take a slot later. Let runs finish where you can; if you must stop one, check `Scripts/unreal-lock.sh --status` afterwards and stop the leftover waiter or game explicitly. Never swap `unreal-lock.sh` (for example by `git merge`) while a wrapper from that checkout is running.
+
+**Lock slots.** Agents use the default two slots only. Slot 3 and up are main's (main packages there); never set `UNREAL_LOCK_SLOTS` above 2 unless main gives you a named slot for a named job (then use `FOREST_LOCK_DIR=D:/UnrealProjects/wt/locks/unreal-<n> UNREAL_LOCK_SLOTS=1`, exactly that slot). Merge main to get the current `unreal-lock.sh`; older copies report false STALE.

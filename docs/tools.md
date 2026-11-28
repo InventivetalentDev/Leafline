@@ -84,7 +84,11 @@ Tools/auto20_seeds.sh compare <labelA> <labelB>        # B minus A, seed by seed
 
 ## econ_sim.py
 
-`py -3 Tools/econ_sim.py [--check-cpp]` (Codex) models a fresh save to the end card with the line on and off, and prints a per-day table and the recommended upgrade costs and milestones; `--check-cpp` checks `Game/Upgrades.cpp` against them. `--one-tree` runs the default game (one tree per stage), `--milestones a,b,c` evaluates a milestone set, and `--richness height` with `--height-scale m` takes leaf value from the cut height like the game's climb curve. Assumptions are named constants at the top; details in `docs/economy.md`.
+`py -3 Tools/econ_sim.py [--check-cpp]` (Codex) models a fresh save to the end card with the line on and off, and prints a per-day table and the recommended upgrade costs and milestones; `--check-cpp` checks `Game/Upgrades.cpp` against them. `--one-tree` runs the default game (one tree per stage), `--milestones a,b,c` evaluates a milestone set, and `--richness height` with `--height-scale m` takes leaf value from the cut height like the game's climb curve; with `--milestones`, `--puffball [prices]` reports when the one-level Puffballs row is first affordable (Game Off N2) and checks `PuffballCosts` in `Upgrades.cpp`. Assumptions are named constants at the top; details in `docs/economy.md`.
+
+## n2_puffball_test.sh
+
+`Tools/n2_puffball_test.sh <bird|flies|shots|ring|megajam> [label]` runs the puffball's acceptance tests (Game Off N2) from this tree's editor binaries through the Unreal lock, in the save slot `N2Test-<mode>` (`N2Megajam` for `megajam`, a copy of main's `Saved/SaveGames/Megajam-day3.sav.orig`), and prints the puffball, bird and fly lines of the log. `bird`: none on day 1, two or three on day 3; a burst while the bird circles (the cut button), dives (`Leaf.PuffballBurst`) and is away after a pass (walking into one) each ends its day; recruits pass a puffball on their route. `flies`: a burst scatters a test swarm 4 m away. `shots`: HighResShot 1920x1080 of a puffball from 2 m and from the nest, the burst, the HUD line, recruits passing one, the recap and the nest screen (`Saved/RefShots/n2/n2-<label>-<name>.png`). `ring`: the wind map's cream rings, the camera held 2.6 m off each puffball. `megajam`: the MegaJam save loads with Puffballs at 0 and plays its next day. `PRE` (shots) runs commands before the day starts (a size override). `EXTRA` adds commands at the start.
 
 ## Audio (`Tools/audio`)
 

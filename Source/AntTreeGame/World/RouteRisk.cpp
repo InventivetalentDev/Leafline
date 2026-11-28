@@ -204,7 +204,7 @@ namespace RouteRisk
 		return &GPaths[Path];
 	}
 
-	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised)
+	FJudgement Judge(const AAntPawn& Scout, int32 Leaf, float Size, FCutCache& Cache, bool bQuantised, bool bCutLeafBitten)
 	{
 		FJudgement J;
 		const AWindSystem* Wind = AWindSystem::Get(&Scout);
@@ -267,16 +267,20 @@ namespace RouteRisk
 			Cache.RouteMax = 0.f;
 			Cache.RouteWorst = INDEX_NONE;
 			Cache.RoutePath = Cache.RouteStart = INDEX_NONE;
-			Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, Cache.RoutePath, Cache.RouteStart);
-			if (D && D->Tuning.bShortLines)
+			if (D && D->AreShortLinesOn())
 			{
+				// P2's builder, with AddLine's rules: only this scout's own walk, from its point nearest the cut. It shares
+				// the walk's search with the walk home and the line (kept until the walk grows).
 				FShortRouteRules Rules;
 				Rules.Reach = D->Tuning.ShortcutReach;
 				Rules.Detour = D->Tuning.ShortcutDetour;
-				Trails->BuildShortRoute(From, N, OwnPath, 100.f, CanCross, Tree->GetField(), Rules, Cache.Route);
+				Trails->BuildShortRoute(From, N, OwnPath, *Tree, Rules, Cache.Route);
+				Cache.RoutePath = OwnPath;
+				Cache.RouteStart = OwnPointsNow - 1;
 			}
 			else
 			{
+				Trails->FindHomeRouteStart(From, N, OwnPath, 100.f, CanCross, Cache.RoutePath, Cache.RouteStart);
 				Trails->BuildReturnRoute(From, N, OwnPath, 100.f, CanCross, Cache.Route);
 			}
 			if (Cache.Route.Num() >= 2)
@@ -364,7 +368,7 @@ namespace RouteRisk
 		if (Lines)
 		{
 			TArray<int32> Patch;
-			Lines->BuildLinePatch(Leaf, Size, false, Patch);
+			Lines->BuildLinePatch(Leaf, Size, bCutLeafBitten, Patch);
 			for (int32 L : Patch)
 			{
 				FCutCache::FLeafWalk* Walk = Cache.Leaves.Find(L);
@@ -517,7 +521,7 @@ namespace RouteRisk
 	}
 
 	void CheckLine(const AWindSystem& Wind, const ATreeActor* Tree, int32 LineNumber, const FJudgement& J,
-		const TArray<FTrailPoint>& Route, const TArray<TArray<FTrailPoint>>& Approaches)
+		const TArray<FTrailPoint>& Route, const TArray<TArray<FTrailPoint>>& Approaches, const FJudgement* Arc)
 	{
 		int32 Worst = INDEX_NONE;
 		const float RouteE = RouteMax(Wind, Tree, Route, 0, Route.Num() - 1, &Worst);
@@ -525,9 +529,15 @@ namespace RouteRisk
 		for (const TArray<FTrailPoint>& A : Approaches) ApproachE = FMath::Max(ApproachE, RouteMax(Wind, Tree, A, 0, A.Num() - 1));
 		const float Ratio = J.Ratio * FMath::Max(RouteE, ApproachE);
 		const bool bBreach = J.Label != ELabel::TooBig && J.Ratio >= 1.f && Ratio >= 1.f;
-		const bool bAbove = RouteE > J.TrailMax + 1e-3f || ApproachE > J.LeafMax + 1e-3f;
-		const FString Text = FString::Printf(TEXT("Route risk check line %d: label %d (%s) at the cut, route ratio %.3f (trail %.3f, leaves %.3f); the line's route max %.3f (point %d of %d, %.1f m high), its %d approaches max %.3f: ratio %.3f%s%s"),
-			LineNumber, (int32)J.Label, LabelName(J.Label), J.RouteRatio, J.TrailMax, J.LeafMax, RouteE, Worst, Route.Num(),
+		// Against the line's own judgement (made after the bite, on the walk AddLine builds from) and, if given, the arc's (what
+		// the player saw, before the bite, on the walk without the cut spot).
+		const bool bAbove = RouteE > J.TrailMax + 1e-3f || ApproachE > J.LeafMax + 1e-3f ||
+			(Arc && Arc->bValid && (RouteE > Arc->TrailMax + 1e-3f || ApproachE > Arc->LeafMax + 1e-3f));
+		const FString ArcText = Arc && Arc->bValid && (Arc->Label != J.Label || FMath::Abs(Arc->RouteRatio - J.RouteRatio) > 1e-3f)
+			? FString::Printf(TEXT("; the arc showed label %d, route ratio %.3f (trail %.3f, leaves %.3f)"), (int32)Arc->Label, Arc->RouteRatio, Arc->TrailMax, Arc->LeafMax)
+			: FString();
+		const FString Text = FString::Printf(TEXT("Route risk check line %d: label %d (%s) at the cut, route ratio %.3f (trail %.3f, leaves %.3f)%s; the line's route max %.3f (point %d of %d, %.1f m high), its %d approaches max %.3f: ratio %.3f%s%s"),
+			LineNumber, (int32)J.Label, LabelName(J.Label), J.RouteRatio, J.TrailMax, J.LeafMax, *ArcText, RouteE, Worst, Route.Num(),
 			Route.IsValidIndex(Worst) ? Route[Worst].Pos.Z / 100.0 : 0.0, Approaches.Num(), ApproachE, Ratio,
 			bAbove ? TEXT("; the line meets more exposure than the cut judged") : TEXT(""),
 			bBreach ? TEXT("; A FULL GUST CAN TAKE THIS LINE'S PIECES") : TEXT(""));
