@@ -541,6 +541,8 @@ private:
 	void GrowNearWork(int32 Count, const TArray<FVector>& Trail, const TArray<double>& WorkZ, FRandomStream& R, bool bLate);
 	/** O3: the spore motes over the whole puffballs (SporeMesh section 1). */
 	void UpdateMotes();
+	/** O3 (test log, day end): along today's line routes, how often the nearest whole puffball lies behind wood (the trunk or a branch). */
+	void LogPuffballSides() const;
 	/** The top of puffball P (its pore). */
 	FVector PuffTop(const FPuffball& P) const;
 

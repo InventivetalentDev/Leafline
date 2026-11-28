@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # O3 acceptance tests (puffball findability; docs/tech.md, Puffball, "Finding them").
-# Usage: Tools/o3_puffball_test.sh <day2|motes|days|off> [label]
+# Usage: Tools/o3_puffball_test.sh <day2|walk|motes|days|off> [label]
 #   day2   a fresh colony with Puffballs 1, day 2 (the first bird day; no trail yet): the placement log, then shots with
 #          the HUD: from the nest (the pointer), 10 m from puffball 0 and 2 m from it (the motes and the pointer on it),
 #          the wind panel's "Puffball N m", and today's first line laid (Leaf.TestLines) to grow the late one.
@@ -51,6 +51,17 @@ day2|off)
 	add 34 "Leaf.Puffballs"
 	add 35 "Leaf.LineInfo"
 	T=40
+	;;
+walk)
+	# Follow the pointer from the nest (Leaf.PuffballWalk steers at the puffball it shows), burst it, the bird leaves.
+	CMDS="$FRESH,$CALM,Leaf.StartDay 2"
+	add 2 "Leaf.BuildLine 0"
+	add 3 "Leaf.Puffballs"
+	add 4 "Leaf.PuffballWalk ${WALK:-walk} 150"
+	for k in 1 2 3 4 5 6; do shot $((4 + k * 15)) "walk-$k"; done
+	add 158 "Leaf.Puffballs"
+	add 159 "Leaf.BirdInfo"
+	T=165
 	;;
 motes)
 	# The motes at distance: the camera held 6, 12, 20 and 30 m off each puffball (above and behind along its branch), and

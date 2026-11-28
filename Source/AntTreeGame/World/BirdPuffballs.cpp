@@ -1246,3 +1246,47 @@ void ABirdSystem::UpdateSpores(float Dt)
 		SporeMesh->UpdateMeshSection_LinearColor(0, V, {}, {}, {}, {}, {}, Col, {}, false);
 	}
 }
+
+void ABirdSystem::LogPuffballSides() const
+{
+	// O3 follow-up (main, 28 Nov): where the player's ants walk today (every line's route, a point every few metres), is
+	// the nearest whole puffball behind wood? The pointer then points through it. Counted at the day's end, log only.
+	if (!Lines || !Tree || !Tree->GetField().IsValid() || Puffballs.Num() == 0) return;
+	const FTreeField& Field = Tree->GetField();
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	int32 Points = 0, Clear = 0, Trunk = 0, Other = 0, NoneWhole = 0;
+	double NearSum = 0.0;
+	for (const FColonyLine& L : Lines->GetLines())
+	{
+		double Run = 0.0;
+		for (int32 k = 0; k < L.Route.Num(); ++k)
+		{
+			if (k > 0) Run += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
+			if (k > 0 && k < L.Route.Num() - 1 && Run < 300.0) continue;
+			Run = 0.0;
+			const FVector P = L.Route[k].Pos + L.Route[k].Normal * 6.0;
+			const FPuffball* Best = nullptr;
+			double BestD = TNumericLimits<double>::Max();
+			for (const FPuffball& Q : Puffballs)
+			{
+				if (Q.bBurst) continue;
+				const double D = FVector::DistSquared(P, Q.Pos);
+				if (D < BestD) { BestD = D; Best = &Q; }
+			}
+			if (!Best) { ++NoneWhole; continue; }
+			++Points;
+			NearSum += FMath::Sqrt(BestD);
+			double Hit = 1.0;
+			const FVector To = Best->Pos + Best->Normal * 6.0;
+			if (!Field.March(P, To, 2.0, Hit)) { ++Clear; continue; }
+			int32 B = INDEX_NONE;
+			Field.Distance(FMath::Lerp(P, To, Hit), &B);
+			// The wood first hit: the trunk (level 0) or a root counts as the trunk; anything else is a limb or branch.
+			if (Br.IsValidIndex(B) && Br[B].Level <= 0) ++Trunk;
+			else ++Other;
+		}
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, along today's %d line routes (%d points 3 m apart): the nearest whole puffball in the open from %d, behind the trunk from %d (%.0f %%), behind a limb or branch from %d; mean %.1f m away%s"),
+		Day, Lines->GetLines().Num(), Points, Clear, Trunk, Points ? 100.0 * Trunk / Points : 0.0, Other, Points ? NearSum / Points / 100.0 : 0.0,
+		NoneWhole ? *FString::Printf(TEXT("; %d points with none whole"), NoneWhole) : TEXT(""));
+}

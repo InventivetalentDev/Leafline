@@ -742,6 +742,7 @@ void ABirdSystem::GoOff(const TCHAR* Why)
 	if (bActiveToday && !bDaySummaryLogged)
 	{
 		bDaySummaryLogged = true;
+		LogPuffballSides();
 		UE_LOG(LogLeafline, Log, TEXT("Bird: day %d summary: %d swoops, %d pieces knocked off (%d of them recruits'), %d held by gripping, %d missed, %d dropped pieces taken%s%s"),
 			Day, Swoops, PiecesTaken, RecruitPiecesTaken, Held, Missed, BaitsTaken,
 			Tuning.bHuntOldLines ? *FString::Printf(TEXT("; dives at ants in its area %d, elsewhere %d (%d boughs watched, %d from yesterday's lines)"),
