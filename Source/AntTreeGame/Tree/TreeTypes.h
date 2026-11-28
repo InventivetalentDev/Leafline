@@ -161,6 +161,15 @@ struct FTreeParams
 
 	// Collars: a branch swells where it leaves its parent (draws no random numbers; the tree stays the same tree).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") bool bBranchCollars = false;
+	/** L1 crown top (Leaf.CrownTop): the trunk no longer ends in a bare rounded knob above the last limb. A leafy leader carries
+	 *  the trunk on up out of its tip and a ring of short upward boughs leaves its top part, each with twigs and leaves. Grown
+	 *  after every other branch from a random stream of its own, so the rest of the tree is the same tree (appended branches
+	 *  and leaves; a leaf near the top that the new wood would pass through is left out, which shifts the leaf indices after
+	 *  it, so a one-tree save's bites are dropped when the switch changes mid-stage). Off: the tree as before. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") bool bCrownTop = false;
+	/** Crown top: boughs in the ring, and the leader's length (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") int32 CrownTopBoughs = 6;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") float CrownLeaderLength = 1800.f;
 	/** Extra radius at the point where the branch leaves its parent, as a fraction of the branch's base radius (roots and
 	 *  limbs; boughs get 0.8x, twigs 0.5x). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") float CollarAmount = 0.45f;

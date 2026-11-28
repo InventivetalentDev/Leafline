@@ -1,0 +1,16 @@
+# L1 probe: where the nest, the trunk top and the crown are on the fresh day-1 tree and on the old giant.
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Bird 0
+4|Leaf.LightInfo
+5|Leaf.TreeReport probe
+6|Leaf.Goto 0 0 40000 0 -30
+9|Leaf.LightInfo
+10|Leaf.Goto 0 0 4000 0 0
+13|Leaf.LightInfo
+14|Leaf.NewDay 675856
+20|Leaf.LightInfo
+21|Leaf.Goto 0 0 40000 0 -30
+24|Leaf.LightInfo
+25|Leaf.QuitAfter 1

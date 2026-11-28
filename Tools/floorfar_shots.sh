@@ -23,7 +23,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 	line=${line%$'\r'}
 	case "$line" in ''|'#'*) continue;; esac
 	t=${line%%|*}; c=${line#*|}
-	if [ "${c%% *}" = SHOT ]; then VIEWS+=("${c#SHOT }"); c="HighResShot 1"; fi
+	if [ "${c%% *}" = SHOT ]; then VIEWS+=("${c#SHOT }"); c="${SHOTCMD:-HighResShot 1}"; fi
 	if [ "$t" = 0 ]; then step="$c"; else step="Leaf.Delay $t $c"; fi
 	if [ -z "$CMDS" ]; then CMDS="$step"; else CMDS="$CMDS,$step"; fi
 	LAST=${t%.*}

@@ -208,6 +208,24 @@ namespace
 		D->StartDay(D->GetDay());
 	}
 
+	/** Leaf.CrownTop [0|1]: the L1 crown top on or off (toggle with no argument), then today's tree grows again, fresh. */
+	void CrownTop(UWorld* World, const TArray<FString>& Args)
+	{
+		ADayDirector* D = ADayDirector::Get(World);
+		ATreeActor* Tree = ATreeActor::Get(World);
+		ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
+		if (!D || !Tree || !GI) return;
+		const bool bOn = Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !ATreeActor::IsCrownTopOn(Tree->Params);
+		ATreeActor::SetCrownTopOverride(bOn);
+		Tree->Params.bCrownTop = bOn;
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.CrownTop: crown top %s; growing tree %d again, fresh"), bOn ? TEXT("on") : TEXT("off"), D->GetStage() + 1);
+		// Same as Leaf.Collars: the same stage and seed, saved bites dropped.
+		GI->SetTree(D->GetStage(), GI->GetTreeSeed(), GI->GetStageStartDay());
+		GI->SetTreeState({}, 0, {}, 0);
+		D->DebugForceRegrow();
+		D->StartDay(D->GetDay());
+	}
+
 	/** Leaf.RootBark [0|1|taper]: the roots' bark ridges held long (1, FTreeParams::RootBarkTaper) or following the root's own
 	 *  taper as before (0); a value with a point sets the taper (so 1.0 is the old look). Bark only, so today's tree grows again with
 	 *  the bites saved at the last day end (StartDay's GrowWithBites); the day restarts from dawn. */
@@ -433,6 +451,11 @@ namespace
 		TEXT("Leaf.Collars"),
 		TEXT("Leaf.Collars [0|1]: branches swell where they leave their parent (1, default) or not (0); no argument toggles. Grows today's tree again, fresh."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { Collars(World, Args); }));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdCrownTop(
+		TEXT("Leaf.CrownTop"),
+		TEXT("Leaf.CrownTop [0|1]: L1 crown top: a leafy leader out of the trunk's tip and a ring of short upward boughs below it (1) or the bare rounded tip as before (0, default); no argument toggles. Grows today's tree again, fresh."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { CrownTop(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRootBark(
 		TEXT("Leaf.RootBark"),

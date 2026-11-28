@@ -95,6 +95,7 @@ void ADayDirector::ApplyLook()
 			SunTemperatureApplied = 0.f; // UpdateSun sets it for the current shift
 		}
 	}
+	if (Tree) Tree->SetGroveShadows(L.bGroveShadows);
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		for (UActorComponent* C : It->GetComponents())
@@ -1593,6 +1594,7 @@ void ADayDirector::UpdateSun(float Dt, bool bSnap)
 	const int32 N = FMath::Max(Roster.Num(), 1);
 	float T = N > 1 ? float(FMath::Clamp(ShiftsStarted - 1, 0, N - 1)) / (N - 1) : 0.f;
 	if (Phase == EDayPhase::Harvest || Phase == EDayPhase::AllHome || Phase == EDayPhase::Recap) T = 1.f;
+	if (Look.SunTimeOverride >= 0.f) T = FMath::Clamp(Look.SunTimeOverride, 0.f, 1.f);
 	const float Target = T < 0.5f ? FMath::Lerp(Tuning.SunPitchMorning, Tuning.SunPitchNoon, T * 2.f)
 	                              : FMath::Lerp(Tuning.SunPitchNoon, Tuning.SunPitchEvening, (T - 0.5f) * 2.f);
 	SunPitch = bSnap ? Target : FMath::FInterpTo(SunPitch, Target, Dt, 0.6f);

@@ -444,6 +444,7 @@ namespace
 	bool GNewBark = true;
 	bool GBark3 = true; // Leaf.Bark 2, the default since the owner's decision of 15 Nov (Leaf.Bark 1 for M_TreeBark2)
 	int32 GCollarsOverride = -1; // -1: FTreeParams::bBranchCollars decides; 0/1: Leaf.Collars
+	int32 GCrownTopOverride = -1; // -1: FTreeParams::bCrownTop decides; 0/1: Leaf.CrownTop
 	float GRootBarkTaperOverride = -1.f; // < 0: FTreeParams::RootBarkTaper decides; else Leaf.RootBark's value
 	int32 GGroveUnderOverride = -1; // -1: FTreeParams::bGroveUnderstory decides; 0/1: Leaf.GroveUnder
 	int32 GFilletsOverride = -1; // -1: FTreeParams::bFillets decides; 0/1: Leaf.Fillets
@@ -493,6 +494,16 @@ void ATreeActor::SetBranchCollarsOverride(bool bOn)
 bool ATreeActor::AreBranchCollarsOn(const FTreeParams& P)
 {
 	return GCollarsOverride >= 0 ? GCollarsOverride != 0 : P.bBranchCollars;
+}
+
+void ATreeActor::SetCrownTopOverride(bool bOn)
+{
+	GCrownTopOverride = bOn ? 1 : 0;
+}
+
+bool ATreeActor::IsCrownTopOn(const FTreeParams& P)
+{
+	return GCrownTopOverride >= 0 ? GCrownTopOverride != 0 : P.bCrownTop;
 }
 
 void ATreeActor::SetRootBarkTaperOverride(float Taper)
@@ -643,6 +654,7 @@ bool ATreeActor::GrowWithBites(int32 Seed, const TArray<FSavedLeaf>& Bites, int3
 void ATreeActor::GrowShape(int32 Seed)
 {
 	Params.bBranchCollars = AreBranchCollarsOn(Params);
+	Params.bCrownTop = IsCrownTopOn(Params);
 	Params = WithFilletOverrides(Params);
 	++ShapeVersion;
 	// The roots' bark taper is applied to a copy, so Leaf.RootBark 1 returns to the actor's own value.
@@ -746,13 +758,22 @@ void ATreeActor::BuildLeafMeshes()
 	BuildGroveCrowns();
 }
 
+void ATreeActor::SetGroveShadows(bool bOn)
+{
+	if (bGroveCastShadows == bOn) return;
+	bGroveCastShadows = bOn;
+	if (GroveMesh) GroveMesh->SetCastShadow(bOn);
+	if (GroveLeafMesh) GroveLeafMesh->SetCastShadow(bOn);
+	UE_LOG(LogLeafline, Log, TEXT("Grove shadows %s"), bOn ? TEXT("on") : TEXT("off"));
+}
+
 void ATreeActor::BuildGroveCrowns()
 {
 	// Grove crowns (leaves made in BuildGrove), drawn with the same leaf material.
 	if (!GroveLeafMesh)
 	{
 		GroveLeafMesh = MakeMeshComponent(this, RootComponent, TEXT("GroveLeafMesh"));
-		GroveLeafMesh->SetCastShadow(false);
+		GroveLeafMesh->SetCastShadow(bGroveCastShadows);
 	}
 	GroveLeafMesh->ClearAllMeshSections();
 	if (GroveLeaves.Num() > 0)
@@ -1407,7 +1428,7 @@ void ATreeActor::BuildGrove()
 	if (!GroveMesh)
 	{
 		GroveMesh = MakeMeshComponent(this, RootComponent, TEXT("GroveMesh"));
-		GroveMesh->SetCastShadow(false);
+		GroveMesh->SetCastShadow(bGroveCastShadows);
 	}
 	GroveMesh->ClearAllMeshSections();
 	if (Data.Vertices.Num() == 0) return;
