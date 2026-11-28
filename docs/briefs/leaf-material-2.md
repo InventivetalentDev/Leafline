@@ -93,3 +93,15 @@ Constants changed in `leaf2_shade.hlsl` (main reruns `build_leaf2_mcp.py` with `
 | `MIDRIB_LIGHT` | 0.35 | 0 |
 | `CREASE` | 0.35 | 0.44 |
 | `CREASE_SOFT` | 0.07 | 0.17 |
+
+## Round 3 (28 Nov night)
+
+Shots: `Saved/RefShots/l1leaf2b-sheet.jpg` (off, round 1, round 2 side by side, with measured leaf lightness and saturation).
+- **Round 2 against off:**
+  - Looking down: lightness 0.565 → 0.494, saturation 0.392 → 0.425 (round 1 pushed saturation to 0.54).
+  - Top: 0.647 → 0.568.
+  - Nest at noon: 0.753 → 0.752. Nest in the evening: 0.449 → 0.439.
+- **Codex (`l1leaf2b-codex-review.md`):** the closest of the three to the target; worth making the default once the backlit loss and the rich cue are fixed.
+- **Changes in `leaf2_shade.hlsl`:**
+  - `STALK_DARK_BACK` 0.95 (new): the underside's stalk darkening is milder; it was the 0.72 of the upper face.
+  - `RICH_PALE` 0.15 and `RICH_COLOR` (0.40, 0.60, 0.16) (new): rich leaves' upper face blends toward a pale young green.

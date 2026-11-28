@@ -23,6 +23,9 @@ const float TONE_VAL    = 0.24;  // per-leaf value spread (+-12%); the warmer le
 const float RICH_KEEP   = 0.6;   // rich leaves vary this much less (1 - RICH_KEEP * richness), so their paleness reads
 const float STALK_DARK  = 0.72;  // colour scale at the stalk end, easing to 1 by STALK_LEN
 const float STALK_LEN   = 0.22;
+const float STALK_DARK_BACK = 0.95; // the same on the underside, milder: at 0.72 the backlit leaves seen from the nest lost 2% (round 2)
+const float RICH_PALE   = 0.15;  // rich leaves' upper face blends this far toward a pale young green, so the darker upper face does not hide their paleness
+const float3 RICH_COLOR = float3(0.40, 0.60, 0.16); // a lighter cousin of M_Leaf's rich colour (0.32, 0.56, 0.11)
 const float MIDRIB_LIGHT= 0.0;   // pale midrib line on the upper face; 0: M_Leaf already draws one (seen in the 28 Nov shots; 0.35 only brightened it)
 const float CREASE      = 0.44;  // tilt of each half about the midrib (0.44 ~ 24 degrees): two planes, not one card. 0.35 first
 const float CREASE_SOFT = 0.17;  // V distance from the midrib over which the tilt eases in (a soft crease; 0.5 is the edge). 0.07 first: read as a narrow centre feature
@@ -53,6 +56,7 @@ float3 upper = max(lerp(float3(lum, lum, lum), c, UPPER_SAT), 0.0) * UPPER_DARK;
 float ha = radians(UPPER_HUE);
 float3 kg = float3(0.57735, 0.57735, 0.57735);
 upper = max(upper * cos(ha) + cross(kg, upper) * sin(ha) + kg * dot(kg, upper) * (1.0 - cos(ha)), 0.0);
+upper = lerp(upper, RICH_COLOR, RICH_PALE * rich * live);
 c = lerp(c, upper, front);
 
 // Midrib: a thin pale line on the upper face, narrowing to the tip.
@@ -60,8 +64,8 @@ float w = 0.014 * (1.15 - UV.x);
 float rib = 1.0 - smoothstep(0.5 * w, w, d);
 c = lerp(c, c * 1.4 + 0.015, MIDRIB_LIGHT * rib * front);
 
-// Darker toward the stalk (both faces).
-c *= lerp(STALK_DARK, 1.0, smoothstep(0.0, STALK_LEN, UV.x));
+// Darker toward the stalk (both faces; milder underneath).
+c *= lerp(lerp(STALK_DARK_BACK, STALK_DARK, front), 1.0, smoothstep(0.0, STALK_LEN, UV.x));
 
 // Normal: each half tilted about the midrib (soft crease) and a slight lengthwise arch. Two-sided materials flip the
 // normal for the back face, so the underside gets the mirrored crease.
