@@ -9,6 +9,7 @@
 #include "World/ForestFloor.h"
 #include "Colony/LineSystem.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Game/LeaflinePlayerController.h"
 #include "UI/LeaflineHUD.h"
 #include "GameFramework/PlayerController.h"
@@ -50,6 +51,12 @@ void ALeaflineGameMode::InitGame(const FString& MapName, const FString& Options,
 	{
 		Bird->Init(Tree, Wind, Director, Lines);
 		if (Lines) Lines->SetBird(Bird);
+	}
+	// The flies (N3): stepped by the line system after the bird.
+	if (AFlySystem* Flies = World->SpawnActor<AFlySystem>(AFlySystem::StaticClass(), FTransform::Identity, Params))
+	{
+		Flies->Init(Tree, Wind, Director, Lines);
+		if (Lines) Lines->SetFlies(Flies);
 	}
 	UE_LOG(LogLeafline, Log, TEXT("LeaflineGameMode: InitGame on %s"), *MapName);
 }

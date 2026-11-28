@@ -17,6 +17,7 @@
 #include "World/WindSystem.h"
 #include "Colony/LineSystem.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -331,13 +332,13 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTune(
 		TEXT("Leaf.Tune"),
-		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut|idle> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
+		TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle> [Field] [Value]: list, read or set a tuning value while playing, e.g. Leaf.Tune cam SurfaceFollow 0. In colours ';' may stand for ','."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			if (!PC || Args.Num() < 1)
 			{
-				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|cut|idle> [Field] [Value] (needs a running game)"));
+				TuneMessage(TEXT("Leaf.Tune <cam|move|input|look|day|line|wind|bird|flies|cut|idle> [Field] [Value] (needs a running game)"));
 				return;
 			}
 			const FString Which = Args[0].ToLower();
@@ -359,6 +360,7 @@ namespace
 			else if (Which == TEXT("line")) UseTuning(ALineSystem::Get(World));
 			else if (Which == TEXT("wind")) UseTuning(AWindSystem::Get(World));
 			else if (Which == TEXT("bird")) UseTuning(ABirdSystem::Get(World));
+			else if (Which == TEXT("flies")) UseTuning(AFlySystem::Get(World));
 			else if (Which == TEXT("cut"))
 			{
 				if (ADayDirector* Director = ADayDirector::Get(World))
@@ -531,6 +533,9 @@ namespace
 		int32 Count = 0, Over1 = 0, Over3 = 0;
 		double Sum = 0.0, Worst = -1e12;
 		FVector WorstP = FVector::ZeroVector;
+		// Knot dents (Leaf.KnotDents) sink the field under the unchanged mesh on purpose: counted apart.
+		int32 InDent = 0;
+		double WorstOut = -1e12;
 		for (const FVector& V : Data.Vertices)
 		{
 			if (V.Z < Field.GroundZ + 20.0) continue; // the ground blend lifts the field there
@@ -538,6 +543,10 @@ namespace
 			if (D < -0.5) continue; // inside another branch: hidden
 			++Count;
 			Sum += D;
+			bool bDent = false;
+			Field.DentOffset(V, &bDent);
+			if (bDent) ++InDent;
+			else WorstOut = FMath::Max(WorstOut, D);
 			if (D > 1.0) ++Over1;
 			if (D > 3.0) ++Over3;
 			if (D > Worst)
@@ -546,8 +555,9 @@ namespace
 				WorstP = V;
 			}
 		}
-		UE_LOG(LogLeafline, Log, TEXT("Leaf.MeshGap: %d visible bark vertices, mean field %.3f cm, worst %.2f cm at %s, %d over 1 cm, %d over 3 cm"),
-			Count, Count ? Sum / Count : 0.0, Worst, *WorstP.ToCompactString(), Over1, Over3);
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.MeshGap: %d visible bark vertices, mean field %.3f cm, worst %.2f cm at %s, %d over 1 cm, %d over 3 cm%s"),
+			Count, Count ? Sum / Count : 0.0, Worst, *WorstP.ToCompactString(), Over1, Over3,
+			Field.HasDents() ? *FString::Printf(TEXT("; %d vertices in knot dents, worst outside them %.2f cm"), InDent, WorstOut) : TEXT(""));
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs CmdMeshGap(

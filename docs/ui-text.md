@@ -78,6 +78,8 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Hold {Cycle}: wind map" | keep | |
 | "Bird diving!", "Bird circling"; icons: "diving!", "circling" | keep | |
 | (new, 27 Nov, shelter knots) in a knot | icons: "in a knot, safe"; text version: "You're in a knot, safe" | The brief's "Here: in a knot, safe", in the style the exposure line has had since 14 Nov ("Here:" became "You're"). Sheltered colour and icon. |
+| (new, Game Off N3) a row per swarm while it is on a trail, in that trail's colour, both versions | "Flies on Trail 2" | Names the trail the way the trail rows do; the colour ties it to the trail on the bark. |
+| (new, Game Off N2) the bird's row after a puffball burst, for the rest of the shift | icons: "gone for the day" (the gliding bird, still and faint); text version: "Bird gone for the day" | The brief's wording. The row stays so the player sees the puffball worked. |
 
 ### Cut arc, centre
 
@@ -125,6 +127,7 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "{Send}: send home      {Drop}: drop your piece for the bird" | keep | |
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
 | "Hold {Cut}: cut" | "Hold {Cut}: cut a piece" | Says what you get. |
+| (new, Game Off N2) a puffball within reach (70 cm), carrying or not | "{Cut}: burst it" | The brief's "Burst it" with the cut button's icon, in the prompts' "{Key}: verb" form. A tap, not a hold. Shown before the cut prompt when a leaf is also in reach (the press bursts the puffball). |
 | "{Send}: end this worker's trip" | keep | |
 | "Riding the trail.   Move to step off" | keep | |
 | "Hold {Follow}: follow the trail" | "Hold {Follow}: ride the trail" | One verb: the goal text and the riding prompt say "ride". |
@@ -139,7 +142,11 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (new, 15 Nov) day 1, second worker, while recruits are out on the first trail | "Your first worker walks home on its own, and recruits follow its trail to fetch pieces. Hold {Follow} on the cyan trail to ride it up" | A new colony has two recruits from day 1. This is where the player first sees them, so it says what they do; without recruits (Leaf.Recruits 0) the line above shows instead. |
 | "A bird hunts on the wind. Stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away." | "Hunts" suggests the bird eats ants (teen rating, nothing that reads as cruelty). Now says who it goes for and why red matters. |
 | (bait off) "A bird hunts on the wind. Stay off the red, or grip when it dives." | "A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives." | Same. |
+| (28 Nov, P4 round 2) the bird hint above, at four lines | three hints, each once a session at its moment (overseer): a, the first bird day when the bird first circles: "A bird is out today. It dives from above at ants carrying pieces in the open."; b, the first dive at the player's ant or the first "The bird is after Worker N" prompt: "{Grip} Grip, get under a bough, or {Drop} drop your piece to draw it away." (no bait: "{Grip} Grip, or get under a bough."; `bDiveFromAbove` off: "{Grip} Grip, or {Drop} drop your piece to draw it away."); c, the first later day it watches yesterday's lines, when it circles: "It watches where the colony cut yesterday." | Four lines was too long. Each says one thing when it is true: that it is out, what to do as it dives, where it looks. At most two lines each at 1280x720. |
+| (28 Nov, P4 round 2) wind panel, bird line while it circles over old lines | "watching this bough" (the ant is on the watched boughs) / "watching the boughs below you" / "watching the boughs around you" / "watching the boughs above you" (text version "Bird watching ..."; "watching below you" etc. where the panel is too narrow: at 1280x720 "around you" takes the short form, the other three fit) | Says where it watches from where the player is, so hint c can be used (overseer: relative to the controlled ant, not thirds of the tree, which read "low" all early game). "Around" is within 6 m in height. |
 | (new, 27 Nov, shelter knots) once a session, when a gust warning starts with a knot within 8 m | "A knot in the bark. Nothing can reach an ant in there." | From the brief. "Nothing" covers both the gust and the bird. |
+| (new, N3 follow-up) prompt line, while a laden scout walking home on its own nears a swarm (the bird's prompt wins) | "Flies wait on Worker 1's way home.   {Cycle}: shift to it and walk through them" | The overseer's wording, in the form of the bird's shift prompt ("The bird is after Worker 1.   {Cycle}: shift to it"). After a fall: "Blown off! The piece is lost.   Flies wait on Worker 1's way home.   {Cycle}: shift to it". |
+| (new, Game Off N3) the first fly day, while a swarm is on a trail | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
 ### Shift banner, centre (`DrawShiftBanner`)
 
@@ -173,6 +180,8 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | "Recruits: 9 pieces home, 2 lost to the wind" | keep | |
 | "Largest fragment: 3.1" | "Largest piece: 3.1" | Glossary. |
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
+| (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | Same form as the bird's row. |
+| (new, Game Off N2) on a day a puffball sent the bird away | "The bird stayed away after the puffball" | The brief's wording; below "Pieces lost to the bird". |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 
@@ -205,6 +214,8 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | Brood: "More recruits to work your lines." | "More recruits to fetch pieces along your trails." | No "lines". A new colony already has two recruits (they are first met on day 1's first trail, see the day-1 goal); this line says what more of them do. |
 | Brood row, beside the name: nothing | "2 -> 3 recruits" (the pool now and after buying; "12 recruits" once maxed) | Playtest (15 Nov): "The worker upgrade doesn't provide more workers?" Brood adds recruits, not workers; the count says so. |
 | upgrade names, "Cost 40", "Max", "Start day 4", "Start day 4 on a new tree" | keep | |
+| (new, Game Off N3, shown once the flies have come) Guards: | "Tiny guard ants ride the pieces and keep flies off." | The brief's wording. Three level pips instead of six. |
+| (new, Game Off N2) Puffballs: | "Puffball fungus takes root on the tree. Burst one and the bird stays away all day." | The brief's wording. One level pip, pushed right of the line when the line is longer than the others. "Takes root" is loose for a fungus; "grows on the tree" would be exact if the owner prefers. |
 | "{Choose}: choose      {Confirm}{orclick}: buy or start      {Back}: start the next day" | keep | |
 
 ## Move card (`DrawMoveCard`, `World/DayDirector.cpp`)

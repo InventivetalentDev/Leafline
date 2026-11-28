@@ -15,6 +15,7 @@
 #include "Tree/TreeSkeleton.h"
 #include "World/DayDirector.h"
 #include "World/WindSystem.h"
+#include "World/BirdSystem.h"
 
 namespace
 {
@@ -1321,6 +1322,13 @@ namespace
 		float HoldSpeed = 8.f;
 		/** holdgrip: the held scout grips through the hold (a player who grips when the bird dives or a gust comes). */
 		bool bHoldGrip = false;
+		/** holdgrip50: the held scout grips at the bird's call on every other dive at it (the first, third, ...), from the
+		 *  call to just after the pass (released at a sim time, so runs repeat), and stands still on the others: the bird's
+		 *  "held by gripping" outcome gets a number (overseer, 27 Nov). */
+		bool bHoldGripHalf = false;
+		int32 HeldDives = 0;
+		FDelegateHandle BirdPicked;
+		TWeakObjectPtr<ABirdSystem> BirdBound;
 		/** safecut: the scouts cut the largest piece the cut arc calls safe today (LargestSafeCut) instead of a random size, as a
 		 *  careful player does; the recruits copy it. The random draws stay, so the leaves picked are the same. */
 		bool bSafeCut = false;
@@ -1359,6 +1367,25 @@ namespace
 		}
 		OutRatio = Wind->PredictRiskRatio(Ant->DiameterForSize(Best), Grip);
 		return Best;
+	}
+
+	/** holdgrip50: the bird has picked its target (from the fixed step; only debug input and a scheduled release here). */
+	void OnAutoBirdPicked(ABirdSystem* Bird, AAntPawn* Ant, float SecondsToPass)
+	{
+		if (!Auto.bHoldGripHalf || !Ant || Ant != Auto.Held.Get() || Auto.HoldUntil < 0.0) return;
+		ALineSystem* L = Auto.World.IsValid() ? ALineSystem::Get(Auto.World.Get()) : nullptr;
+		const int32 K = ++Auto.HeldDives;
+		if ((K % 2) == 1 && L)
+		{
+			LeafDebug::HoldGrip = 600.f; // released by the scheduled command, half a sim second after the pass
+			Ant->DebugGripNow(true);     // in this fixed step (review item 6), not on the next player tick
+			L->ScheduleAtSim(L->GetSimTime() + SecondsToPass + 0.5, TEXT("Leaf.Hold grip 0"));
+			UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d grips at the bird's call (dive %d at it), until 0.5 s after the pass"), Ant->GetWorkerIndex(), K);
+		}
+		else
+		{
+			UE_LOG(LogLeafline, Log, TEXT("AutoPlay: worker %d does not grip (dive %d at it)"), Ant->GetWorkerIndex(), K);
+		}
 	}
 
 	bool AutoTick(float)
@@ -1513,6 +1540,8 @@ namespace
 					if (bBroodFirst) Best = Brood;
 					for (int32 u = 0; u < LeaflineUpgrades::Count && !bBroodFirst; ++u)
 					{
+						// Puffballs (N2): AutoPlay never bursts one, so it never buys them (its runs stay comparable).
+						if (u == static_cast<int32>(ELeaflineUpgrade::Puffballs)) continue;
 						if (!D->IsNestRowVisible(u) || !GI->CanAfford(u)) continue;
 						if (Best == INDEX_NONE || GI->GetUpgradeCost(u) < GI->GetUpgradeCost(Best)) Best = u;
 					}
@@ -1545,7 +1574,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAutoPlay(
 		TEXT("Leaf.AutoPlay"),
-		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip] [safecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile; safecut cuts the largest piece the cut arc calls safe instead of a random size; quit exits a standalone game when done. 0 stops."),
+		TEXT("Leaf.AutoPlay <days> [lines] [watch|skip] [buy] [reload] [report] [give<N>] [hold<S>] [holdgrip|holdgrip50] [safecut] [quit]: unattended days with scripted scouts and random lines (with one tree on, the lowest leaves left); logs whether every day ends; reload reads the save and regrows the tree before each day; report logs Leaf.TreeReport each morning; hold<S> keeps the last scout out with its piece for S sim seconds of shift (x8) before the harvest (the bird's tests), holdgrip has it grip meanwhile, holdgrip50 grip from the bird's call to just after the pass on every other dive at it; safecut cuts the largest piece the cut arc calls safe instead of a random size; quit exits a standalone game when done. 0 stops."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			Auto.World = World;
@@ -1560,10 +1589,13 @@ namespace
 			Auto.HoldSeconds = 0.f;
 			Auto.HoldUntil = -1.0;
 			Auto.bHoldGrip = false;
+			Auto.bHoldGripHalf = false;
+			Auto.HeldDives = 0;
 			Auto.bSafeCut = false;
 			for (int32 k = 2; k < Args.Num(); ++k)
 			{
-				if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
+				if (Args[k].ToLower() == TEXT("holdgrip50")) Auto.bHoldGripHalf = true;
+				else if (Args[k].ToLower() == TEXT("holdgrip")) Auto.bHoldGrip = true;
 				else if (Args[k].ToLower().StartsWith(TEXT("hold"))) Auto.HoldSeconds = FMath::Max(FCString::Atof(*Args[k].Mid(4)), 0.f);
 				Auto.bBuy |= Args[k].ToLower() == TEXT("buy");
 				Auto.bQuit |= Args[k].ToLower() == TEXT("quit");
@@ -1575,6 +1607,15 @@ namespace
 			Auto.DaysDone = 0;
 			Auto.LaidOnDay = -1;
 			Auto.RunStart = FPlatformTime::Seconds();
+			if (Auto.bHoldGripHalf)
+			{
+				ABirdSystem* Bird = ABirdSystem::Get(World);
+				if (Bird && Auto.BirdBound.Get() != Bird)
+				{
+					Auto.BirdPicked = Bird->OnTargetPicked.AddStatic(&OnAutoBirdPicked);
+					Auto.BirdBound = Bird;
+				}
+			}
 			if (!Auto.Handle.IsValid() && Auto.DaysLeft > 0)
 			{
 				Auto.Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&AutoTick), 0.25f);

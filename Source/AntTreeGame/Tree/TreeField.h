@@ -3,6 +3,19 @@
 #include "CoreMinimal.h"
 #include "Tree/TreeTypes.h"
 
+/** A shelter knot's dent in the field (FTreeParams::bKnotDents): an offset added to the distance near the knot. */
+struct FTreeFieldDent
+{
+	FVector Center = FVector::ZeroVector; // on the field without dents
+	FVector Normal = FVector::UpVector;
+	FVector Along = FVector::ForwardVector;
+	FVector Side = FVector::RightVector;
+	double RadiusAlong = 21.875; // the oval's half axes (cm)
+	double RadiusSide = 17.5;
+	double Depth = 8.0;           // cm into the wood at the centre
+	double Rim = 2.5;             // cm out of the wood on the rim
+};
+
 /**
  * Signed distance to the tree surface (branches smooth-unioned with the ground plane).
  * Everything that touches the tree asks this instead of using collision.
@@ -60,6 +73,28 @@ public:
 
 	double GroundZ = 0.0;
 
+	/** Knot dents (FTreeParams::bKnotDents): from now on Eval adds each dent's offset near its knot; empty clears them.
+	 *  Outside a dent's support the field is exactly as without. */
+	void SetDents(const TArray<FTreeFieldDent>& InDents);
+	bool HasDents() const { return Dents.Num() > 0; }
+	/** The dent offset at P (cm, positive into the wood); 0 away from every knot. bOutNear: P is inside a dent's support. */
+	double DentOffset(const FVector& P, bool* bOutNear = nullptr) const;
+	/** The dent's profile at oval radius r (1 = the edge of the knot's safe zone): Depth (1 - (r / 1.2)^2)^3 inside 1.2,
+	 *  minus a rim bump of Rim (1 - x^2)^3 with x = (r - 1.5) / 0.65; zero beyond 2.15. Smooth to the second derivative,
+	 *  so the walker's normals turn without jolts. */
+	static double DentProfile(double R, double Depth, double Rim);
+	/** While one of these lives, Eval and March leave the dents out (the camera: it keeps clear of the drawn bark, which
+	 *  has no dent, and its probes grazing a rim made the boom jump). Game thread only; DentOffset itself is unaffected. */
+	struct FNoDentsScope
+	{
+		explicit FNoDentsScope(const FTreeField* InField) : Field(InField) { if (Field) ++Field->NoDentsDepth; }
+		~FNoDentsScope() { if (Field) --Field->NoDentsDepth; }
+		FNoDentsScope(const FNoDentsScope&) = delete;
+		FNoDentsScope& operator=(const FNoDentsScope&) = delete;
+	private:
+		const FTreeField* Field;
+	};
+
 	/** Number of Distance() calls since the counter was last reset (for profiling). */
 	mutable int64 EvalCount = 0;
 
@@ -111,4 +146,9 @@ private:
 	double CullMargin = 200.0;
 	bool bAnyFillets = false;
 	bool bGroundFillet = false;
+	/** Knot dents, lowest first (a binary search on height), and how far a dent reaches from its centre (cm). */
+	TArray<FTreeFieldDent> Dents;
+	double DentReach = 0.0;
+	/** FNoDentsScope depth (dents left out of Eval and March while above 0). */
+	mutable int32 NoDentsDepth = 0;
 };

@@ -20,6 +20,7 @@
 #include "World/WindSystem.h"
 #include "World/ExposureBands.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Tree/TreeActor.h"
 #include "Colony/TrailNetwork.h"
 #include "Colony/LineSystem.h"
@@ -305,24 +306,25 @@ void ALeaflineHUD::DrawHUD()
 			bGoalShown = true;
 		}
 	}
-	// The first bird day (of the session): what the bird does and what helps, while it is about.
+	// The bird's three hints (overseer, 28 Nov), each once a game session, at the moment it is true (display only).
 	bool bBirdHint = false;
+	bool bFliesHint = false;
 	if (D && Ant && D->GetPhase() == EDayPhase::Shift)
 	{
 		const ABirdSystem* Bird = ABirdSystem::Get(this);
-		if (Bird && Bird->ShouldShowHint() && !bGoalShown)
+		bBirdHint = DrawBirdHints(Bird, Ant, D, Scale, bGoalShown);
+		// The first fly day (of the session): what the flies do and the answer, while a swarm is on a trail (below the
+		// bird's hint when both show).
+		const AFlySystem* Flies = AFlySystem::Get(this);
+		if (Flies && Flies->ShouldShowHint() && !bGoalShown)
 		{
-			bBirdHint = true;
-			DrawTextPanel(Bird->IsBaitOn()
-				? TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, grip when it dives, or drop your piece in the open to draw it away.")
-				: TEXT("A bird is out today. It swoops at ants carrying pieces on exposed bark: stay off the red, or grip when it dives."),
-				// The box at 75% of the skin's opacity (0.8 x 0.75 = 60%) so the world shows through this large card (owner,
-				// 15 Nov); the text stays fully opaque.
-				Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+			bFliesHint = true;
+			DrawTextPanel(TEXT("Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter."),
+				Canvas->ClipX * 0.5f, (bBirdHint ? 290.f : 160.f) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 	}
 	// Shelter knots: once a session, when a gust warning starts with a knot within 8 m of the ant.
-	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint);
+	if (D && Ant && D->GetPhase() == EDayPhase::Shift) DrawKnotHint(Ant, D, Scale, bGoalShown || bBirdHint || bFliesHint);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -340,6 +342,75 @@ namespace
 {
 	/** The knot hint has shown this game session (display only, like the bird's first-day hint). */
 	bool GKnotHintShown = false;
+	/** The bird's hints (a: it is out, b: how to answer a dive, c: where it watches) shown this game session, which one is
+	 *  up, and until when (real seconds). Display only. */
+	bool GBirdHintShown[3] = { false, false, false };
+	int32 GBirdHint = -1;
+	float GBirdHintUntil = 0.f;
+	/** The day hint a showed (hint c waits for a later day). */
+	int32 GBirdHintADay = -1;
+
+	/** The HUD bird line while it circles over old lines, for the controlled ant (ABirdSystem::GetHuntBandFor): the full
+	 *  words, and a shorter form where the panel is too narrow. */
+	const TCHAR* BirdBandWords(int32 Band, bool bShort)
+	{
+		if (Band == 0) return TEXT("watching this bough");
+		if (bShort) return Band == 1 ? TEXT("watching below you") : Band == 2 ? TEXT("watching around you") : TEXT("watching above you");
+		return Band == 1 ? TEXT("watching the boughs below you") : Band == 2 ? TEXT("watching the boughs around you") : TEXT("watching the boughs above you");
+	}
+}
+
+bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
+{
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	if (Bird && Bird->IsPresent())
+	{
+		const bool bCircling = Bird->GetState() == EBirdState::Circling;
+		auto Start = [&](int32 Kind, float Seconds, const TCHAR* Why)
+		{
+			GBirdHintShown[Kind] = true;
+			GBirdHint = Kind;
+			if (Kind == 0 && D) GBirdHintADay = D->GetDay();
+			GBirdHintUntil = Now + Seconds;
+			UE_LOG(LogLeafline, Log, TEXT("Bird hint %c shown (%s)"), TCHAR('a' + Kind), Why);
+		};
+		// b: the first dive call at the player's own ant, or the first prompt to shift to a hunted scout (it replaces a).
+		if (!GBirdHintShown[1] && (Bird->IsDivingAt(Ant) || (D && D->GetBirdPromptWorker() != INDEX_NONE)))
+		{
+			Start(1, 7.f, Bird->IsDivingAt(Ant) ? TEXT("a dive at the player's ant") : TEXT("the shift prompt"));
+		}
+		// a: the session's first bird day, when the bird first circles.
+		else if (!GBirdHintShown[0] && Bird->IsHintDay() && bCircling && !bBlocked)
+		{
+			Start(0, 9.f, TEXT("the first bird day, circling"));
+		}
+		// c: the first day after hint a's that it watches yesterday's lines (day 3 with recruits on), when it circles.
+		else if (!GBirdHintShown[2] && GBirdHintShown[0] && D && D->GetDay() > GBirdHintADay && Bird->WatchesYesterday() && bCircling && !bBlocked)
+		{
+			Start(2, 8.f, TEXT("watching yesterday's lines, circling"));
+		}
+	}
+	if (bBlocked || GBirdHint < 0 || Now >= GBirdHintUntil) return false;
+	FString Text;
+	if (GBirdHint == 0)
+	{
+		Text = TEXT("A bird is out today. It dives from above at ants carrying pieces in the open.");
+	}
+	else if (GBirdHint == 1)
+	{
+		const bool bBait = Bird && Bird->IsBaitOn(), bCover = Bird && Bird->Tuning.bDiveFromAbove;
+		Text = bCover && bBait ? TEXT("{Grip} Grip, get under a bough, or {Drop} drop your piece to draw it away.")
+			: bCover ? TEXT("{Grip} Grip, or get under a bough.")
+			: bBait ? TEXT("{Grip} Grip, or {Drop} drop your piece to draw it away.")
+			: TEXT("{Grip} Grip when it dives.");
+	}
+	else
+	{
+		Text = TEXT("It watches where the colony cut yesterday.");
+	}
+	// The box at 75% of the skin's opacity (0.8 x 0.75 = 60%) so the world shows through (owner, 15 Nov).
+	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+	return true;
 }
 
 bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked)
@@ -842,7 +913,8 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		const bool bMap = WindPC && WindPC->IsWindMapShown();
 		// The bird's line (World/BirdSystem.*): only while it circles or dives in a shift; otherwise the panel is as before.
 		const ABirdSystem* Bird = D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-		const bool bBirdLine = Bird && Bird->IsPresent();
+		// Also "gone for the day" after a puffball burst (N2), for the rest of the shift.
+		const bool bBirdLine = Bird && (Bird->IsPresent() || Bird->IsGoneForDay());
 		// How exposed the ant's spot is: the lee side of the trunk or a limb shelters it. Sampled before the panel,
 		// which fits the rows drawn below.
 		const APlayerController* PC = GetOwningPlayerController();
@@ -859,6 +931,13 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			Bottom = bMap ? LY + 3.f * Style.Row * Scale + LineH : LY + MeasureText(MapHint, Font, SecondaryText(Scale)).Y;
 			if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + LineH;
 		}
+		// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
+		TArray<int32> FlyLines;
+		const ALineSystem* Lines = D->GetLineSystem();
+		const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && Lines ? AFlySystem::Get(this) : nullptr;
+		if (Flies && M) Flies->GetSwarmLines(FlyLines);
+		const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f + (bBirdLine ? Style.Row : 0.f)) * Scale;
+		if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 		DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
 		const EWindPhase Ph = Wind->GetPhase();
 		const TCHAR* Label = Ph == EWindPhase::Calm ? TEXT("Wind: calm") : Ph == EWindPhase::Warning ? TEXT("Wind: gust coming")
@@ -919,8 +998,21 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 			if (bBirdLine)
 			{
 				// Plain text colour: green, amber and red in this panel mean exposure.
-				DrawTextAt(Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling"), GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale,
-					TextColor, SecondaryText(Scale), Font);
+				// While it circles over the colony's old lines, which part of the tree (the band of the watched boughs).
+				FString BirdText = Bird->IsGoneForDay() ? TEXT("Bird gone for the day") : Bird->IsDiving() ? TEXT("Bird diving!") : TEXT("Bird circling");
+				const int32 Band = Bird->IsGoneForDay() || Bird->IsDiving() || !M ? -1 : Bird->GetHuntBandFor(M->GetSurfacePosition());
+				if (Band >= 0)
+				{
+					BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, false));
+					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, true));
+				}
+				DrawTextAt(BirdText, GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, TextColor, SecondaryText(Scale), Font);
+			}
+			for (int32 k = 0; k < FlyLines.Num(); ++k)
+			{
+				if (!Lines->GetLines().IsValidIndex(FlyLines[k])) continue;
+				const int32 Number = Lines->GetLines()[FlyLines[k]].Number;
+				DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, Lines->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 			}
 		}
 	}
@@ -1311,14 +1403,20 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 		// The bird dives at a scout nobody controls (FDayTuning::bShiftToReturning): the cycle key shifts to it. Shown with
 		// the fall message too, since it is the one that cannot wait.
 		const int32 Hunted = D ? D->GetBirdPromptWorker() : INDEX_NONE;
+		// Flies wait on the way home of a scout nobody controls (the same shift prompt; the bird's wins, see GetFliesPromptWorker).
+		const int32 Pestered = D && Hunted == INDEX_NONE ? D->GetFliesPromptWorker() : INDEX_NONE;
 		if (S == EAntState::Falling) Prompt = Hunted != INDEX_NONE
 			? FString::Printf(TEXT("Blown off! The piece is lost.   The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1)
+			: Pestered != INDEX_NONE
+			? FString::Printf(TEXT("Blown off! The piece is lost.   Flies wait on Worker %d's way home.   {Cycle}: shift to it"), Pestered + 1)
 			: FString(TEXT("Blown off! The piece is lost"));
 		else if (Hunted != INDEX_NONE) Prompt = FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
 		// In a shelter knot the dive misses whatever the ant does: no grip prompt (the wind panel already says safe).
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && S == EAntState::Gripping) Prompt = TEXT("Gripping. Hold on until the bird has passed");
 		else if (Bird && Bird->IsDivingAt(Ant) && !bKnotShown && (S == EAntState::Walking || S == EAntState::Riding || S == EAntState::Cutting || (bWatched && S == EAntState::Returning)))
 			Prompt = bCanDrop ? TEXT("Bird diving! Hold {Grip} to grip      {Drop}: drop your piece") : TEXT("Bird diving! Hold {Grip} to grip");
+		else if (Pestered != INDEX_NONE)
+			Prompt = FString::Printf(TEXT("Flies wait on Worker %d's way home.   {Cycle}: shift to it and walk through them"), Pestered + 1);
 		else if (S == EAntState::WalkingHome) Prompt = TEXT("Walking home empty-handed.   {Cycle}: switch ant");
 		else if (Ant->IsGripPausedReturn()) Prompt = TEXT("Holding on. Let go of {Grip} and it walks on home, or move to take over");
 		else if (S == EAntState::Gripping) Prompt = TEXT("Gripping. Release {Grip} when the gust passes");
@@ -1338,6 +1436,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: FString(TEXT("Heading home on the trail.   {Cycle}: switch ant"));
 		else if (Ant->IsCutting()) Prompt = D && D->ShouldTeachCleanCut()
 			? TEXT("Let go on a vein for a clean cut") : TEXT("Release to finish the cut");
+		// A puffball within reach (N2): the cut button bursts it, carrying or not.
+		else if (Bird && Bird->GetPuffballInReach(Ant) != INDEX_NONE) Prompt = TEXT("{Cut}: burst it");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -1398,10 +1498,14 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	};
 	const ABirdSystem* Bird = ABirdSystem::Get(this);
 	const bool bBirdRow = Bird && Bird->IsBirdOn() && Bird->IsActiveToday();
-	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0), 0);
+	const AFlySystem* Flies = AFlySystem::Get(this);
+	const bool bFlyRow = Flies && Flies->IsActiveToday();
+	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0) - (bFlyRow ? Flies->GetRecruitPiecesDropped() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
 	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
+	if (bBirdRow && Bird->LeftAfterPuffball()) Rows.Add(TEXT("The bird stayed away after the puffball"));
+	if (bFlyRow) Rows.Add(FString::Printf(TEXT("Pieces lost to flies: %d"), Flies->GetPiecesDropped()));
 	const float CX = Canvas->ClipX * 0.5f, W = Style.CardWidth * Scale;
 	// The main number (leaf hauled) large, the best-day line under it, then the detail rows closer together and dimmer.
 	// The panel fits what is drawn: the same steps as below.
@@ -1602,7 +1706,8 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			const int32 Level = GI ? GI->GetUpgradeLevel(i) : 0;
 			const int32 Cost = GI ? GI->GetUpgradeCost(i) : 0;
 			const bool bAfford = GI && GI->CanAfford(i);
-			const bool bMaxed = Level >= LeaflineUpgrades::MaxLevel;
+			const int32 RowMax = LeaflineUpgrades::GetMaxLevel(i);
+			const bool bMaxed = Level >= RowMax;
 			DrawTextAt(Info->Name, X + Style.Padding * Scale, Y + NameY, bSel ? AccentColor : TextColor, NameText, Font);
 			// Brood adds recruits, not workers: show the pool now and after buying, beside the name.
 			if (i == static_cast<int32>(ELeaflineUpgrade::Brood))
@@ -1618,9 +1723,11 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			// Level pips: bought levels solid (gold once maxed), the rest dark with a faint edge (strokes, so they also
 			// read over a skin image).
 			const float PW = 18.f * Scale, PH = Style.Bar * Scale, PY = Y + 0.5f * (BoxH - PH), T = FMath::Max(1.f, FMath::RoundToFloat(Scale));
-			for (int32 l = 0; l < LeaflineUpgrades::MaxLevel; ++l)
+			const float DescEnd = X + Style.Padding * Scale + MeasureText(Info->Description, Font, DetailText).X + 20.f * Scale;
+			const float PipX0 = FMath::Max(X + 610.f * Scale, DescEnd);
+			for (int32 l = 0; l < RowMax; ++l)
 			{
-				const float PX = X + 610.f * Scale + l * 30.f * Scale;
+				const float PX = PipX0 + l * 30.f * Scale;
 				if (l < Level)
 				{
 					DrawRect(bMaxed ? Style.Rich : AccentColor, PX, PY, PW, PH);
@@ -1970,7 +2077,8 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
 	const bool bMap = LPC && LPC->IsWindMapShown();
 	const ABirdSystem* Bird = D->GetPhase() == EDayPhase::Shift ? ABirdSystem::Get(this) : nullptr;
-	const bool bBirdLine = Bird && Bird->IsPresent();
+	// Also "gone for the day" after a puffball burst (N2), for the rest of the shift.
+	const bool bBirdLine = Bird && (Bird->IsPresent() || Bird->IsGoneForDay());
 	// How exposed the ant's spot is (sampled as in the text version; DrawPrompt reads ExposureShown too). Sampled before
 	// the panel, which fits the rows drawn below.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -1987,6 +2095,13 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		Bottom = bMap ? LY + 3.f * Style.Row * Scale + LineH : LY + MeasureText(MapHint, Font, SecondaryText(Scale)).Y;
 		if (bBirdLine) Bottom = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + FMath::Max(LineH, 14.f * Scale + 0.55f * IconSize);
 	}
+	// Flies (World/FlySystem.*): a row per swarm on a trail, in that trail's colour, below the bird's line.
+	TArray<int32> FlyLines;
+	const ALineSystem* FlyLineSys = ALineSystem::Get(this);
+	const AFlySystem* Flies = D->GetPhase() == EDayPhase::Shift && FlyLineSys ? AFlySystem::Get(this) : nullptr;
+	if (Flies && M) Flies->GetSwarmLines(FlyLines);
+	const float FlyY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale + (bBirdLine ? FMath::Max(Style.Row * Scale, 14.f * Scale + 0.55f * IconSize) + 4.f * Scale : 0.f);
+	if (FlyLines.Num() > 0) Bottom = FlyY + (FlyLines.Num() - 1) * Style.Row * Scale + LineH;
 	DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
 
 	const EWindPhase Ph = Wind->GetPhase();
@@ -2073,7 +2188,13 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 			// Plain text colour: green, amber and red in this panel mean exposure. Circling: the bird glides and banks;
 			// diving: it stoops and blinks.
 			const float BY = LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, BCY = BY + 10.f * Scale;
-			if (Bird->IsDiving())
+			if (Bird->IsGoneForDay())
+			{
+				// A puffball sent it away (N2): the gliding bird, still and faint.
+				DrawIcon(TEXT("Icon_BirdGlide"), IconX, BCY, IconSize * 1.1f, FLinearColor(TextColor.R, TextColor.G, TextColor.B, 0.45f));
+				DrawTextAt(TEXT("gone for the day"), GX, BY, TextColor, SecondaryText(Scale), Font);
+			}
+			else if (Bird->IsDiving())
 			{
 				const float Blink = FMath::Frac(Now * 4.f) < 0.5f ? 1.f : 0.25f;
 				const float Stoop = FMath::Frac(Now * 2.f) * 6.f * Scale;
@@ -2084,8 +2205,21 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 			{
 				const float Bob = FMath::Sin(Now * 2.f * PI * 0.6f);
 				DrawIcon(TEXT("Icon_BirdGlide"), IconX + FMath::Cos(Now * 2.f * PI * 0.3f) * 4.f * Scale, BCY + Bob * 3.f * Scale, IconSize * 1.1f, TextColor, Bob * 12.f);
-				DrawTextAt(TEXT("circling"), GX, BY, TextColor, SecondaryText(Scale), Font);
+				FString BirdText = TEXT("circling");
+				const int32 Band = M ? Bird->GetHuntBandFor(M->GetSurfacePosition()) : -1;
+				if (Band >= 0)
+				{
+					BirdText = BirdBandWords(Band, false);
+					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = BirdBandWords(Band, true);
+				}
+				DrawTextAt(BirdText, GX, BY, TextColor, SecondaryText(Scale), Font);
 			}
+		}
+		for (int32 k = 0; k < FlyLines.Num(); ++k)
+		{
+			if (!FlyLineSys->GetLines().IsValidIndex(FlyLines[k])) continue;
+			const int32 Number = FlyLineSys->GetLines()[FlyLines[k]].Number;
+			DrawTextAt(FString::Printf(TEXT("Flies on Trail %d"), Number), GX, FlyY + k * Style.Row * Scale, FlyLineSys->GetLineColor(Number, 0.3f), SecondaryText(Scale), Font);
 		}
 	}
 }

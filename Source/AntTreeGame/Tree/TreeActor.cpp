@@ -450,6 +450,8 @@ namespace
 	int32 GFilletWalkOverride = -1; // -1: FTreeParams::bFilletWalk decides; 0/1: Leaf.FilletWalk
 	float GFilletFrac = -1.f, GFilletMax = -1.f, GFilletBoughMul = -1.f, GFilletGroundK = -1.f, GFilletTwigMin = -1.f; // < 0: FTreeParams decides
 	int32 GKnotsOverride = -1; // -1: FTreeParams::bKnots decides; 0/1: Leaf.Knots
+	int32 GKnotDentsOverride = -1; // -1: FTreeParams::bKnotDents decides; 0/1: Leaf.KnotDents
+	bool GKnotDentsForce = false;   // Leaf.KnotDents 1 force: dents without M_TreeBark5 (tests)
 	/** How far from its centre the bark material draws a knot, in ovals (the lower lip reaches 2.45: K_LIP_OUT in
 	 *  Tools/materials/bark4_knot.hlsl). Sets KnotReach and the height bands placement keeps the shader within. */
 	constexpr float KnotReachMul = 2.5f;
@@ -702,6 +704,13 @@ void ATreeActor::GrowShape(int32 Seed)
 
 	// Leaves: one mesh section per limb, so a cut rebuilds only a small chunk.
 	Leaves.Build(Skeleton, PlainField.IsValid() ? PlainField : Field);
+	// Knot dents last: the leaves (and the knots) are placed on the field without them.
+	ApplyKnotDents();
+	if (Field.HasDents())
+	{
+		UpdateKnotMaterial();
+		if (UMaterialInterface* DentMat = PickWoodBark()) WoodMesh->SetMaterial(0, DentMat);
+	}
 	PatchWalkCache.Reset();
 	UE_LOG(LogLeafline, Log, TEXT("Tree shape: fillets %s in the mesh, %s the walking field (frac %.2f, bough x%.2f, max %.0f cm, ground %.0f cm, twigs from %.1f cm), fields built in %.1f ms"),
 		GetVisualField().HasFillets() ? TEXT("on") : TEXT("off"), Field.HasFillets() ? TEXT("in") : TEXT("not in"),
@@ -1406,7 +1415,7 @@ void ATreeActor::BuildGrove()
 		Data.Colors, Data.Tangents, false, false);
 	// The grove takes the wood's material, but never the knot bark instance (the grove has no knots).
 	UMaterialInterface* GroveMat = WoodMesh ? WoodMesh->GetMaterial(0) : nullptr;
-	if (GroveMat && GroveMat == KnotBarkMID) GroveMat = PickBark();
+	if (GroveMat && (GroveMat == KnotBarkMID || GroveMat == KnotDentMID)) GroveMat = PickBark();
 	if (GroveMat) GroveMesh->SetMaterial(0, GroveMat);
 	UE_LOG(LogLeafline, Log, TEXT("Grove: %d distant trunks and %d understory trees, %d triangles"), Count, UCount, Data.Triangles.Num() / 3);
 	if (FootTrunk >= 0)
@@ -1566,7 +1575,11 @@ int32 ATreeActor::FindNearestKnot(const FVector& P, double MaxDist, double* OutD
 
 void ATreeActor::RebuildKnots()
 {
+	// Placement asks the field without dents, so the knots stay where they were placed at growth.
+	Field.SetDents({});
+	if (SkirtField.IsValid()) SkirtField.SetDents({});
 	PlaceKnots();
+	ApplyKnotDents();
 	UpdateKnotMaterial();
 	if (WoodMesh && WoodMesh->GetNumSections() > 0)
 	{
@@ -1576,8 +1589,13 @@ void ATreeActor::RebuildKnots()
 
 UMaterialInterface* ATreeActor::PickWoodBark()
 {
-	// M_TreeBark4 is M_TreeBark3 plus the knots, so the knots are drawn with the default bark (Leaf.Bark 2) only.
-	if (Knots.Num() > 0 && KnotBarkMID && GNewBark && GBark3) return KnotBarkMID.Get();
+	// M_TreeBark4 is M_TreeBark3 plus the knots, so the knots are drawn with the default bark (Leaf.Bark 2) only;
+	// M_TreeBark5 adds the dents' pixel depth offset.
+	if (Knots.Num() > 0 && GNewBark && GBark3)
+	{
+		if (Field.HasDents() && KnotDentMID) return KnotDentMID.Get();
+		if (KnotBarkMID) return KnotBarkMID.Get();
+	}
 	UMaterialInterface* Mat = PickBark();
 	return Mat ? Mat : static_cast<UMaterialInterface*>(BarkMID.Get());
 }
@@ -1721,6 +1739,7 @@ void ATreeActor::UpdateKnotMaterial()
 		// Knots off: release the data texture (the cached instance would keep the old one alive) and draw no knots.
 		KnotTexture = nullptr;
 		if (KnotBarkMID) KnotBarkMID->ClearParameterValues();
+		if (KnotDentMID) KnotDentMID->ClearParameterValues();
 		return;
 	}
 	if (!Bark4Material)
@@ -1733,7 +1752,7 @@ void ATreeActor::UpdateKnotMaterial()
 			bWarned = true;
 			UE_LOG(LogLeafline, Warning, TEXT("M_TreeBark4 not found: the knots shelter ants but are not drawn (Tools/materials/build_bark4_mcp.py)"));
 		}
-		if (!Bark4Material) return;
+		if (!Bark4Material && !(Field.HasDents() && Bark5Material)) return;
 	}
 	// One column per knot, three rows: centre and half width; normal and aspect; long axis and a random. Float texels,
 	// nearest filtering, so the shader reads the values exactly.
@@ -1764,10 +1783,127 @@ void ATreeActor::UpdateKnotMaterial()
 	Tex->NeverStream = true;
 	Tex->UpdateResource();
 	KnotTexture = Tex;
-	if (!KnotBarkMID) KnotBarkMID = UMaterialInstanceDynamic::Create(Bark4Material, this);
-	KnotBarkMID->SetTextureParameterValue(TEXT("KnotTex"), Tex);
-	KnotBarkMID->SetScalarParameterValue(TEXT("KnotCount"), (float)W);
-	KnotBarkMID->SetScalarParameterValue(TEXT("KnotReach"), Reach);
+	if (Bark4Material)
+	{
+		if (!KnotBarkMID) KnotBarkMID = UMaterialInstanceDynamic::Create(Bark4Material, this);
+		KnotBarkMID->SetTextureParameterValue(TEXT("KnotTex"), Tex);
+		KnotBarkMID->SetScalarParameterValue(TEXT("KnotCount"), (float)W);
+		KnotBarkMID->SetScalarParameterValue(TEXT("KnotReach"), Reach);
+	}
+	if (Field.HasDents() && Bark5Material)
+	{
+		// The same knot data, plus the dent's size for its pixel depth offset (the field's FTreeField::DentProfile).
+		if (!KnotDentMID) KnotDentMID = UMaterialInstanceDynamic::Create(Bark5Material, this);
+		KnotDentMID->SetTextureParameterValue(TEXT("KnotTex"), Tex);
+		KnotDentMID->SetScalarParameterValue(TEXT("KnotCount"), (float)W);
+		KnotDentMID->SetScalarParameterValue(TEXT("KnotReach"), Reach);
+		KnotDentMID->SetScalarParameterValue(TEXT("DentDepth"), Params.KnotDentDepth);
+		KnotDentMID->SetScalarParameterValue(TEXT("DentRim"), Params.KnotDentRim);
+	}
+	else if (KnotDentMID)
+	{
+		KnotDentMID->ClearParameterValues();
+	}
+}
+
+void ATreeActor::SetKnotDentsForce(bool bForce)
+{
+	GKnotDentsForce = bForce;
+}
+
+void ATreeActor::SetKnotDentsOverride(int32 On)
+{
+	GKnotDentsOverride = On < 0 ? -1 : (On != 0 ? 1 : 0);
+}
+
+bool ATreeActor::AreKnotDentsOn(const FTreeParams& P)
+{
+	return GKnotDentsOverride >= 0 ? GKnotDentsOverride != 0 : P.bKnotDents;
+}
+
+void ATreeActor::ApplyKnotDents()
+{
+	TArray<FTreeFieldDent> Dents;
+	if (AreKnotDentsOn(Params) && Knots.Num() > 0)
+	{
+		if (!Bark5Material)
+		{
+			Bark5Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Leafline/Materials/M_TreeBark5.M_TreeBark5"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+		// Without M_TreeBark5 (or with another bark) the unchanged mesh would hide an ant sitting in a dent: no dents then.
+		if (!GKnotDentsForce && (!Bark5Material || !GNewBark || !GBark3))
+		{
+			static bool bWarned = false;
+			if (!bWarned)
+			{
+				bWarned = true;
+				UE_LOG(LogLeafline, Warning, TEXT("Knot dents need M_TreeBark5 and the default bark (Leaf.Bark 2): they stay off (Tools/materials/build_bark5_mcp.py)"));
+			}
+		}
+		else
+		{
+			Dents.Reserve(Knots.Num());
+			for (const FTreeKnot& K : Knots)
+			{
+				FTreeFieldDent& D = Dents.AddDefaulted_GetRef();
+				D.Center = K.Center;
+				D.Normal = K.Normal;
+				D.Along = K.Along;
+				D.Side = K.Side;
+				D.RadiusAlong = K.Radius * K.Aspect;
+				D.RadiusSide = K.Radius;
+				D.Depth = FMath::Clamp(Params.KnotDentDepth, 0.f, 20.f);
+				D.Rim = FMath::Clamp(Params.KnotDentRim, 0.f, 10.f);
+			}
+		}
+	}
+	const bool bWas = Field.HasDents();
+	Field.SetDents(Dents);
+	if (SkirtField.IsValid()) SkirtField.SetDents(Dents);
+	if (Dents.Num() > 0 || bWas)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Knot dents: %s (%d knots, %.0f cm deep, rim %.1f cm)"), Dents.Num() > 0 ? TEXT("on") : TEXT("off"),
+			Dents.Num(), Params.KnotDentDepth, Params.KnotDentRim);
+	}
+}
+
+int32 ATreeActor::DebugAddKnot(const FVector& P, const FVector& InAlong)
+{
+	if (!Field.IsValid()) return INDEX_NONE;
+	// On the field without dents, as every knot is placed.
+	Field.SetDents({});
+	if (SkirtField.IsValid()) SkirtField.SetDents({});
+	FVector Q = P, N;
+	int32 Added = INDEX_NONE;
+	if (Field.Project(Q, N, 0.0))
+	{
+		FTreeKnot K;
+		K.Center = Q;
+		K.Normal = N;
+		FVector Along = InAlong - N * FVector::DotProduct(InAlong, N);
+		if (!Along.Normalize()) Along = FVector::CrossProduct(N, FMath::Abs(N.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		K.Along = Along;
+		K.Side = FVector::CrossProduct(N, Along);
+		K.Radius = FMath::Max(Params.KnotRadius, 2.f);
+		K.Aspect = FMath::Max(Params.KnotAspect, 0.5f);
+		Field.Distance(Q, &K.Branch);
+		K.Random = 0.5f;
+		Knots.Add(K);
+		Knots.Sort([](const FTreeKnot& X, const FTreeKnot& Y) { return X.Center.Z < Y.Center.Z; });
+		for (int32 i = 0; i < Knots.Num(); ++i)
+		{
+			if (Knots[i].Center.Equals(Q, 0.01)) Added = i;
+		}
+	}
+	ApplyKnotDents();
+	UpdateKnotMaterial();
+	if (WoodMesh && WoodMesh->GetNumSections() > 0)
+	{
+		if (UMaterialInterface* Mat = PickWoodBark()) WoodMesh->SetMaterial(0, Mat);
+	}
+	UE_LOG(LogLeafline, Log, TEXT("Knots: test knot %d added at %s (%d knots now, dents %s)"), Added, *Q.ToCompactString(), Knots.Num(),
+		Field.HasDents() ? TEXT("on") : TEXT("off"));
+	return Added;
 }
 
 ATreeActor* ATreeActor::Get(const UObject* WorldContext)

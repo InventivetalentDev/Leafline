@@ -20,6 +20,8 @@ public:
 	void SetVolume(float Volume);
 	/** Positive pitches are clamped to 0.125..4. */
 	void SetPitch(float Pitch);
+	/** A loop placed in the world (StartLoopAt): move it. */
+	void SetLocation(const FVector& Location);
 	void Stop();
 
 private:
@@ -45,6 +47,9 @@ public:
 	void PlayOneShotAt(FName Sound, const FVector& Location, float Volume = 1.f, float Pitch = 1.f);
 	/** Returns nullptr on load/playback failure. A loop may start at volume zero. */
 	ULeaflineAudioLoop* StartLoop(FName Sound, float Volume = 1.f);
+	/** A loop placed in the world: full volume within Inner of the listener, silent at Inner + Falloff (cm). Move it with
+	 *  ULeaflineAudioLoop::SetLocation. */
+	ULeaflineAudioLoop* StartLoopAt(FName Sound, const FVector& Location, float Volume, float Inner, float Falloff);
 	void StopAll();
 	/**
 	 * How fast the game is running its day (the harvest's fast-forward, 1 = normal). Above 1 the one-shots are ducked
@@ -60,7 +65,8 @@ protected:
 
 private:
 	friend class ULeaflineAudioLoop;
-	ULeaflineAudioLoop* CreateVoice(FName Sound, float Volume, float Pitch, bool bLooping, const FVector* Location = nullptr);
+	ULeaflineAudioLoop* CreateVoice(FName Sound, float Volume, float Pitch, bool bLooping, const FVector* Location = nullptr,
+		float Inner = 3000.f, float Falloff = 12000.f);
 	/** The fast-forward's rate limit and ducking (see SetPlaybackSpeed). False: drop this start. */
 	bool AllowOneShot(FName Sound, float& Volume);
 	TSharedPtr<const FLeaflinePCMData, ESPMode::ThreadSafe> LoadPCM(FName Sound);

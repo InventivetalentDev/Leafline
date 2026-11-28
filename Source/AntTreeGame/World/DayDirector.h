@@ -14,6 +14,7 @@ class APlayerController;
 class ADirectionalLight;
 class AWindSystem;
 class ALineSystem;
+enum class EBlowOffCause : uint8;
 
 /**
  * The look of the day: sun warmth through the shifts, sky haze, height fog and light shafts. Applied to the level's
@@ -114,8 +115,9 @@ public:
 
 	/** The controlled ant goes home on its own; control shifts to the next worker. */
 	void SendHome(AAntPawn* Ant);
-	/** Wind knocked a worker off; if it was the controlled one, control moves on after a moment. */
-	void OnBlownOff(AAntPawn* Ant);
+	/** Wind knocked a worker off; if it was the controlled one, control moves on after a moment. The cause Flies: it only
+	 *  lost its piece and walks on home (the line laid at its send-home counts that piece lost). */
+	void OnBlownOff(AAntPawn* Ant, EBlowOffCause Cause);
 	/** An ant reached the nest: deposit what it carries. */
 	void OnAntReachedNest(AAntPawn* Ant);
 	/** A piece reached the nest (scout or recruit): today's stats, the colony's haul, milestones. */
@@ -129,6 +131,10 @@ public:
 	/** The scout the bird is diving at while nobody controls it, or while the camera only follows it walking home (the shift
 	 *  prompt), or INDEX_NONE. Needs bShiftToReturning. */
 	int32 GetBirdPromptWorker() const;
+	/** The laden scout walking home on its own that flies wait for on its way, within FFliesTuning::PromptSeconds (the
+	 *  same shift prompt), or INDEX_NONE. The bird's prompt wins: none while GetBirdPromptWorker has one. Needs
+	 *  bShiftToReturning. */
+	int32 GetFliesPromptWorker() const;
 	/** The ant was taken over on its way home and carries nothing: Q sends it on home empty (bShiftToReturning). */
 	bool CanSendOnEmpty(const AAntPawn* Ant) const;
 	/** A scout put its piece down (the bird's bait): a line its piece was on the way home for counts that piece as lost. */
@@ -241,7 +247,7 @@ private:
 	};
 	/** Control worker Index (the cycle key); with bShiftWalksOn off, bShiftToReturning takes a returning one over at once.
 	 *  bFromPrompt: the bird's prompt, with a quick camera glide. */
-	void ShiftTo(int32 Index, bool bFromPrompt);
+	void ShiftTo(int32 Index, bool bFromPrompt, bool bForFlies = false);
 	/** The player acted on a watched scout walking home (UpdateWatchedInput): it is theirs until Q. */
 	void TakeOverWatched(int32 Index, const TCHAR* Why);
 	/** The watched scout and whether the movement input has been let go since watching began (a fresh press takes over). */
@@ -251,6 +257,8 @@ private:
 	void TakeOver(int32 Index);
 	/** The worker the shift prompt was last logged for (INDEX_NONE: none showing). */
 	int32 BirdPromptLogged = INDEX_NONE;
+	/** The worker the flies' shift prompt was last logged for (INDEX_NONE: none showing). */
+	int32 FliesPromptLogged = INDEX_NONE;
 	/** A blown-off scout that stalls on its walk home (against a root) is counted home, so the day can end. */
 	void RescueStalledScouts();
 

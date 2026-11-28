@@ -83,7 +83,7 @@ int32 ULeaflineGameInstance::GetUpgradeLevel(int32 Index) const
 
 int32 ULeaflineGameInstance::GetUpgradeCost(int32 Index) const
 {
-	return LeaflineUpgrades::Get(Index) ? LeaflineUpgrades::GetNextCost(GetUpgradeLevel(Index)) : 0;
+	return LeaflineUpgrades::Get(Index) ? LeaflineUpgrades::GetNextCost(Index, GetUpgradeLevel(Index)) : 0;
 }
 
 bool ULeaflineGameInstance::CanAfford(int32 Index) const
@@ -108,6 +108,15 @@ bool ULeaflineGameInstance::Buy(int32 Index)
 	UE_LOG(LogLeafline, Log, TEXT("Bought %s level %d; mass %.2f"), LeaflineUpgrades::Get(Index)->Name, GetUpgradeLevel(Index), GetLeafMass());
 	OnChanged.Broadcast();
 	return true;
+}
+
+void ULeaflineGameInstance::DebugSetUpgradeLevel(int32 Index, int32 Level)
+{
+	if (!Colony || !Colony->UpgradeLevels.IsValidIndex(Index) || !LeaflineUpgrades::Get(Index)) return;
+	Colony->UpgradeLevels[Index] = FMath::Clamp(Level, 0, LeaflineUpgrades::GetMaxLevel(Index));
+	RefreshAntUpgrades();
+	UE_LOG(LogLeafline, Log, TEXT("Debug: %s set to level %d (no cost; written by the next save)"), LeaflineUpgrades::Get(Index)->Name, Colony->UpgradeLevels[Index]);
+	OnChanged.Broadcast();
 }
 
 bool ULeaflineGameInstance::AddHaul(float Mass)
@@ -214,6 +223,7 @@ void ULeaflineGameInstance::SetTree(int32 InStage, int32 InSeed, int32 StartDay)
 	Colony->TreeLeafCount = 0;
 	Colony->Yesterday.Reset();
 	Colony->YesterdayDay = 0;
+	Colony->YesterdayLineBoughs.Reset();
 	OnChanged.Broadcast();
 }
 
@@ -235,6 +245,7 @@ void ULeaflineGameInstance::ClearTreeState()
 	Colony->TreeLeafCount = 0;
 	Colony->Yesterday.Reset();
 	Colony->YesterdayDay = 0;
+	Colony->YesterdayLineBoughs.Reset();
 }
 
 const TArray<FSavedLeaf>& ULeaflineGameInstance::GetSavedBites() const
@@ -249,6 +260,15 @@ const TArray<FSavedTrail>& ULeaflineGameInstance::GetYesterdayTrails() const
 	return Colony ? Colony->Yesterday : None;
 }
 int32 ULeaflineGameInstance::GetYesterdayDay() const { return Colony ? Colony->YesterdayDay : 0; }
+void ULeaflineGameInstance::SetYesterdayLineBoughs(const TArray<int32>& Boughs)
+{
+	if (Colony) Colony->YesterdayLineBoughs = Boughs;
+}
+const TArray<int32>& ULeaflineGameInstance::GetYesterdayLineBoughs() const
+{
+	static const TArray<int32> None;
+	return Colony ? Colony->YesterdayLineBoughs : None;
+}
 
 float ULeaflineGameInstance::GetBestDayHaul() const { return Colony ? Colony->BestDayHaul : 0.f; }
 

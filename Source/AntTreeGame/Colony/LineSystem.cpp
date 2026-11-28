@@ -8,6 +8,7 @@
 #include "World/WindSystem.h"
 #include "World/DayDirector.h"
 #include "World/BirdSystem.h"
+#include "World/FlySystem.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
 #include "Debug/WipeoutTrace.h"
@@ -80,6 +81,7 @@ void ALineSystem::StartDay()
 	LeafReserved.Reset();
 	PreviewCache.Reset();
 	RecruitLosses = 0;
+	TripsToday = 0;
 	Fallbacks = 0;
 	LastDepart = -1000.0;
 	SimTime = 0.0;
@@ -107,6 +109,7 @@ void ALineSystem::StartDay()
 	UE_LOG(LogLeafline, Log, TEXT("Recruits: pool of %d, %d trips each%s"), Pool, Tuning.TripsPerRecruit,
 		Director && !Director->AreRecruitsOn() ? TEXT(" (recruits off)") : PoolOverride >= 0 ? TEXT(" (Leaf.Pool)") : TEXT(""));
 	if (Bird && Director) Bird->StartDay(Director->GetDay(), Director->GetSeed(), bOnToday, Pool);
+	if (Flies) Flies->StartDay();
 	bGlowDirty = true;
 	UpdateTrailGlow();
 }
@@ -558,6 +561,8 @@ void ALineSystem::Depart(int32 Index)
 	R.OutSince = SimTime;
 	R.LegSince = -1.0;
 	R.ReturnFrom = R.Route.Num() - 1;
+	R.bGuarded = Flies && Flies->IsRecruitTripGuarded(TripsToday);
+	++TripsToday;
 	SetState(R, ERecruitState::Out);
 	UE_LOG(LogLeafline, Log, TEXT("Recruit %d sets out on line %d for leaf %d (%.0f m out, %d trips left)"),
 		Index, L.Number, L.Patch[R.PatchSlot], RouteLength(R.Route) / 100.0, R.TripsLeft);
@@ -659,7 +664,7 @@ void ALineSystem::FinishTrip(int32 Index, bool bUsedTrip, bool bQuiet)
 	bGlowDirty = true;
 }
 
-void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece)
+void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece, EBlowOffCause Cause)
 {
 	const int32 i = FindRecruit(Ant);
 	if (i == INDEX_NONE) return;
@@ -673,8 +678,9 @@ void ALineSystem::OnRecruitBlownOff(AAntPawn* Ant, bool bHadPiece)
 	}
 	ReleaseReservation(R);
 	if (Lines.IsValidIndex(R.Line)) Lines[R.Line].Assigned = FMath::Max(Lines[R.Line].Assigned - 1, 0);
-	UE_LOG(LogLeafline, Log, TEXT("Recruit %d blown off while %s on line %d%s; it walks home and loses this trip"),
-		i, StateName(Was), Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""));
+	UE_LOG(LogLeafline, Log, TEXT("Recruit %d %s while %s on line %d%s; it walks home and loses this trip"),
+		i, Cause == EBlowOffCause::Flies ? TEXT("pestered by flies") : TEXT("blown off"), StateName(Was),
+		Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, bHadPiece ? TEXT(" (piece lost)") : TEXT(""));
 	R.Line = INDEX_NONE;
 	SetState(R, ERecruitState::Fallen);
 	bGlowDirty = true;
@@ -751,6 +757,7 @@ void ALineSystem::UpdateRecruit(int32 Index, float Dt)
 			// The piece is taken: its reservation is used up.
 			const int32 Leaf = Lines.IsValidIndex(R.Line) && Lines[R.Line].Patch.IsValidIndex(R.PatchSlot) ? Lines[R.Line].Patch[R.PatchSlot] : INDEX_NONE;
 			ReleaseReservation(R);
+			if (R.bGuarded) Ant->SetPieceGuarded(true);
 			StartHome(R, true);
 			UE_LOG(LogLeafline, Log, TEXT("Recruit %d cut its piece from leaf %d on line %d (patch: %d left)"),
 				Index, Leaf, Lines.IsValidIndex(R.Line) ? Lines[R.Line].Number : 0, Lines.IsValidIndex(R.Line) ? Lines[R.Line].PatchRemaining : 0);
@@ -857,6 +864,8 @@ void ALineSystem::StepAnts(float Dt)
 	}
 	// The bird's schedule and its hits, after the ants have moved (it only acts during the Shift).
 	if (Bird) Bird->Advance(Dt);
+	// The flies' schedule, pestering and scattering, after the bird (Shift and Harvest).
+	if (Flies) Flies->Advance(Dt);
 }
 
 void ALineSystem::SimStep(float Dt)

@@ -15,7 +15,8 @@
 #   recoff     recruits off, twenty days (test 13)
 #   auto20hold / recoffhold   auto20 / recoff with AutoPlay's hold<S> (HOLD, default 240): the last scout stays out with its
 #              piece for S sim seconds of shift, so the bird (only active in shifts) has time to act (docs/briefs/bird.md);
-#              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives)
+#              HOLDGRIP=holdgrip makes that scout grip meanwhile (a player who grips when the bird dives); HOLDGRIP=holdgrip50 has it
+#              grip at the call on every other dive at it
 #   auto20safe auto20 with AutoPlay's safecut: the scouts (and so the recruits) cut the largest piece the cut arc calls safe
 #              that day, as a careful player does, instead of a random size
 #   offauto    one tree off, twenty days        offrecoff   one tree and recruits off, twenty days
@@ -71,7 +72,7 @@ fi
 (MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-treetest-$SCEN}" -- timeout $((T + 120)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended" >/dev/null 2>&1)
 F=$ROOT/Saved/Logs/$LOG
-grep -a "LogLeafline" "$F" | grep -a -v "Wind: EWindPhase" | grep -a -E "Day [0-9]+ starts|all workers home|Day [0-9]+ cuts|TreeReport|Tree saved|Tree:|Colony loaded|Colony moves|Move card|milestone|AutoPlay:|Bird: day|Bird: pass|knocked off by the bird|rescued|Migrated|Wind for day|Trails: loaded|LeafSet:|Leaf.Strip|Leaf.Move|One tree|not ended|Error|Warning" | sed 's/^.*LogLeafline: //' | cut -c1-230
+grep -a "LogLeafline" "$F" | grep -a -v "Wind: EWindPhase" | grep -a -E "Day [0-9]+ starts|all workers home|Day [0-9]+ cuts|TreeReport|Tree saved|Tree:|Colony loaded|Colony moves|Move card|milestone|AutoPlay:|Bird: day|Bird: pass|Flies: day|Flies: swarm|drops its piece|knocked off by the bird|rescued|Migrated|Wind for day|Trails: loaded|LeafSet:|Leaf.Strip|Leaf.Move|One tree|not ended|Error|Warning" | sed 's/^.*LogLeafline: //' | cut -c1-230
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
 if [ -n "${SHOTS:-}" ]; then
 	n=0
