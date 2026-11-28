@@ -684,36 +684,52 @@ namespace
 		TArray<int32> Tops;
 		// The leader: from just under the tip, along the trunk's last tangent, at the trunk's radius there, so its tube swallows
 		// the tip's rounded cap. Not tested against other wood (it starts inside the trunk); it wanders a little and bends up.
+		// Its tip is a bough's (BoughTipRadius, 8 cm), not a twig's: at 4 cm it read as a thin dark horn above the leaves.
 		{
 			const float T0 = 0.995f;
 			float R0;
 			FVector Tan;
 			const FVector Base = TreeSkeleton::SampleAt(Out.Branches[0], T0, &R0, &Tan);
 			const float Len = P.CrownLeaderLength * G.R.FRandRange(0.85f, 1.15f);
-			const int32 Idx = G.GrowBranch(2, 0, T0, Base, Tan, Len, R0 * 0.95f, P.TwigTipRadius, 0.05f, 0.1f, false, R0);
+			const int32 Idx = G.GrowBranch(2, 0, T0, Base, Tan, Len, R0 * 0.95f, P.BoughTipRadius, 0.05f, 0.1f, false, R0);
 			if (Idx != INDEX_NONE) Tops.Add(Idx);
 		}
-		// The ring: boughs from the top 8% of the trunk (above the last limbs), 25 to 45 degrees off the trunk.
+		// The ring: boughs from the top 12% of the trunk (from among the last limbs up), 25 to 45 degrees off the trunk. 12%, not
+		// 8% (28 Nov evening): six junctions in the top 8% crowded the follow camera walking round the trunk.
 		const int32 N = FMath::Max(P.CrownTopBoughs, 0);
 		const float AzOffset = G.R.FRandRange(0.f, 2.f * PI);
+		int32 Stumps = 0;
 		for (int32 j = 0; j < N; ++j)
 		{
 			const float F = (j + 0.5f) / FMath::Max(N, 1);
-			const float T = FMath::Lerp(0.92f, 0.985f, F) + G.R.FRandRange(-0.01f, 0.01f);
+			const float T = FMath::Lerp(0.88f, 0.985f, F) + G.R.FRandRange(-0.01f, 0.01f);
 			float ParentR;
 			FVector Tan;
 			const FVector Base = TreeSkeleton::SampleAt(Out.Branches[0], T, &ParentR, &Tan);
 			const float Az = AzOffset + j * GoldenAngle + G.R.FRandRange(-0.3f, 0.3f);
-			const FVector Dir = G.ChildDir(Tan, Az, FMath::DegreesToRadians(G.R.FRandRange(25.f, 45.f)));
+			const float Fork = FMath::DegreesToRadians(G.R.FRandRange(25.f, 45.f));
 			const float Len = FMath::Lerp(1400.f, 800.f, F) * G.R.FRandRange(0.85f, 1.15f);
 			const float BaseR = FMath::Clamp(ParentR * P.BoughRadiusRatio, 15.f, 60.f);
-			const int32 Idx = G.GrowBranch(2, 0, T, Base, Dir, Len, BaseR, P.BoughTipRadius, 0.16f, P.Gravitropism * 0.7f, true, ParentR);
-			if (Idx != INDEX_NONE) Tops.Add(Idx);
+			// A bough that runs into other wood stops there, still thick: a blunt stump an ant walks into and stalls at (walk
+			// of 28 Nov evening). Try three directions round the trunk; keep the first that grows to 60% of its length, else none.
+			for (int32 Try = 0; Try < 3; ++Try)
+			{
+				const FVector Dir = G.ChildDir(Tan, Az + Try * 0.7f, Fork);
+				const int32 Idx = G.GrowBranch(2, 0, T, Base, Dir, Len, BaseR, P.BoughTipRadius, 0.16f, P.Gravitropism * 0.7f, true, ParentR);
+				if (Idx == INDEX_NONE) continue;
+				if (Out.Branches[Idx].Length() >= 0.6f * Len)
+				{
+					Tops.Add(Idx);
+					break;
+				}
+				++Stumps;
+				Out.Branches.Pop(); // GrowBranch appends, so it is the last branch
+			}
 		}
 		TArray<int32> TopTwigs;
 		G.GrowChildren(Tops, 3, TopTwigs);
-		UE_LOG(LogLeafline, Log, TEXT("TreeSkeleton: crown top: %d branches (leader and ring boughs of %d), %d twigs (the tree had %d boughs, %d twigs)"),
-			Tops.Num(), N, TopTwigs.Num(), BoughsBefore, TwigsBefore);
+		UE_LOG(LogLeafline, Log, TEXT("TreeSkeleton: crown top: %d branches (leader and ring boughs of %d), %d twigs (the tree had %d boughs, %d twigs); %d short tries dropped"),
+			Tops.Num(), N, TopTwigs.Num(), BoughsBefore, TwigsBefore, Stumps);
 	}
 }
 
