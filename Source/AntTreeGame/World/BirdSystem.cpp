@@ -212,19 +212,6 @@ void ABirdSystem::StartDay(int32 InDay, int32 InSeed, bool bInRecruitsOn, int32 
 	AreaBranches.Reset();
 	AreaBox = FBox(ForceInit);
 	NumYesterdayBoughs = 0;
-	// Today's leafy range, for the HUD's height band of the watched boughs.
-	LeafLowZ = LeafTopZ = 0.f;
-	if (Tree && Tree->GetLeaves().Num() > 0)
-	{
-		LeafLowZ = TNumericLimits<float>::Max();
-		LeafTopZ = -TNumericLimits<float>::Max();
-		for (int32 i = 0; i < Tree->GetLeaves().Num(); ++i)
-		{
-			const float Z = Tree->GetLeaves().Get(i).Base.Z;
-			LeafLowZ = FMath::Min(LeafLowZ, Z);
-			LeafTopZ = FMath::Max(LeafTopZ, Z);
-		}
-	}
 	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
 	if (GI && Tree && GI->GetYesterdayDay() == Day - 1)
 	{
@@ -937,11 +924,9 @@ void ABirdSystem::ChooseHuntFocus(const TCHAR* Why)
 		Yest += H.YesterdayLines;
 		Tod += H.TodayLines;
 	}
-	const int32 Band = GetHuntBand();
-	UE_LOG(LogLeafline, Log, TEXT("Bird: watches bough %d and %d more near it (%d lines: %d yesterday's, %d today's), %.0f m up (%s of leaves from %.0f to %.0f m), %.0f m out from the trunk, of %d watched boughs (%s)"),
-		HuntBoughs[HuntFocus].Bough, Group - 1, Yest + Tod, Yest, Tod, (AreaMid.Z - Base.Z) / 100.0,
-		Band == 0 ? TEXT("the low boughs") : Band == 1 ? TEXT("the middle boughs") : Band == 2 ? TEXT("the top") : TEXT("no band"),
-		(LeafLowZ - Base.Z) / 100.0, (LeafTopZ - Base.Z) / 100.0, FVector::Dist2D(AreaMid, Base) / 100.0, HuntBoughs.Num(), Why);
+	UE_LOG(LogLeafline, Log, TEXT("Bird: watches bough %d and %d more near it (%d lines: %d yesterday's, %d today's), %.0f m up, %.0f m out from the trunk, of %d watched boughs (%s)"),
+		HuntBoughs[HuntFocus].Bough, Group - 1, Yest + Tod, Yest, Tod, (AreaMid.Z - Base.Z) / 100.0, FVector::Dist2D(AreaMid, Base) / 100.0,
+		HuntBoughs.Num(), Why);
 }
 
 void ABirdSystem::BuildHuntArea()
@@ -970,11 +955,25 @@ void ABirdSystem::BuildHuntArea()
 	AreaMid = W > 0.f ? Sum / W : Focus;
 }
 
-int32 ABirdSystem::GetHuntBand() const
+int32 ABirdSystem::GetHuntBandFor(const FVector& AntPos) const
 {
-	if (!HasHuntArea() || LeafTopZ <= LeafLowZ) return -1;
-	const float F = (AreaMid.Z - LeafLowZ) / (LeafTopZ - LeafLowZ);
-	return F < 1.f / 3.f ? 0 : F < 2.f / 3.f ? 1 : 2;
+	if (!HasHuntArea()) return -1;
+	if (IsInHuntArea(AntPos)) return 0;
+	const float Dz = float(AreaMid.Z - AntPos.Z);
+	const float Around = FMath::Max(Tuning.HuntBandAround, 0.f);
+	return Dz < -Around ? 1 : Dz <= Around ? 2 : 3;
+}
+
+bool ABirdSystem::GetFocusBoughSpot(FVector& OutPos, FVector& OutAlong) const
+{
+	if (!Tree || !HuntBoughs.IsValidIndex(HuntFocus)) return false;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	const int32 B = HuntBoughs[HuntFocus].Bough;
+	if (!Br.IsValidIndex(B) || Br[B].Samples.Num() < 3) return false;
+	const int32 i = Br[B].Samples.Num() / 2;
+	OutAlong = (Br[B].Samples[i + 1] - Br[B].Samples[i - 1]).GetSafeNormal();
+	OutPos = Br[B].Samples[i] + FVector(0.f, 0.f, Br[B].SampleRadius[i] + 20.f);
+	return true;
 }
 
 bool ABirdSystem::IsInHuntArea(const FVector& P) const

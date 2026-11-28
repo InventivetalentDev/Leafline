@@ -64,9 +64,27 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdBirdArea(
 		TEXT("Leaf.BirdArea"),
-		TEXT("Leaf.BirdArea [poison]: log where the bird hunts (bHuntOldLines): the watched boughs, the focus group, and every laden ant in or out of the area. poison: add -1 and a stale index to the saved yesterday's line boughs and save (the load test)."),
+		TEXT("Leaf.BirdArea [goto|poison]: log where the bird hunts (bHuntOldLines): the watched boughs, the focus group, and every laden ant in or out of the area. goto: put the controlled ant on the focus bough. poison: add -1 and a stale index to the saved yesterday's line boughs and save (the load test)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
+			if (Args.Num() > 0 && Args[0].Equals(TEXT("goto"), ESearchCase::IgnoreCase))
+			{
+				// The controlled ant onto the focus bough (the HUD's "watching this bough").
+				ABirdSystem* B = BirdOf(World);
+				ALeaflinePlayerController* GPC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+				AAntPawn* Ant = GPC ? GPC->GetAnt() : nullptr;
+				FVector Pos, Along;
+				if (B && Ant && B->GetFocusBoughSpot(Pos, Along))
+				{
+					Ant->GetAntMovement()->TeleportTo(Pos, Along);
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdArea goto: the ant is on the focus bough at %s"), *Ant->GetAntMovement()->GetSurfacePosition().ToCompactString());
+				}
+				else
+				{
+					UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdArea goto: no watched bough (or no controlled ant)"));
+				}
+				return;
+			}
 			if (Args.Num() > 0 && Args[0].Equals(TEXT("poison"), ESearchCase::IgnoreCase))
 			{
 				ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
