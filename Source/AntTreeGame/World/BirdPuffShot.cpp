@@ -210,13 +210,14 @@ bool ABirdSystem::SolveShotAt(const FVector& From, const FVector& To, FVector& O
 	return true;
 }
 
-bool ABirdSystem::SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutDir) const
+bool ABirdSystem::SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutDir, float* OutTime) const
 {
 	FVector BirdAt;
 	if (!Ant || !GetBirdBody(BirdAt)) return false;
 	const FVector From = PodLaunchPos(Ant);
 	float T = 0.f;
 	if (!SolveShotAt(From, BirdAt, OutDir, &T)) return false;
+	if (OutTime) *OutTime = T;
 	if (!bLead) return true;
 	// Lead the bird: aim where it will be when the pod gets there (a few rounds).
 	for (int32 k = 0; k < 4; ++k)
@@ -224,6 +225,7 @@ bool ABirdSystem::SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutD
 		const FVector Ahead = PredictBirdPos(T);
 		if (!SolveShotAt(From, Ahead, OutDir, &T)) return false;
 	}
+	if (OutTime) *OutTime = T;
 	return true;
 }
 
@@ -460,8 +462,10 @@ void ABirdSystem::ScareBird()
 	if (!bActiveToday || !(Was == EBirdState::Circling || Was == EBirdState::Diving)) return;
 	const bool bDive = Was == EBirdState::Diving;
 	const bool bLate = bDive && StateTime + 1e-6 >= DiveWarn - FMath::Max(Tuning.CommitSeconds, 0.f);
+	const AAntPawn* T = Target.Get();
 	const FString What = bDive
-		? FString::Printf(TEXT("diving at %s, %.2f s into a %.2f s dive"), TargetBait != INDEX_NONE ? TEXT("the dropped piece") : *Describe(Target.Get()), StateTime, DiveWarn)
+		? FString::Printf(TEXT("diving at %s, %.2f s into a %.2f s dive (its target %s)"), TargetBait != INDEX_NONE ? TEXT("the dropped piece") : *Describe(T), StateTime, DiveWarn,
+			TargetBait != INDEX_NONE ? TEXT("stays on the bark") : T && T->IsCarrying() ? TEXT("keeps its piece") : TEXT("carries nothing"))
 		: FString(TEXT("circling"));
 	// A dive pulls back out the way it came (BreakSerial; nothing is tested, its target keeps its piece); a circle flies
 	// off. Not a swoop: SwoopsLeft and Swoops stay.

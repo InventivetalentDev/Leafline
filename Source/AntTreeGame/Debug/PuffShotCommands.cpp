@@ -6,11 +6,20 @@
 #include "Ant/AntCamera.h"
 #include "Debug/LeafDebug.h"
 #include "Game/LeaflinePlayerController.h"
+#include "Colony/LineSystem.h"
+#include "World/DayDirector.h"
+#include "Tree/TreeActor.h"
+#include "Tree/TreeField.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
 namespace
 {
+	/** Leaf.PodFire ... wait: retries left (every 0.25 sim s until an arc reaches the bird). */
+	int32 GFireRetries = 0;
+	/** The bird's distance from the launch over the retries (m; the log says how near it came). */
+	float GWaitMin = 1e9f, GWaitMax = 0.f;
+
 	ABirdSystem* ShotBird(UWorld* World)
 	{
 		ABirdSystem* B = World ? ABirdSystem::Get(World) : nullptr;
@@ -59,7 +68,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodFire(
 		TEXT("Leaf.PodFire"),
-		TEXT("Leaf.PodFire <bird|birdnow|cam|near|miss|at X Y Z|dir Yaw Pitch> [aimcam]: fire the controlled ant's pod (next fixed step). bird: the low arc that meets the bird where it will be (lead); birdnow: at where it is drawn now; cam: along the camera as the button does; near: at the bark 1.5 m ahead of the ant; miss: 8 m wide of the bird; at: a world point (cm); dir: world yaw and pitch (degrees). aimcam also turns the camera so its aim matches."),
+		TEXT("Leaf.PodFire <bird|birdnow|birdlate|cam|near|miss|at X Y Z|dir Yaw Pitch> [aimcam] [wait]: fire the controlled ant's pod (next fixed step). bird: the low arc that meets the bird where it will be (lead); birdnow: at where it is drawn now; birdlate: during a dive, timed so the pod meets the bird 0.4 s before its pass (in the dive's last CommitSeconds); wait: if no arc reaches the bird yet, try again every 0.25 sim s for up to 60 s; cam: along the camera as the button does; near: at the bark 1.5 m ahead of the ant; miss: 8 m wide of the bird; at: a world point (cm); dir: world yaw and pitch (degrees). aimcam also turns the camera so its aim matches."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ABirdSystem* B = ShotBird(World);
@@ -69,7 +78,25 @@ namespace
 			FVector Dir = FVector::ZeroVector;
 			bool bOk = false;
 			const FVector From = B->PodLaunchPos(A);
-			if (Mode == TEXT("bird") || Mode == TEXT("birdnow"))
+			ALineSystem* L = ALineSystem::Get(World);
+			if (Mode == TEXT("birdlate"))
+			{
+				float T = 0.f, Elapsed = 0.f, Warn = 0.f;
+				if (!B->GetDiveClock(Elapsed, Warn))
+				{
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire birdlate: the bird is not diving"));
+					return;
+				}
+				bOk = B->SolveShotAtBird(A, true, Dir, &T);
+				const float FireAt = Warn - 0.4f - T; // dive seconds when it should leave
+				if (bOk && FireAt > Elapsed + 0.02f && L)
+				{
+					L->ScheduleAtSim(L->GetSimTime() + (FireAt - Elapsed), TEXT("Leaf.PodFire birdlate"));
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire birdlate: flight %.2f s; fires %.2f s into the %.2f s dive (now %.2f)"), T, FireAt, Warn, Elapsed);
+					return;
+				}
+			}
+			else if (Mode == TEXT("bird") || Mode == TEXT("birdnow"))
 			{
 				bOk = B->SolveShotAtBird(A, Mode == TEXT("bird"), Dir);
 			}
@@ -105,11 +132,35 @@ namespace
 				Dir = FRotator(FCString::Atof(*Args[2]), FCString::Atof(*Args[1]), 0.f).Vector();
 				bOk = true;
 			}
+			{
+				FVector BirdAt;
+				if (B->GetBirdBody(BirdAt))
+				{
+					const float Dm = FVector::Dist(BirdAt, From) / 100.f;
+					GWaitMin = FMath::Min(GWaitMin, Dm);
+					GWaitMax = FMath::Max(GWaitMax, Dm);
+				}
+			}
 			if (!bOk)
 			{
-				UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: no arc reaches it (or no bird out)"), *Mode);
+				if (Args.Contains(TEXT("wait")) && L)
+				{
+					if (GFireRetries <= 0) GFireRetries = 240;
+					if (--GFireRetries > 0)
+					{
+						L->ScheduleAtSim(L->GetSimTime() + 0.25, FString(TEXT("Leaf.PodFire ")) + FString::Join(Args, TEXT(" ")));
+						return;
+					}
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: no arc reaches it (or no bird out); the bird was %.1f to %.1f m from the launch"), *Mode, GWaitMin, GWaitMax);
+				GWaitMin = 1e9f;
+				GWaitMax = 0.f;
 				return;
 			}
+			if (GFireRetries > 0) UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: an arc reaches it after %d tries; the bird was %.1f to %.1f m from the launch meanwhile"), *Mode, 240 - GFireRetries, GWaitMin, GWaitMax);
+			GFireRetries = 0;
+			GWaitMin = 1e9f;
+			GWaitMax = 0.f;
 			if (Args.Contains(TEXT("aimcam"))) AimCameraFor(World, B, Dir);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodFire %s: %s"), *Mode, B->RequestFire(A, Dir) ? TEXT("requested") : TEXT("no pod in hand"));
 		}));
@@ -131,6 +182,43 @@ namespace
 			}
 			LeafDebug::HoldCut = Seconds;
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: holding the cut button %.1f s (holds a pod %d)"), Seconds, B->HasPod(A) ? 1 : 0);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdPodTarget(
+		TEXT("Leaf.PodTarget"),
+		TEXT("Leaf.PodTarget [metres] [seed]: a dive at another scout near the pod holder: a second worker is put on a bough's windward side with a piece (Leaf.BirdCover's spot), the controlled ant (with its pod) metres (default 6) along the bough from it, and the bird is called (Leaf.BirdNow)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			ABirdSystem* B = ShotBird(World);
+			AAntPawn* A = MyAnt(World);
+			ADayDirector* D = ADayDirector::Get(World);
+			ATreeActor* Tree = ATreeActor::Get(World);
+			if (!B || !A || !D || !Tree) return;
+			const float Metres = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 6.f;
+			FVector Pos, Normal, Along;
+			if (!B->FindCoverSpot(TEXT("windward"), 0, Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 1, Pos, Normal, Along))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodTarget: no windward spot found"));
+				return;
+			}
+			AAntPawn* Other = nullptr;
+			for (int32 i = 0; i < D->NumWorkers() && !Other; ++i)
+			{
+				if (D->GetWorkerPawn(i) && D->GetWorkerPawn(i) != A) Other = D->GetWorkerPawn(i);
+			}
+			if (!Other)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodTarget: no second worker"));
+				return;
+			}
+			Other->GetAntMovement()->TeleportTo(Pos + Normal * 5.f, Along);
+			Other->GiveFragment(0.6f);
+			FVector Q = Pos + Along * (Metres * 100.f) + Normal * 5.f, N;
+			if (!Tree->GetField().Project(Q, N, 5.0)) Q = Pos + Along * (Metres * 100.f) + Normal * 5.f;
+			A->GetAntMovement()->TeleportTo(Q, -Along);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodTarget: worker %d laden at %s; worker %d (holds a pod %d) %.1f m from it; Leaf.BirdNow"), Other->GetWorkerIndex(),
+				*Pos.ToCompactString(), A->GetWorkerIndex(), B->HasPod(A) ? 1 : 0, FVector::Dist(Q, Pos) / 100.0);
+			B->DiveNow();
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodInfo(

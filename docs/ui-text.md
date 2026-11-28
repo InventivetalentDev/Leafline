@@ -109,6 +109,8 @@ The text version (`DrawDayInfo`, `Leaf.HudIcons 0`) and the icon version (`DrawW
 | (new, 28 Nov, O3) the bird's row while it circles, with the Puffballs level bought and a whole puffball left (`bPuffballPointer`) | icons: "circling  -  Puffball 14 m" (or "watching around you  -  Puffball 14 m"; the short watching words when the long ones would not fit); text version (`Leaf.HudIcons 0`): "Bird circling  -  Puffball 14 m" (or "Bird watching around you  -  Puffball 14 m") | **Approved** (the overseer's wording). The overseer's wording, beside the watching line: the straight distance to the nearest whole puffball. Both versions; not while it dives or after a burst. |
 | (new, 28 Nov, O3) the puffball pointer while the bird is out (`bPuffballPointer`) | a cream puffball icon at the screen edge with an arrowhead and "14 m"; just under the puffball with "14 m" beside it when it is on screen | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. No words, only the distance, in the HUD icons' style. Kept below the top-centre hints. |
 | (new, Game Off N2) the bird's row after a puffball burst, for the rest of the shift | icons: "gone for the day" (the gliding bird, still and faint); text version: "Bird gone for the day" | **Approved** (N2 brief). The brief's wording. The row stays so the player sees the puffball worked. |
+| (new, N2b, 28 Nov) the bird's row with the puff shot on (`bPuffShot`) | no "Puffball 14 m" (the proximity pointer covers it; the wind panel is being slimmed by U1) and no "gone for the day" (the old rule) | **Approved** (overseer, 28 Nov). |
+| (new, N2b) the puffball pointer with the puff shot on | only while the bird circles or dives and the nearest whole puffball is within 30 m of the controlled ant (`PuffPointerRange`); never while it holds one | **Approved** (overseer's spec). The motes are the far cue. |
 
 ### Cut arc, centre
 
@@ -193,6 +195,12 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | "{Send}: send home      or carry it to the nest yourself" | "{Send}: send it home, or carry it to the nest yourself" | The old gap made "or carry it…" look like a second, keyless prompt. |
 | "Hold {Cut}: cut" | "Hold {Cut}: cut a piece" | Says what you get. |
 | (new, Game Off N2) a puffball within reach (70 cm), carrying or not | "{Cut}: burst it" | **Approved** (N2 brief). The brief's "Burst it" with the cut button's icon, in the prompts' "{Key}: verb" form. A tap, not a hold. Shown before the cut prompt when a leaf is also in reach (the press bursts the puffball). |
+| (new, N2b) a whole puffball within reach, no piece, nobody holding one (`bPuffShot`) | "{Cut}: pick up the puffball" | Proposed (N2b agent). The prompts' "{Key}: verb" form. |
+| (new, N2b) the controlled ant holds a puffball | "Puffball ready. Hold {Cut} to aim, let go to fire" | **Approved** (overseer's spec). |
+| (new, N2b) while aiming | "Let go of {Cut} to fire" | Proposed (N2b agent): the carrying line's second half while the button is held. |
+| (new, N2b) the bird dives at an unattended scout and the controlled ant holds a puffball with a clear arc to it | "The bird is after Worker 2.   Hold {Cut} to fire at it   {Cycle}: shift to it" | Spec: "The bird is after Worker 2. Fire at it" beside "Shift to it"; "Hold {Cut} to" added since the shot is aimed while held (N2b agent). |
+| (new, N2b) after a puff shot scares the bird off (3.5 s, the prompt area) | "The bird is scared off" | **Approved** (overseer's spec). |
+| (new, N2b) the same in the dive's last second | "Scared off at the last second!" | **Approved** (overseer's spec). A miss shows nothing. |
 | "{Send}: end this worker's trip" | keep | |
 | "Riding the trail.   Move to step off" | keep | |
 | "Hold {Follow}: follow the trail" | "Hold {Follow}: ride the trail" | One verb: the goal text and the riding prompt say "ride". |
@@ -218,6 +226,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | (new, N3 follow-up) prompt line, while a laden scout walking home on its own nears a swarm (the bird's prompt wins) | "Flies wait on Worker 1's way home.   {Cycle}: shift to it and walk through them" | **Approved** (the overseer's wording). The overseer's wording, in the form of the bird's shift prompt ("The bird is after Worker 1.   {Cycle}: shift to it"). After a fall: "Blown off! The piece is lost.   Flies wait on Worker 1's way home.   {Cycle}: shift to it". |
 | (new, Game Off N2, the overseer's wording) a puffball day, once at the day's start, below the bird's and the flies' hints when they show | "Puffballs are out on the uncut branches. Burst one to send the bird away." | **Approved** (the overseer's wording). Says where to look (branches nobody has cut on) and why. The wind map rings them in cream; no text there. |
 | (new, 28 Nov, O3) the same hint with `Leaf.Tune bird bPuffballNearWork` on (default) | "Puffballs grew on the branches near your trails. Burst one to send the bird away." | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. The old line ("uncut branches") no longer says where they are: they now grow by the trails and where branches leave the trunk or a bigger branch. With the switch off the old line shows. |
+| (new, N2b) the same hint with the puff shot on | "Puffballs grew on the branches near your trails. Pick one up and fire it at the bird." | Proposed (N2b agent): the old line said "burst one", which no longer happens. |
 | (O2, the overseer's wording) the first fly day (day 4), while a swarm is on a trail, `bClingInGust` on | "Flies wait where the air is still. A gust pins them to the bark; walk past then, or walk your own ant at them." | **Approved** (the overseer's wording). Adds the gust as the moment to pass; drops the pestering sentence. |
 | (new, Game Off N3) the first fly day, while a swarm is on a trail (`bClingInGust` off) | "Flies wait where the air is still. They pester ants until they drop their piece. Walk your ant at them and they scatter." | **Approved** (N3 brief). The brief's wording: the three rules (where they are, what they do, the answer). Nothing is hurt. |
 
@@ -256,6 +265,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | "Workers blown off: 1", "Trail laid: 140 m", "Pieces lost to the bird: 2" | keep | |
 | (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Same form as the bird's row. |
 | (new, Game Off N2) on a day a puffball sent the bird away | "The bird stayed away after the puffball" | **Approved** (N2 brief). The brief's wording; below "Pieces lost to the bird". |
+| (new, N2b) on a day a puff shot scared the bird off | "Bird scared off: 3 times" ("1 time") | **Approved** (overseer's spec). Shown when at least one. |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 
@@ -292,6 +302,8 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | upgrade names, "Cost 40", "Max", "Start day 4", "Start day 4 on a new tree" | keep | |
 | (new, Game Off N3, shown once the flies have come) Guards: | "Tiny guard ants ride the pieces and keep flies off." | **Approved** (N3 brief). The brief's wording. Three level pips instead of six. |
 | (new, Game Off N2) Puffballs: | "Puffball fungus takes root on the tree. Burst one and the bird stays away all day." | **Approved** (N2 brief); "grows on the tree" is open for the owner. The brief's wording. One level pip, pushed right of the line when the line is longer than the others. "Takes root" is loose for a fungus; "grows on the tree" would be exact if the owner prefers. |
+| (new, N2b) Puffballs with the puff shot on: | "Puffballs grow near your trails. Pick one and fire it to scare the bird off." | **Approved** (overseer's spec). |
+| (new, N2b) Controls page, with the puff shot on | "{Cut}  by a puffball: pick it up; then hold to aim, let go to fire" | Proposed (N2b agent): one row, as the spec asks. |
 | "{Choose}: choose      {Confirm}{orclick}: buy or start      {Back}: start the next day" | keep | |
 
 ## Move card (`DrawMoveCard`, `World/DayDirector.cpp`)

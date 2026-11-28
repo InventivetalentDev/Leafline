@@ -2106,13 +2106,25 @@ FVector ABirdSystem::PredictBirdPos(float Ahead) const
 	if (State == EBirdState::Diving && VisMode == VisDive) return DiveCurveAt(StateTime + Ahead);
 	if (State == EBirdState::Circling && VisMode == VisCircle)
 	{
-		// The drawn bird chases a point gliding round its circle: offset it by how far that point moves.
-		auto Goal = [this](float A, float T)
+		// Replay the drawn bird's own glide (UpdateVisual's circle: it chases a point gliding round the circle, its velocity
+		// eased toward it), at 60 steps a second, without the circle's re-centring.
+		FVector P = VisPos, V = VisVel;
+		float A = CircleAngle, T = VisModeTime;
+		const float R = FMath::Max(CircleR, 1.f);
+		const int32 Steps = FMath::Clamp(FMath::CeilToInt(Ahead * 60.f), 0, 600);
+		const float Dt = Steps > 0 ? Ahead / Steps : 0.f;
+		for (int32 k = 0; k < Steps; ++k)
 		{
-			return CircleCenter + FVector(FMath::Cos(A), FMath::Sin(A), 0.f) * CircleR + FVector(0.f, 0.f, 150.f * FMath::Sin(T * 0.5f));
-		};
-		const float A1 = CircleAngle + CircleSign * Tuning.GlideSpeed / FMath::Max(CircleR, 1.f) * Ahead;
-		return VisPos + (Goal(A1, VisModeTime + Ahead) - Goal(CircleAngle, VisModeTime));
+			A += CircleSign * Tuning.GlideSpeed / R * Dt;
+			T += Dt;
+			const FVector Goal = CircleCenter + FVector(FMath::Cos(A), FMath::Sin(A), 0.f) * R + FVector(0.f, 0.f, 150.f * FMath::Sin(T * 0.5f));
+			const FVector ToGoal = Goal - P;
+			const float D = ToGoal.Size();
+			const FVector WantVel = D > 1.f ? ToGoal / D * FMath::Min(Tuning.GlideSpeed * 2.f, Tuning.GlideSpeed * 0.8f + D * 0.8f) : FVector::ZeroVector;
+			V = FMath::VInterpTo(V, WantVel, Dt, 2.f);
+			P += V * Dt;
+		}
+		return P;
 	}
 	return VisPos;
 }

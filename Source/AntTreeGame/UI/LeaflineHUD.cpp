@@ -465,7 +465,8 @@ void ALeaflineHUD::DrawHUD()
 					UE_LOG(LogLeafline, Log, TEXT("Puffball hint shown (day %d, %d puffballs)"), D->GetDay(), Bird->NumPuffballs());
 				}
 				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
-				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grew on the branches near your trails. Pick one up and fire it at the bird.")
+					: Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
 					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}
@@ -483,7 +484,8 @@ void ALeaflineHUD::DrawHUD()
 			{
 				const int32 Above = (bBirdHint ? 1 : 0) + (bFliesHint ? 1 : 0);
 				LeafHudLog::Note(TEXT("puffball"), TEXT("Puffballs ... Burst one to send the bird away."));
-				DrawTextPanel(Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
+				DrawTextPanel(Bird->IsPuffShotOn() ? TEXT("Puffballs grew on the branches near your trails. Pick one up and fire it at the bird.")
+					: Bird->ArePuffballsNearWork() ? TEXT("Puffballs grew on the branches near your trails. Burst one to send the bird away.")
 					: TEXT("Puffballs are out on the uncut branches. Burst one to send the bird away."), Canvas->ClipX * 0.5f,
 					(160.f + 130.f * Above) * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 			}

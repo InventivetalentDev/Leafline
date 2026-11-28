@@ -215,13 +215,13 @@ struct FBirdTuning
 	 *  PuffAwaySeconds (twice that in the dive's last CommitSeconds), no swoop used. Swarms within PuffFlyRadius scatter.
 	 *  Replaces the walk-in burst and "gone for the day"; off: the old N2 rule. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffShot = false;
-	/** cm/s; with PuffGravity a 45 degree shot from flat lands about 25 m out. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffLaunchSpeed = 1565.f;
+	/** cm/s; with PuffGravity a 45 degree shot from flat lands 35 m out, about 31 m at the circling bird's height (4 m up): the circle sits 21 to 44 m from the ant (pushed out from the crown), so only its near pass is in reach. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffLaunchSpeed = 1850.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffGravity = 980.f;
 	/** Degrees the launch tilts up from the camera's forward (the follow camera looks down at the ant). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimLift = 12.f;
 	/** The range end: horizontal cm from the launch, or flight seconds. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffRange = 3000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffRange = 4000.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffMaxSeconds = 4.f;
 	/** The burst reaches the bird's body within this (cm; the bird is drawn 4 m wide). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffHitRadius = 300.f;
@@ -237,8 +237,8 @@ struct FBirdTuning
 	/** The follow camera's boom while aiming (1: no pull-out). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimBoomScale = 1.35f;
 	/** The carried pod: its foot this far over the ant's back (cm), drawn at PodScale of the puffball it was. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodCarryHeight = 14.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodScale = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodCarryHeight = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PodScale = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float LaunchVolume = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float AlarmVolume = 0.95f;
 
@@ -480,7 +480,15 @@ public:
 	EPodEnd PredictShot(const FVector& Start, const FVector& Vel, TArray<FVector>* OutPoints, FVector& OutEnd, FVector& OutNormal, bool& bOutSnap) const;
 	/** A launch direction from Ant that reaches the bird (bLead: where it will be when the pod gets there; else where it
 	 *  is drawn now), on the low arc; false if out of reach. */
-	bool SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutDir) const;
+	bool SolveShotAtBird(const AAntPawn* Ant, bool bLead, FVector& OutDir, float* OutTime = nullptr) const;
+	/** During a dive: sim seconds since the call and the dive's length (tests time the last-second shot). */
+	bool GetDiveClock(float& OutElapsed, float& OutWarn) const
+	{
+		if (!IsDiving()) return false;
+		OutElapsed = (float)StateTime;
+		OutWarn = DiveWarn;
+		return true;
+	}
 	/** The low-arc launch direction from From to Target; false if out of reach. */
 	bool SolveShotAt(const FVector& From, const FVector& To, FVector& OutDir, float* OutTime = nullptr) const;
 	/** The ant holds a pod and an arc from it reaches the bird now without wood in the way (the prompt's "Fire at it"). */

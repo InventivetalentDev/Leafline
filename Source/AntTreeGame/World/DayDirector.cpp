@@ -551,7 +551,10 @@ void ADayDirector::SendHome(AAntPawn* Ant)
 	const int32 i = FindWorker(Ant);
 	if (i == INDEX_NONE || Roster[i].State != EWorkerState::Out || Ant->IsCutting()) return;
 	const bool bSendOnEmpty = CanSendOnEmpty(Ant);
-	if (Ant->Cut.bSendHomeNeedsFragment && !Ant->IsCarrying())
+	// N2b: an ant holding a puffball carries no piece but may be sent home; the pod stays on the bark (ABirdSystem).
+	const ABirdSystem* PodBird = ABirdSystem::Get(this);
+	const bool bPodHolder = PodBird && PodBird->IsPuffShotOn() && PodBird->HasPod(Ant);
+	if (Ant->Cut.bSendHomeNeedsFragment && !Ant->IsCarrying() && !bPodHolder)
 	{
 		// An empty worker can always end its trip at the nest, so a day without cuts can still finish.
 		const bool bRealTrip = Trails && Ant->GetPathIndex() != INDEX_NONE && Trails->GetPoints(Ant->GetPathIndex()).Num() > 30;

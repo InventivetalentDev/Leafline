@@ -421,6 +421,37 @@ def puffball_pop():
     pk = lambda x: x / (np.max(np.abs(x)) + 1e-12)
     return norm(fade(pk(pop) + 0.8 * pk(breath), 0.003, 0.08), -13.0)
 
+def puff_launch():
+    """The puff shot leaving the ant (N2b): a soft springy pop, no noise. A rounded body that springs up from 140 to 380 Hz
+    (time constant 50 ms) with a damped 11 Hz wobble in pitch (the spring), 15 ms onset, gone in about 0.1 s. 0.35 s, peak
+    -15 dBFS (under puffball_pop: it plays at the ant). earshot (28 Nov, the best of four takes): nearest "a bubble pop"
+    z +3.7 (strong), "a cork pop" +3.0, "a liquid bloop" +3.0, "a snare hit" +1.4 (no match: the first take, with an
+    airy breath, read "a snare hit" +4.3); "a soft springy pop" itself +0.7 in every take (no such entry reads near)."""
+    n = N(0.35); t = tarr(n)
+    spring = np.exp(-t / 0.06) * np.sin(TAU * 11 * t)
+    f = 140 + 240 * (1 - np.exp(-t / 0.05)) * (1 + 0.35 * spring)
+    body = np.sin(TAU * np.cumsum(f) / SR) * env_ad(n, 0.015, 0.10, 3.0)
+    return norm(fade(body, 0.006, 0.06), -15.0)
+
+def bird_alarm():
+    """The bird startled by a puff shot (N2b): a short alarm, higher and more broken than bird_call. Seven quick harsh
+    chips (5.2 to 6.6 kHz, 18 to 34 ms, each falling a little), at uneven gaps, roughened by a 70 Hz flutter and breath
+    noise, louder in the middle. 0.5 s, peak -11 dBFS like bird_call."""
+    r = rng_for("bird_alarm"); n = N(0.5); y = np.zeros(n)
+    at = 0.01
+    for i in range(7):
+        dur = r.uniform(0.018, 0.034); m = N(dur); t = tarr(m); p = t / dur
+        f0 = r.uniform(5600, 6600); f = f0 * (1 - 0.18 * p) + 300 * np.sin(TAU * 90 * t)
+        ph = np.cumsum(TAU * f / SR)
+        s = np.sin(ph) + 0.35 * np.sin(2 * ph + 0.3) + 0.3 * band(noise(m, r), 3500, 9000, 2)
+        s *= 0.6 + 0.4 * np.sign(np.sin(TAU * 70 * t))          # the flutter: broken, rasping
+        e = np.minimum(t / 0.003, 1) * np.minimum((dur - t) / 0.008, 1)
+        a = 0.6 + 0.4 * np.sin(np.pi * (i + 0.5) / 7)
+        place(y, s * e * a, at)
+        at += dur + r.uniform(0.02, 0.06)
+        if at > 0.45: break
+    return norm(fade(y, 0.003, 0.03), -11.0)
+
 # ---------- main ----------
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -440,6 +471,7 @@ def main():
     write("bird_call", bird_call()); write("bird_pass", bird_pass())
     write("flies_hum", flies_hum())
     write("puffball_pop", puffball_pop())
+    write("puff_launch", puff_launch()); write("bird_alarm", bird_alarm())
     print("done ->", os.path.abspath(OUT))
 
 if __name__ == "__main__":

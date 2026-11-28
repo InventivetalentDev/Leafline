@@ -44,9 +44,15 @@ void ALeaflineHUD::DrawPuffAim(const AAntPawn* Ant, float Scale)
 		UE_LOG(LogLeafline, Log, TEXT("Puff aim: the arc ends on %s, %.1f m out%s"), Names[(int32)Why], FVector::Dist2D(End, Start) / 100.0,
 			bSnap ? TEXT("; the ring snaps onto the bird") : TEXT(""));
 	}
-	auto ToScreen = [this](const FVector& W, FVector2D& S)
+	// The canvas's own projection (HighResShot draws the HUD on a larger canvas than the viewport).
+	const FVector CamLoc = PlayerOwner->PlayerCameraManager->GetCameraLocation();
+	const FVector CamFwd = PlayerOwner->PlayerCameraManager->GetCameraRotation().Vector();
+	auto ToScreen = [this, CamLoc, CamFwd](const FVector& W, FVector2D& S)
 	{
-		return PlayerOwner->ProjectWorldLocationToScreen(W, S, true);
+		if (FVector::DotProduct(W - CamLoc, CamFwd) < 5.f) return false;
+		const FVector P = Canvas->Project(W);
+		S = FVector2D(P.X, P.Y);
+		return true;
 	};
 	// The dots: every point the preview kept (about every half metre), smaller and fainter toward the end.
 	const float Sz = FMath::Max(3.f, 5.f * Scale);
