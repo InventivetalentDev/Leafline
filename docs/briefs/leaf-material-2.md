@@ -105,3 +105,16 @@ Shots: `Saved/RefShots/l1leaf2b-sheet.jpg` (off, round 1, round 2 side by side, 
 - **Changes in `leaf2_shade.hlsl`:**
   - `STALK_DARK_BACK` 0.95 (new): the underside's stalk darkening is milder; it was the 0.72 of the upper face.
   - `RICH_PALE` 0.15 and `RICH_COLOR` (0.40, 0.60, 0.16) (new): rich leaves' upper face blends toward a pale young green.
+
+## Round 4 (28 Nov night)
+
+Shots: `Saved/RefShots/l1leaf2c-sheet.jpg`. Leaf pixels, lightness off → on:
+- Looking down: 0.589 → 0.545. Top: 0.648 → 0.591.
+- Nest at noon: 0.746 → 0.745. Nest in the evening: 0.451 → 0.443 (round 2: 0.449 → 0.439).
+- **Ring-branch tips at the top** (×3.0 leaves with the leader's ×1.8 behind): 0.497 → 0.472 and 0.531 → 0.517. Mostly undersides against the sky.
+
+Codex (`l1leaf2c-codex-review.md`): "Not yet." The evening backlit loss of 0.008 remains, and the ×3.0 leaves do not consistently read paler than the ×1.8 ones.
+
+Changes in `leaf2_shade.hlsl`:
+- **`CREASE_BACK` 0.3 (new):** the underside keeps 30% of the crease and arch. A tilted normal underneath is the remaining cause of the backlit loss; round 3's milder stalk darkening there recovered only 0.002.
+- **`RICH_PALE` 0.15 → 0.30.**

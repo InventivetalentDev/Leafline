@@ -1,4 +1,5 @@
 # L1 leaf material 2: each view shot with Leaf.Tune look bLeafMaterial2 False then True, same camera (the switch swaps the material in place).
+# ringtips: on a crown-top ring bough near its tip, aimed back at the trunk: its tip leaves (rich, up to x3.0) and the leader's (about x1.8) in one frame.
 0|Leaf.Tune wind CalmMin 400
 0|Leaf.Tune wind CalmMax 400
 0|Leaf.Tune wind StreakCount 0
@@ -24,25 +25,37 @@
 37|Leaf.Tune look bLeafMaterial2 True
 39|SHOT topacross-on
 40|Leaf.Tune look bLeafMaterial2 False
-41|Leaf.Goto -420 1900 10 -77 50
-48|SHOT nestup-n-off
-49|Leaf.Tune look bLeafMaterial2 True
-51|SHOT nestup-n-on
-52|Leaf.Tune look bLeafMaterial2 False
-53|Leaf.GoLeaf 32 40
-60|SHOT plain-off
-61|Leaf.Tune look bLeafMaterial2 True
-63|SHOT plain-on
-64|Leaf.Tune look bLeafMaterial2 False
-65|Leaf.GoLeaf 200 296
-72|SHOT rich-off
-73|Leaf.Tune look bLeafMaterial2 True
-75|SHOT rich-on
-76|Leaf.Tune look bLeafMaterial2 False
-77|Leaf.Tune look SunTimeOverride 1
-84|Leaf.Goto -420 1900 10 -77 50
-91|SHOT nestup-e-off
-92|Leaf.Tune look bLeafMaterial2 True
-94|SHOT nestup-e-on
-95|Leaf.Tune look bLeafMaterial2 False
-96|Leaf.QuitAfter 1
+41|Leaf.Teleport 975 0.85
+42|Leaf.Aim trunk 10
+49|SHOT ringtips-off
+50|Leaf.Tune look bLeafMaterial2 True
+52|SHOT ringtips-on
+53|Leaf.Tune look bLeafMaterial2 False
+54|Leaf.Teleport 976 0.85
+55|Leaf.Aim trunk 10
+62|SHOT ringtips2-off
+63|Leaf.Tune look bLeafMaterial2 True
+65|SHOT ringtips2-on
+66|Leaf.Tune look bLeafMaterial2 False
+67|Leaf.Goto -420 1900 10 -77 50
+74|SHOT nestup-n-off
+75|Leaf.Tune look bLeafMaterial2 True
+77|SHOT nestup-n-on
+78|Leaf.Tune look bLeafMaterial2 False
+79|Leaf.GoLeaf 32 40
+86|SHOT plain-off
+87|Leaf.Tune look bLeafMaterial2 True
+89|SHOT plain-on
+90|Leaf.Tune look bLeafMaterial2 False
+91|Leaf.GoLeaf 200 296
+98|SHOT rich-off
+99|Leaf.Tune look bLeafMaterial2 True
+101|SHOT rich-on
+102|Leaf.Tune look bLeafMaterial2 False
+103|Leaf.Tune look SunTimeOverride 1
+110|Leaf.Goto -420 1900 10 -77 50
+117|SHOT nestup-e-off
+118|Leaf.Tune look bLeafMaterial2 True
+120|SHOT nestup-e-on
+121|Leaf.Tune look bLeafMaterial2 False
+122|Leaf.QuitAfter 1
