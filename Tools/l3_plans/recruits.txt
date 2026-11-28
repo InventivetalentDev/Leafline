@@ -1,26 +1,46 @@
-# L3 contact shadow with recruits: three lines laid at once, recruits leaving the nest and on the harvest camera.
-# Shadow on from the start; the last pose is shot off then on. Then a gust blows the scout off the trunk (the fall).
+# L3 contact shadow, recruits (shadow on, defaults) in a fresh colony (slot RefShot reset): three lines laid at once,
+# the harvest's ant views (Leaf.Cycle), each on then off; the 8 test ants at the nest; then a gust blows the scout off.
+0|Leaf.ResetSave
 0|Leaf.Tune wind CalmMin 400
 0|Leaf.Tune wind CalmMax 400
 0|Leaf.Tune wind StreakCount 0
 0|Leaf.Cues 0
 0|Leaf.Bird 0
-0|Leaf.NewDay 517192
-0|Leaf.AntShadow 1
-3|Leaf.Cinematic 1
-4|Leaf.TestLines 3 0.6 any
-5|Leaf.Aim trunk -12
-12|SHOT rnest1
-16|SHOT rnest2
-20|SHOT rnest3
-21|Leaf.LineInfo
-21|Leaf.AntShadow info
-22|Leaf.Harvest
-26|SHOT harv1
-30|SHOT harv2
-34|SHOT harv3
-34.5|Leaf.AntShadow 0
-36|SHOT harv3-off
-36.5|Leaf.AntShadow 1
-37|Leaf.AntShadow info
-38|Leaf.QuitAfter 1
+2|Leaf.StartDay 1 517192
+3|Leaf.AntShadow 1
+4|Leaf.Cinematic 1
+5|Leaf.TestLines 3 0.6 any
+19|Leaf.LineInfo
+20|Leaf.Harvest
+24|Leaf.Cycle
+26.5|SHOT harv1-on
+26.7|Leaf.AntShadow 0
+27.3|SHOT harv1-off
+27.5|Leaf.AntShadow 1
+30.5|Leaf.Cycle
+33|SHOT harv2-on
+33.2|Leaf.AntShadow 0
+33.8|SHOT harv2-off
+34|Leaf.AntShadow 1
+37|Leaf.Cycle
+39.5|SHOT harv3-on
+39.7|Leaf.AntShadow 0
+40.3|SHOT harv3-off
+40.5|Leaf.AntShadow 1
+43.5|Leaf.Cycle
+46|SHOT harv4-on
+46.2|Leaf.AntShadow 0
+46.8|SHOT harv4-off
+47|Leaf.AntShadow 1
+50|Leaf.Cycle
+52.5|SHOT harv5-on
+52.7|Leaf.AntShadow 0
+53.3|SHOT harv5-off
+53.5|Leaf.AntShadow 1
+56.5|Leaf.Cycle
+59|SHOT harv6-on
+59.2|Leaf.AntShadow 0
+59.8|SHOT harv6-off
+60|Leaf.AntShadow 1
+60.5|Leaf.AntShadow info
+62.5|Leaf.QuitAfter 1

@@ -18,21 +18,23 @@ struct FAntShadowTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bAntShadow = false;
 
 	/** The disc's full length along the ant's body and its full width across it. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Length = 19.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Width = 13.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Length = 20.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Width = 14.f;
 	/** The disc's centre moved along the body (negative: toward the gaster, the largest part). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float CentreShift = -1.5f;
 	/** Height of the disc above the bark (the ant's feet are drawn about 0.3 cm above it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Lift = 0.6f;
 
-	/** Darkness at the centre (the vertex alpha of M_Exposure, unlit, drawn black). The profile falls through InnerAlpha
+	/** Darkness at the centre (the vertex alpha of M_Exposure, unlit, drawn black). 0.8 / 0.55 is variant B of the shots of
+	 *  28 Nov (A 0.55 / 0.4 read weak in shade, C 0.95 / 0.7 heavy). The profile falls through InnerAlpha
 	 *  and MidAlpha (fractions of Alpha at a third and two thirds of the way out) to nothing at the rim. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float Alpha = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float Alpha = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float InnerAlpha = 0.85f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MidAlpha = 0.4f;
-	/** The disc's colour (linear; near black, a little warm). With M_ContactShadow (Modulate) the scene is multiplied
-	 *  toward this colour by the disc's alpha. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor Color = FLinearColor(0.006f, 0.004f, 0.002f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MidAlpha = 0.55f;
+	/** The disc's colour (linear). Black: M_Exposure multiplies vertex colour by a large gain, so even 0.006 / 0.004 /
+	 *  0.002 drew a mid brown about as bright as shaded bark (a reddish film, hardly darker; shots of 28 Nov). With
+	 *  M_ContactShadow (Modulate) the scene is multiplied toward this colour by the disc's alpha. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") FLinearColor Color = FLinearColor(0.f, 0.f, 0.f, 1.f);
 
 	/** Height above the surface below (falls): full up to FadeStart, gone at FadeEnd; the disc grows by GrowWithHeight
 	 *  times its size at FadeEnd. */
