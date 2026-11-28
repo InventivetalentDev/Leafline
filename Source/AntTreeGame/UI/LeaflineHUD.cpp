@@ -1172,6 +1172,15 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 					BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, false));
 					if (MeasureText(BirdText, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, true));
 				}
+				// O3: the nearest whole puffball while it circles, as in the icon version (Leaf.Tune bird bPuffballPointer).
+				FVector PuffTop;
+				float PuffDist = 0.f;
+				if (M && !Bird->IsGoneForDay() && !Bird->IsDiving() && Bird->ShouldPointToPuffball() && Bird->GetNearestWholePuffball(M->GetSurfacePosition(), PuffTop, PuffDist))
+				{
+					const FString Puff = FString::Printf(TEXT("Puffball %d m"), FMath::Max(1, FMath::RoundToInt(PuffDist / 100.f)));
+					if (Band >= 0 && MeasureText(BirdText + TEXT("  -  ") + Puff, Font, SecondaryText(Scale)).X > GW) BirdText = FString::Printf(TEXT("Bird %s"), BirdBandWords(Band, true));
+					BirdText += TEXT("  -  ") + Puff;
+				}
 				DrawTextAt(BirdText, GX, LY + ((bMap ? 4.f : 1.f) * Style.Row + 6.f) * Scale, TextColor, SecondaryText(Scale), Font);
 			}
 			for (int32 k = 0; k < FlyLines.Num(); ++k)
