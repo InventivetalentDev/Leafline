@@ -7,6 +7,8 @@
 #include "World/WindSystem.h"
 #include "Game/LeaflinePlayerController.h"
 #include "World/DayDirector.h"
+#include "Colony/LineSystem.h"
+#include "Game/LeaflineGameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -62,9 +64,22 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdBirdArea(
 		TEXT("Leaf.BirdArea"),
-		TEXT("Leaf.BirdArea: log where the bird hunts (bHuntOldLines): the watched boughs, the focus group, and every laden ant in or out of the area."),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+		TEXT("Leaf.BirdArea [poison]: log where the bird hunts (bHuntOldLines): the watched boughs, the focus group, and every laden ant in or out of the area. poison: add -1 and a stale index to the saved yesterday's line boughs and save (the load test)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
+			if (Args.Num() > 0 && Args[0].Equals(TEXT("poison"), ESearchCase::IgnoreCase))
+			{
+				ULeaflineGameInstance* GI = World ? Cast<ULeaflineGameInstance>(World->GetGameInstance()) : nullptr;
+				if (!GI) return;
+				TArray<int32> Boughs = GI->GetYesterdayLineBoughs();
+				const int32 Valid = Boughs.Num();
+				Boughs.Add(-1);
+				Boughs.Add(999999);
+				GI->SetYesterdayLineBoughs(Boughs);
+				GI->SaveNow();
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdArea poison: saved yesterday's line boughs (day %d) are now %d valid, -1 and 999999"), GI->GetYesterdayDay(), Valid);
+				return;
+			}
 			if (ABirdSystem* B = BirdOf(World)) B->LogHunt();
 		}));
 
@@ -92,9 +107,56 @@ namespace
 			}
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
 			AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
+			if ((Mode == TEXT("round") || Mode == TEXT("neighbour") || Mode == TEXT("baitunder")) && Ant)
+			{
+				// The cover rule's tests: the controlled ant on a bough's windward side with a piece, the bird called at it;
+				// round: 1 sim s later it goes round to the windward underside; baitunder: 0.5 s later it goes round and drops
+				// its piece there in the same step; neighbour: another worker with a piece waits on the underside (within 120 cm).
+				FVector Side, SideN, Under, UnderN, Along;
+				const int32 Index = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 0;
+				if (!B->FindRoundSpots(Index, Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 1, Side, SideN, Under, UnderN, Along))
+				{
+					UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover %s: no such spot pair found"), *Mode);
+					return;
+				}
+				Ant->GetAntMovement()->TeleportTo(Side + SideN * 5.f, Along);
+				Ant->GiveFragment(0.6f);
+				ALineSystem* L = ALineSystem::Get(World);
+				const FString Goto = FString::Printf(TEXT("Leaf.Goto %.1f %.1f %.1f"), Under.X, Under.Y, Under.Z);
+				if (Mode == TEXT("round") && L) L->ScheduleAtSim(L->GetSimTime() + 1.0, Goto);
+				if (Mode == TEXT("baitunder") && L)
+				{
+					// The same step: the drop is taken at the start of the bird's step, before its re-check would break off.
+					L->ScheduleAtSim(L->GetSimTime() + 0.5, Goto);
+					L->ScheduleAtSim(L->GetSimTime() + 0.5, TEXT("Leaf.Drop"));
+				}
+				if (Mode == TEXT("neighbour"))
+				{
+					ADayDirector* D = ADayDirector::Get(World);
+					AAntPawn* Other = nullptr;
+					for (int32 i = 0; D && i < D->NumWorkers() && !Other; ++i)
+					{
+						if (D->GetWorkerPawn(i) && D->GetWorkerPawn(i) != Ant) Other = D->GetWorkerPawn(i);
+					}
+					if (!Other)
+					{
+						UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover neighbour: no second worker"));
+						return;
+					}
+					Other->GetAntMovement()->TeleportTo(Under + UnderN * 5.f, Along);
+					Other->GiveFragment(0.6f);
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdCover neighbour: worker %d waits laden on the underside at %s (state %s), %.0f cm from the target"),
+						Other->GetWorkerIndex(), *Other->GetAntMovement()->GetSurfacePosition().ToCompactString(),
+						*UEnum::GetValueAsString(Other->GetAntMovement()->GetState()),
+						FVector::Dist(Other->GetAntMovement()->GetSurfacePosition(), Ant->GetAntMovement()->GetSurfacePosition()));
+				}
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.BirdCover %s: worker %d on the windward side with a piece; Leaf.BirdNow"), *Mode, Ant->GetWorkerIndex());
+				B->DiveNow();
+				return;
+			}
 			if (Mode != TEXT("try") || Args.Num() < 2 || !Ant)
 			{
-				UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover survey [n] [seed] | try <under|flank|top|lee|windward|overhead> [index] [seed] (try needs a controlled ant)"));
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.BirdCover survey [n] [seed] | try <under|flank|top|lee|windward|overhead> [index] [seed] | round|neighbour|baitunder [index] [seed] (try and the cover tests need a controlled ant)"));
 				return;
 			}
 			FVector Pos, Normal, Along;

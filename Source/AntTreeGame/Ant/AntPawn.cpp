@@ -1387,6 +1387,12 @@ void AAntPawn::UpdateGrip()
 	}
 }
 
+void AAntPawn::DebugGripNow(bool bOn)
+{
+	bGripHeld = bOn;
+	if (Movement) UpdateGrip();
+}
+
 float AAntPawn::GetGripMultiplier() const
 {
 	const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
