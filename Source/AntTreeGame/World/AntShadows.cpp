@@ -15,9 +15,9 @@ namespace
 {
 	/** Vertices round each ring, rings per disc (at a third, two thirds and the rim), and the disc's vertex and index counts. */
 	constexpr int32 Segments = 16;
-	constexpr int32 Rings = 3;
-	constexpr int32 PerDisc = 1 + Rings * Segments;
-	constexpr int32 TrisPerDisc = Segments + 2 * (Rings - 1) * Segments;
+	constexpr int32 DiscRings = 3;
+	constexpr int32 PerDisc = 1 + DiscRings * Segments;
+	constexpr int32 TrisPerDisc = Segments + 2 * (DiscRings - 1) * Segments;
 	constexpr int32 Block = 16;
 
 	float SmoothStep01(float A, float B, float X)
@@ -100,7 +100,7 @@ void AAntShadows::EnsureCapacity(int32 Discs)
 		// front faces have (b - a) x (c - a) pointing away from the viewer (as ExposureOverlay), so k+1 comes first.
 		for (int32 k = 0; k < Segments; ++k) Tris.Append({ B, Ring(0, k + 1), Ring(0, k) });
 		// Between rings: (along the ring) x (outward) also points away from the viewer.
-		for (int32 r = 0; r + 1 < Rings; ++r)
+		for (int32 r = 0; r + 1 < DiscRings; ++r)
 		{
 			for (int32 k = 0; k < Segments; ++k)
 			{
@@ -135,8 +135,8 @@ void AAntShadows::Tick(float DeltaTime)
 	const float Dt = FMath::Min(DeltaTime, 0.1f);
 
 	// The ring profile: radius fraction and alpha fraction per ring (the centre is full).
-	const float RingR[Rings] = { 1.f / 3.f, 2.f / 3.f, 1.f };
-	const float RingA[Rings] = { T.InnerAlpha, T.MidAlpha, 0.f };
+	const float RingR[DiscRings] = { 1.f / 3.f, 2.f / 3.f, 1.f };
+	const float RingA[DiscRings] = { T.InnerAlpha, T.MidAlpha, 0.f };
 	FVector2D Rim[Segments];
 	for (int32 k = 0; k < Segments; ++k)
 	{
@@ -267,7 +267,7 @@ void AAntShadows::Tick(float DeltaTime)
 		C.A = CentreA;
 		Verts[B] = Place(Centre2);
 		Colors[B] = C;
-		for (int32 r = 0; r < Rings; ++r)
+		for (int32 r = 0; r < DiscRings; ++r)
 		{
 			FLinearColor RC = T.Color;
 			RC.A = CentreA * RingA[r];
