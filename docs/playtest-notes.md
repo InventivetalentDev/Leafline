@@ -174,7 +174,7 @@ Controls are camera-relative, but on thin branches two rules override them: inpu
 ## v2 feedback
 - [x] there's no UI to indicate Tab = shift ants
 - [ ] the cut size risk indicator is a bit useless if it only tells you a piece is too big after you've already cut that much
-- [ ] Tab on the end screen should probably switch ants instead of looking at trails only
+- [x] Tab on the end screen should probably switch ants instead of looking at trails only
 - [ ] had one instance where the cutting click got stuck and forced me into a full-size piece
   - [ ] overall the cutting seems less responsive; i need to retry clicking way more often than before for it to register
 - [x] "Flies on Trail 1" isn't very helpful - how do I know which trail is 1?
