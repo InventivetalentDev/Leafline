@@ -1678,7 +1678,8 @@ float ABirdSystem::GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLoo
 		return 0.f;
 	}
 	// On while the dive targets this ant and until the visible pass is over (its exit); off for any other dive.
-	const bool bOurDive = Ant && NudgeAnt.Get() == Ant && (IsDivingAt(Ant) || (VisMode == VisExit && State == EBirdState::Away));
+	// A puffball burst (N2) ends it too: the bird has gone for the day, also during the exit after a pass.
+	const bool bOurDive = Ant && NudgeAnt.Get() == Ant && (IsDivingAt(Ant) || (VisMode == VisExit && State == EBirdState::Away && !bGoneForDay));
 	if (bPlayerLook && NudgeWeight > 0.f) bNudgeCancelled = true;
 	const float Want = (bOurDive && !bNudgeCancelled && bVisShown && Tuning.bBird) ? FMath::Clamp(Tuning.NudgeMax, 0.f, 1.f) : 0.f;
 	const float Rate = Want > NudgeWeight ? FMath::Max(Tuning.NudgeMax, 0.01f) / FMath::Max(Tuning.NudgeIn, 0.05f)

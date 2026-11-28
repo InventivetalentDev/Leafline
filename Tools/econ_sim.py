@@ -592,7 +592,8 @@ def puffball_campaign(costs, milestones, price, save_from=None, max_days=MAX_DAY
     expected haul here (the model has no bird), so the plain player never buys them. With save_from (a milestone index,
     1 = the second) the player buys nothing else from that milestone on until the puffball is affordable, buys it, and
     then goes on as before. Rows: (day, tree, haul, lifetime, balance at the nest before buying, purchases)."""
-    levels = [0] * len(NAMES)
+    # With --flies the colony can also buy Guards once the flies have come, as in campaign_one_tree.
+    levels = [0] * (len(NAMES) + (1 if FLIES_ON else 0))
     balance = total = 0.0
     tree = TreeState.fresh()
     rows = []
@@ -612,7 +613,8 @@ def puffball_campaign(costs, milestones, price, save_from=None, max_days=MAX_DAY
                 have = True
                 purchases.append(f"Puffballs ({price})")
             if not saving or have:
-                balance, more = buy_upgrades(day, levels, balance, True, costs, tree=tomorrow)
+                balance, more = buy_upgrades(day, levels, balance, True, costs, tree=tomorrow,
+                                             guards_offered=tree.stage >= FLY_STAGE)
                 purchases += more
         rows.append((day, tree, result.haul, total, nest, purchases))
         if ended:

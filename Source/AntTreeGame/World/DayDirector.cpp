@@ -1222,6 +1222,13 @@ void ADayDirector::MenuConfirm()
 			LeafSound::Play(this, TEXT("ui_confirm"), 0.6f);
 			StartDay(Day + 1);
 		}
+		else if (!IsNestRowVisible(NestSelection))
+		{
+			// The row was hidden while selected (a switch turned off at the nest): nothing is bought.
+			LeafSound::Play(this, TEXT("ui_deny"), 0.6f);
+			UE_LOG(LogLeafline, Log, TEXT("Nest: %s is hidden now; nothing bought"), LeaflineUpgrades::Get(NestSelection)->Name);
+			NestSelection = LeaflineUpgrades::Count;
+		}
 		else if (ULeaflineGameInstance* GI = Colony(this))
 		{
 			if (GI->Buy(NestSelection))

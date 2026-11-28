@@ -13,6 +13,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "World/WindSystem.h"
 #include "World/ExposureBands.h"
+#include "World/BirdSystem.h"
 
 namespace
 {
@@ -232,6 +233,16 @@ void AExposureOverlay::Tick(float DeltaTime)
 		}
 	}
 
+	// Puffballs (N2): their rings change when they grow, are cleared or one bursts.
+	if (const ABirdSystem* Bird = ABirdSystem::Get(this))
+	{
+		const int32 Key = Bird->GetPuffballVersion();
+		if (Key != PuffballKey)
+		{
+			PuffballKey = Key;
+			bMeshDirty = true;
+		}
+	}
 	RebuildTimer -= DeltaTime;
 	if (bMeshDirty && RebuildTimer <= 0.f)
 	{
@@ -557,7 +568,24 @@ void AExposureOverlay::RebuildMesh()
 			if (FVector::DistSquared(K.Center, SampleCentre) <= R2) RingKnots.Add(&K);
 		}
 	}
-	if (NumValued == 0 && RingKnots.Num() == 0)
+	// Whole puffballs within the map's reach (N2): a ring round each, laid on the bark when it grew.
+	struct FPuffRing { const TArray<FVector>* In; const TArray<FVector>* Out; FVector N; };
+	TArray<FPuffRing, TInlineAllocator<4>> PuffRings;
+	const ABirdSystem* PuffBird = ABirdSystem::Get(this);
+	if (PuffBird && PuffBird->ArePuffballsOn())
+	{
+		const double R2 = FMath::Square((double)Tuning.Radius);
+		for (int32 i = 0; i < PuffBird->NumPuffballs(); ++i)
+		{
+			FPuffRing R;
+			if (PuffBird->GetPuffballRing(i, R.In, R.Out, R.N) && R.In->Num() > 2 && R.In->Num() == R.Out->Num()
+				&& FVector::DistSquared((*R.In)[0], SampleCentre) <= R2)
+			{
+				PuffRings.Add(R);
+			}
+		}
+	}
+	if (NumValued == 0 && RingKnots.Num() == 0 && PuffRings.Num() == 0)
 	{
 		Mesh->ClearAllMeshSections();
 		return;
@@ -654,6 +682,41 @@ void AExposureOverlay::RebuildMesh()
 			const int32 I1 = Base + 2 * ((j + 1) % KnotRingSegments), O1 = I1 + 1;
 			if (bFlip) Tris.Append({ I0, I1, O0, O0, I1, O1 });
 			else Tris.Append({ I0, O0, I1, O0, O1, I1 });
+		}
+	}
+
+	// Puffball rings (N2): like the knots' rings, in the puffball's own cream.
+	if (PuffRings.Num() > 0)
+	{
+		FLinearColor PuffColor = PuffBird->Tuning.PuffballMapColor;
+		PuffColor.A = FMath::Min(1.f, Alpha * 1.15f);
+		for (const FPuffRing& R : PuffRings)
+		{
+			const int32 Segs = R.In->Num();
+			const FProcMeshTangent Tangent(ExposurePerpendicular(R.N), false);
+			const int32 Base = MeshVerts.Num();
+			for (int32 j = 0; j < Segs; ++j)
+			{
+				MeshVerts.Add((*R.In)[j] + R.N * Tuning.Lift);
+				MeshVerts.Add((*R.Out)[j] + R.N * Tuning.Lift);
+				UV.Add(FVector2D(-1.0, 0.0));
+				UV.Add(FVector2D(1.0, 0.0));
+				for (int32 e = 0; e < 2; ++e)
+				{
+					Normals.Add(R.N);
+					Tangents.Add(Tangent);
+					MeshColors.Add(PuffColor);
+				}
+			}
+			const FVector Cross = FVector::CrossProduct(MeshVerts[Base + 1] - MeshVerts[Base], MeshVerts[Base + 2] - MeshVerts[Base]);
+			const bool bFlip = FVector::DotProduct(Cross, R.N) > 0.0;
+			for (int32 j = 0; j < Segs; ++j)
+			{
+				const int32 I0 = Base + 2 * j, O0 = I0 + 1;
+				const int32 I1 = Base + 2 * ((j + 1) % Segs), O1 = I1 + 1;
+				if (bFlip) Tris.Append({ I0, I1, O0, O0, I1, O1 });
+				else Tris.Append({ I0, O0, I1, O0, O1, I1 });
+			}
 		}
 	}
 
