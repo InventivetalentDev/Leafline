@@ -12,8 +12,11 @@ DerivedDataCache/
 *.xcodeproj
 *.xcworkspace
 
-# Packaging output
-Build/
+# Packaging output (Build/Windows/Application.ico is the exe icon, tracked)
+Build/*
+!Build/Windows/
+Build/Windows/*
+!Build/Windows/Application.ico
 *.zip
 
 # Editor/user
