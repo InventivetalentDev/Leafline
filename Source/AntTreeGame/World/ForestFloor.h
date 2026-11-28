@@ -64,6 +64,11 @@ struct FForestFloorTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathTone = 0.8f;
 	/** Length (cm) of the trails out through the litter, from each nest spot away from the trunk and on from each root's end. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathOuter = 2500.f;
+	/** U1 round 2 (4b): the path from the nest (spot 0) to the trunk's foot wider, as two more strands beside it
+	 *  NestPathSpread x PathHalf to each side (M_Ground3 has one width for every path, so width comes from strands; the
+	 *  bare tone cannot be paler per path without a material change). Off by default. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") bool bNestPathWide = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float NestPathSpread = 0.8f;
 
 	/** L4: low shrubs (no collision) between the grass and the grove's understory, outside the walking boundary (70 m plus
 	 *  8 m), so beyond every corridor, path and route. A few woody stems, a dark core and a shell of leaves each. */

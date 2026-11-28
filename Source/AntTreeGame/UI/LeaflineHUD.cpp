@@ -620,8 +620,27 @@ void ALeaflineHUD::DrawShiftTag(const ADayDirector* D, float PanelRight, float Y
 	}
 	if (!bShow) return;
 	LeafHudLog::Note(TEXT("shift-tag"), TEXT("{Cycle} shift"));
+	UFont* Font = GEngine->GetMediumFont();
+	if (D->Tuning.bLeanPanels)
+	{
+		// U1 round 2: Codex's shift mark (two ants and a curved arrow) between the key and the word; under 24 screen px the
+		// chunkier Icon_Shift_Small. The gap in the text is spaces as wide as the mark.
+		// As tall as the key's glyph beside it (about 19 px at 720p, 28 at 1080p).
+		const float Mark = float(MeasureText(TEXT("{Cycle}"), Font, SecondaryText(Scale)).Y);
+		const FString Prefix = TEXT("{Cycle} ");
+		const float SpaceW = FMath::Max(float(MeasureText(TEXT("a a"), Font, SecondaryText(Scale)).X - MeasureText(TEXT("aa"), Font, SecondaryText(Scale)).X), 1.f);
+		const int32 Spaces = FMath::CeilToInt((Mark + 6.f * Scale) / SpaceW);
+		const FString Text = Prefix + FString::ChrN(Spaces, TEXT(' ')) + TEXT("shift");
+		const float TW = MeasureText(Text, Font, SecondaryText(Scale)).X;
+		const float CX = PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW;
+		DrawTextPanel(Text, CX, Y, TextColor, SecondaryText(Scale), Scale);
+		const float MarkX = CX - 0.5f * TW + MeasureText(Prefix, Font, SecondaryText(Scale)).X + 0.5f * Spaces * SpaceW;
+		const float MarkY = Y + 0.5f * MeasureText(Text, Font, SecondaryText(Scale)).Y;
+		DrawIcon(Mark < 24.f ? TEXT("Icon_Shift_Small") : TEXT("Icon_Shift"), MarkX, MarkY, Mark, TextColor);
+		return;
+	}
 	const FString Text = TEXT("{Cycle}  shift");
-	const float TW = MeasureText(Text, GEngine->GetMediumFont(), SecondaryText(Scale)).X;
+	const float TW = MeasureText(Text, Font, SecondaryText(Scale)).X;
 	DrawTextPanel(Text, PanelRight + (2.f * Style.Padding + 8.f) * Scale + 0.5f * TW, Y, TextColor, SecondaryText(Scale), Scale);
 }
 

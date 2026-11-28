@@ -553,6 +553,14 @@ void AForestFloor::Build(const ATreeActor& Tree)
 			if (Nd < Mound + TrunkR + 100.f) continue;
 			const FVector2D In = -N / Nd;
 			Paths.Add({ N + In * Mound, -In * (TrunkR + 30.f), Paths.Num() });
+			// U1 4b: the nest's own path (spot 0) two strands wider.
+			if (T.bNestPathWide && &N == &NestPts[0])
+			{
+				const FVector2D Side(-In.Y, In.X);
+				const float O = T.NestPathSpread * T.PathHalf;
+				Paths.Add({ N + In * Mound + Side * O, -In * (TrunkR + 30.f) + Side * O, Paths.Num() });
+				Paths.Add({ N + In * Mound - Side * O, -In * (TrunkR + 30.f) - Side * O, Paths.Num() });
+			}
 		}
 		// Each root's visible end (the last sample whose top is above the ground) and the root's nearest visible point to
 		// each nest spot.

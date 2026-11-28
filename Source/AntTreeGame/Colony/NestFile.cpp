@@ -12,6 +12,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/CollisionProfile.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
@@ -176,4 +178,47 @@ void ANestActor::UpdateNestFile(float DeltaTime)
 			FileAntMIDs[i]->SetScalarParameterValue(TEXT("GaitPhase"), FMath::Fmod(S / FileStrideCm * 2.f * PI, 2.f * PI));
 		}
 	}
+}
+
+namespace
+{
+	/** Leaf.NestFoot <deg> [out cm] [pitch]: U1's trunk-foot shots. Puts the controlled ant on the ground just outside the
+	 *  trunk's foot, deg round from the nest's side (0: between the trunk and the nest), facing round the trunk the short
+	 *  way toward the nest (at 0: toward the nest), the follow camera behind it at the pitch (Leaf.Goto does the move). */
+	FAutoConsoleCommandWithWorldAndArgs CmdNestFoot(
+		TEXT("Leaf.NestFoot"),
+		TEXT("Leaf.NestFoot <deg> [out cm] [pitch]: the ant on the ground at the trunk's foot, deg round from the nest's side, facing round toward the nest (U1 shots)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const ATreeActor* Tree = ATreeActor::Get(World);
+			const ADayDirector* D = ADayDirector::Get(World);
+			const ANestActor* Nest = D ? D->GetNest() : nullptr;
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			if (!Tree || !Nest || !PC || Args.Num() < 1) return;
+			const float Deg = FCString::Atof(*Args[0]);
+			const float Out = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 150.f;
+			const float Pitch = Args.Num() > 2 ? FCString::Atof(*Args[2]) : 10.f;
+			const FVector Trunk = Tree->GetSkeleton().TrunkBase;
+			float TrunkR = 0.f;
+			for (const FTreeBranch& Br : Tree->GetSkeleton().Branches)
+			{
+				if (Br.Level == 0 && Br.SampleRadius.Num() > 0) { TrunkR = Br.SampleRadius[0]; break; }
+			}
+			const FVector2D ToNest = (FVector2D(Nest->GetActorLocation()) - FVector2D(Trunk)).GetSafeNormal();
+			const float A = FMath::DegreesToRadians(Deg);
+			const FVector2D Dir(ToNest.X * FMath::Cos(A) - ToNest.Y * FMath::Sin(A), ToNest.X * FMath::Sin(A) + ToNest.Y * FMath::Cos(A));
+			const FVector2D P = FVector2D(Trunk) + Dir * (TrunkR + Out);
+			// Facing: toward the nest at 0; otherwise along the trunk's foot the short way round to the nest's side.
+			FVector2D Face = ToNest;
+			if (FMath::Abs(FMath::Fmod(Deg + 360.f, 360.f)) > 1.f)
+			{
+				const FVector2D Tangent(-Dir.Y, Dir.X);
+				Face = FVector2D::DotProduct(Tangent, ToNest) >= 0.f ? Tangent : -Tangent;
+			}
+			const float Heading = FMath::RadiansToDegrees(FMath::Atan2(Face.Y, Face.X));
+			const FString Cmd = FString::Printf(TEXT("Leaf.Goto %.0f %.0f %.0f %.0f %.0f"), P.X, P.Y, Nest->GetActorLocation().Z + 20.f, Heading, Pitch);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.NestFoot %.0f: %s (trunk foot radius %.1f m, nest %.1f m from the axis)"), Deg, *Cmd, TrunkR / 100.f,
+				FVector2D::Distance(FVector2D(Nest->GetActorLocation()), FVector2D(Trunk)) / 100.f);
+			PC->ConsoleCommand(Cmd);
+		}));
 }
