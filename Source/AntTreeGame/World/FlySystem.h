@@ -296,6 +296,12 @@ private:
 		FVector MoveFrom = FVector::ZeroVector;
 		float VisFlightT = 1.f;        // 0..1 along the flight (visible)
 		FVector VisFlightFrom = FVector::ZeroVector;
+		TArray<FVector> VisPath;       // the flight, checked clear of the wood (UpdateVisual)
+		TArray<FVector> VisPathN;
+		bool bVisFadeMove = false;     // no clear flight: fading out where it was, then in on the new stretch
+		float VisFlightLog = 0.f;
+		// Sim: in flight (or fading over) until this clock time; it pesters nobody and is not scattered meanwhile.
+		double ArriveAt = 0.0;
 		TArray<FSpeck> Specks;
 		TWeakObjectPtr<ULeaflineAudioLoop> Hum;
 	};

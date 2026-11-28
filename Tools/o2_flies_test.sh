@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # O2 tests (owner feedback 28 Nov: flies from day 4; a gust pins them to the bark, in sight).
-# Usage: Tools/o2_flies_test.sh <days|cling|prompt|early> [label]
+# Usage: Tools/o2_flies_test.sh <days|cling|prompt|early|flight> [label]
 #   days    the schedule: day 3 no flies; day 4 on tree 1 one swarm, the first fly day (hint shot); bFliesFromDay off,
 #           day 4 again: no flies (tree 1; they come from tree 2); back on, one tree off, day 4: flies; one tree on,
 #           day 6 after two moves (tree 3): two swarms.
@@ -117,6 +117,30 @@ early)
 	shot 69 "early-arrived"
 	add 70 "Leaf.FliesInfo"
 	T=75
+	;;
+flight)
+	# O2b, the overseer's check: a swarm moving between trails on different sides of the trunk flies along the bark (frame
+	# log: "in flight ... cm clear of the wood") or fades out and in; never through the wood. Day 3 by AutoPlay, day 4:
+	# three test lines, then Leaf.FliesNow 2, 3, 1 (each a move between lines), shots during each.
+	# (Test lines pick the lowest leaves, which an AutoPlay day before has cut: so a fresh day 4, three lines round the
+	# trunk, and moves between them, which take the same flight code as a move from an old trail.)
+	CMDS="$FRESH,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Cues 0,Leaf.StartDay 4"
+	add 3 "Leaf.TestLines 3 0.6 ${FSIDE:-climb} ${FSEED:-11}"
+	add 5 "Leaf.FliesInfo trail"
+	# The test lines share their first metres up the trunk, so each move is forced with "here": the controlled ant is
+	# put on the trunk at an angle round it (Leaf.WindSpot) and the swarm takes the stretch of that trail nearest it.
+	B=7
+	for m in 0:1 180:2 90:3 270:1 0:2; do
+		deg=${m%%:*}; t=${m##*:}
+		add $B "Leaf.WindSpot $deg ${FHEIGHT:-800}"
+		add $((B + 1)) "Leaf.Aim trunk -10"
+		add $((B + 1)) "Leaf.FliesNow $t here"
+		shot $((B + 2)) "flight-a$deg-t$t-mid"
+		shot $((B + 4)) "flight-a$deg-t$t-end"
+		add $((B + 5)) "Leaf.FliesInfo"
+		B=$((B + 7))
+	done
+	T=$((B + 3))
 	;;
 prompt)
 	CMDS="$FRESH,Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Cues 0,Leaf.StartDay 4"

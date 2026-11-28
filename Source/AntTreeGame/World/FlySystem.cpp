@@ -339,16 +339,18 @@ const TCHAR* AFlySystem::GetTrailColourName(int32 Number)
 
 FString AFlySystem::GetRowText(const FFlyRow& Row)
 {
+	// Old trails (the faint ones) are "old" everywhere the player reads about them (overseer, 28 Nov).
 	FString T;
+	const TCHAR* This = Row.bOld ? TEXT("this old trail") : TEXT("this trail");
 	if (Row.bOnTrail)
 	{
-		if (Row.Dir > 0) T = FString::Printf(TEXT("Flies ahead on this trail, %d m"), FMath::Max(FMath::RoundToInt(Row.Metres), 1));
-		else if (Row.Dir < 0) T = TEXT("Flies behind you on this trail");
-		else T = TEXT("Flies right here on this trail");
+		if (Row.Dir > 0) T = FString::Printf(TEXT("Flies ahead on %s, %d m"), This, FMath::Max(FMath::RoundToInt(Row.Metres), 1));
+		else if (Row.Dir < 0) T = FString::Printf(TEXT("Flies behind you on %s"), This);
+		else T = FString::Printf(TEXT("Flies right here on %s"), This);
 	}
 	else
 	{
-		T = FString::Printf(TEXT("Flies on %s, %s"), Row.bOld ? TEXT("yesterday's trail") : *FString::Printf(TEXT("the %s trail"), GetTrailColourName(Row.Number)),
+		T = FString::Printf(TEXT("Flies on %s, %s"), Row.bOld ? TEXT("an old trail") : *FString::Printf(TEXT("the %s trail"), GetTrailColourName(Row.Number)),
 			Row.Height > 0 ? TEXT("above you") : (Row.Height < 0 ? TEXT("below you") : TEXT("at your height")));
 	}
 	if (Row.bDown) T += TEXT(", down in the gust");
@@ -705,6 +707,8 @@ void AFlySystem::PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, cons
 	// Moving from a place in sight (O2b): the look flies over instead of starting afresh.
 	S.bMoved = Tuning.bEarlySwarm && S.State == ESwarmState::Present && !S.bFixed;
 	S.MoveFrom = S.Center + S.CenterN * Tuning.HoverHeight;
+	// In flight it does nothing: no pestering, no scattering, until it has arrived (or faded in).
+	S.ArriveAt = S.bMoved ? Clock + FMath::Max(Tuning.FlightSeconds, 2.f) : 0.0;
 	S.State = ESwarmState::Present;
 	S.bFixed = false;
 	S.bOld = OldPath != INDEX_NONE;
@@ -742,7 +746,7 @@ void AFlySystem::PlaceOnRoute(int32 Slot, const TArray<FTrailPoint>& Route, cons
 	double RouteLen = FromNest;
 	for (int32 k = Mid + 1; k < L.Route.Num(); ++k) RouteLen += FVector::Dist(L.Route[k - 1].Pos, L.Route[k].Pos);
 	UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d settles on %s (%s), %.1f m along it from the nest (%.1f m from the patch) at %s, exposure %.2f (route points %d..%d)%s%s"),
-		Slot, S.bOld ? *FString::Printf(TEXT("yesterday's trail %d"), OldPath) : *FString::Printf(TEXT("Trail %d"), L.Number), Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
+		Slot, S.bOld ? *FString::Printf(TEXT("old trail %d (yesterday's)"), OldPath) : *FString::Printf(TEXT("Trail %d"), L.Number), Why, FromNest / 100.0, (RouteLen - FromNest) / 100.0, *S.Center.ToCompactString(), S.Exposure, S.From, S.To,
 		Pick.bFallback ? TEXT(", fallback: a short trail, the stretch farthest from the patch") : TEXT(""),
 		S.bMoved ? *FString::Printf(TEXT(", flying over from %s"), *S.MoveFrom.ToCompactString()) : TEXT(""));
 }
@@ -1327,7 +1331,7 @@ void AFlySystem::Advance(float Dt)
 	{
 		if (!Swarms[i].bScatterLatched) continue;
 		Swarms[i].bScatterLatched = false;
-		if (Swarms[i].State == ESwarmState::Present && bShift) Scatter(i, Swarms[i].ScatterBy.Get());
+		if (Swarms[i].State == ESwarmState::Present && bShift && Clock >= Swarms[i].ArriveAt) Scatter(i, Swarms[i].ScatterBy.Get());
 	}
 	for (int32 i = 0; i < Swarms.Num(); ++i)
 	{
@@ -1392,7 +1396,7 @@ void AFlySystem::Advance(float Dt)
 		const FVector N = AM->GetSurfaceNormal();
 		for (int32 i = 0; i < Swarms.Num() && A->IsCarrying(); ++i)
 		{
-			if (Swarms[i].State != ESwarmState::Present || DistToStretchFacing(Swarms[i], P, N) >= Tuning.PesterRadius) continue;
+			if (Swarms[i].State != ESwarmState::Present || Clock < Swarms[i].ArriveAt || DistToStretchFacing(Swarms[i], P, N) >= Tuning.PesterRadius) continue;
 			const TPair<TWeakObjectPtr<AAntPawn>, int32> Key(A, i);
 			const float* Was = Dwell.Find(Key);
 			const float T = (Was ? *Was : 0.f) + Dt;
@@ -1578,13 +1582,69 @@ void AFlySystem::UpdateVisual(float Dt)
 		const bool bPlaced = S.State == ESwarmState::Present;
 		if (S.VisSerial != S.Serial && bPlaced && S.bMoved && S.Specks.Num() > 0 && S.VisAlpha > 0.1f && S.VisScatter < 0.f)
 		{
-			// O2b: moved to a live line from a place in sight: the same specks fly over along the bark (below).
-			S.VisSerial = S.Serial;
+			// O2b: moved to a live line from a place in sight. The flight hugs the bark (each point projected onto it at the
+			// hover height, with a lift of up to 1 m in the middle) and is checked clear of the wood: no step jumps (round a
+			// trunk the projection would) and no segment marches into wood. Clear: the same specks fly over. Not: they fade
+			// out where they are and in on the new stretch (overseer: never through the trunk).
 			S.bMoved = false;
-			S.VisFlightT = 0.f;
-			S.VisFlightFrom = S.VisCenter;
+			const FVector A = S.VisCenter, B = S.Center + S.CenterN * Tuning.HoverHeight;
+			const int32 Steps = 24;
+			const double Straight = FVector::Dist(A, B);
+			const double MaxStep = FMath::Max(3.0 * Straight / Steps, 60.0);
+			S.VisPath.Reset();
+			S.VisPathN.Reset();
+			bool bClear = Tree != nullptr;
+			FString Why = Tree ? TEXT("") : TEXT("no tree");
+			double Longest = 0.0;
+			for (int32 k = 0; k <= Steps && bClear; ++k)
+			{
+				const float Tk = float(k) / Steps;
+				FVector Pk = FMath::Lerp(A, B, (double)Tk);
+				FVector Nk = FMath::Lerp(S.VisN, S.CenterN, (double)Tk).GetSafeNormal();
+				if (k > 0 && k < Steps && !Tree->GetField().Project(Pk, Nk, Tuning.HoverHeight + FMath::Min(100.f, 0.25f * (float)Straight) * FMath::Sin(PI * Tk)))
+				{
+					bClear = false;
+					Why = FString::Printf(TEXT("point %d does not project onto the bark"), k);
+					break;
+				}
+				if (k > 0)
+				{
+					const double Step = FVector::Dist(S.VisPath.Last(), Pk);
+					double Hit = 1.0;
+					Longest = FMath::Max(Longest, Step);
+					if (Step > MaxStep)
+					{
+						bClear = false;
+						Why = FString::Printf(TEXT("step %d jumps %.0f cm (most %.0f): round the wood"), k, Step, MaxStep);
+					}
+					else if (Tree->GetField().March(S.VisPath.Last(), Pk, 5.0, Hit))
+					{
+						bClear = false;
+						Why = FString::Printf(TEXT("step %d runs into the wood"), k);
+					}
+				}
+				S.VisPath.Add(Pk);
+				S.VisPathN.Add(Nk);
+			}
+			if (bClear)
+			{
+				S.VisSerial = S.Serial;
+				S.VisFlightT = 0.f;
+				S.VisFlightLog = 0.f;
+				S.VisFlightFrom = A;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d flies over along the bark: %.1f m straight, %d steps, longest %.0f cm"), si, Straight / 100.0, Steps, Longest);
+			}
+			else
+			{
+				S.bVisFadeMove = true;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d fades out and in on its new stretch (%.1f m away; no clear flight: %s)"), si, Straight / 100.0, *Why);
+			}
 		}
-		else if (S.VisSerial != S.Serial && bPlaced)
+		else if (S.bVisFadeMove && S.VisAlpha < 0.02f)
+		{
+			S.bVisFadeMove = false; // faded out: next frame it starts afresh on the new stretch and fades in
+		}
+		else if (S.VisSerial != S.Serial && bPlaced && !S.bVisFadeMove)
 		{
 			S.bMoved = false;
 			S.VisFlightT = 1.f;
@@ -1626,7 +1686,12 @@ void AFlySystem::UpdateVisual(float Dt)
 
 		float Target = 0.f;
 		FVector CenterTarget = S.Center + N * Tuning.HoverHeight;
-		if (S.VisScatter >= 0.f)
+		if (S.bVisFadeMove)
+		{
+			// Fading out where it was (the new stretch is elsewhere): hold the ball, alpha to 0.
+			CenterTarget = S.VisCenter;
+		}
+		else if (S.VisScatter >= 0.f)
 		{
 			S.VisScatter += Dt;
 			Target = 0.f;
@@ -1648,23 +1713,30 @@ void AFlySystem::UpdateVisual(float Dt)
 		// Down on the bark (bClingInGust) or flying: eased, about a second down and a second up.
 		const float DownTarget = Tuning.bClingInGust && bPlaced && bPhase && bGustHidden && S.VisScatter < 0.f ? 1.f : 0.f;
 		S.VisDown = Ease(S.VisDown, DownTarget, DownTarget > S.VisDown ? 2.5f : 2.f, Dt);
-		const bool bCling = Tuning.bClingInGust && S.VisDown > 0.001f;
-		const float Rate = Target > S.VisAlpha ? 3.f / FMath::Max(Tuning.FadeInSeconds, 0.05f) : 3.f / FMath::Max(Tuning.FadeOutSeconds, 0.05f);
+		const bool bCling = Tuning.bClingInGust && S.VisDown > 0.001f && !S.bVisFadeMove;
+		float Rate = Target > S.VisAlpha ? 3.f / FMath::Max(Tuning.FadeInSeconds, 0.05f) : 3.f / FMath::Max(Tuning.FadeOutSeconds, 0.05f);
+		if (S.bVisFadeMove) Rate = 4.5f; // out in about a second, then in (FadeInSeconds): about 2 s in all
 		S.VisAlpha = S.VisScatter >= 0.f ? Ease(S.VisAlpha, 0.f, 2.5f, Dt) : Ease(S.VisAlpha, Target, Rate, Dt);
 		S.VisCenter = EaseV(S.VisCenter, CenterTarget, 2.5f, Dt);
-		if (S.VisFlightT < 1.f && bPlaced)
+		if (S.VisFlightT < 1.f && bPlaced && S.VisPath.Num() >= 2)
 		{
-			// The flight: from where the ball was to the new stretch, over the bark (projected) with a lift in the middle.
+			// The flight along the checked path (eased in and out).
 			S.VisFlightT = FMath::Min(1.f, S.VisFlightT + Dt / FMath::Max(Tuning.FlightSeconds, 0.2f));
 			const float Tf = S.VisFlightT * S.VisFlightT * (3.f - 2.f * S.VisFlightT);
-			FVector Fp = FMath::Lerp(S.VisFlightFrom, S.Center + S.CenterN * Tuning.HoverHeight, (double)Tf);
-			FVector Fn = S.CenterN;
-			if (Tree && Tree->GetField().Project(Fp, Fn, Tuning.HoverHeight + 100.f * FMath::Sin(PI * Tf)))
-			{
-				S.VisN = Fn.GetSafeNormal();
-			}
-			S.VisCenter = Fp;
+			const float Fi = Tf * (S.VisPath.Num() - 1);
+			const int32 I0 = FMath::Clamp(FMath::FloorToInt(Fi), 0, S.VisPath.Num() - 2);
+			const float Fr = Fi - I0;
+			S.VisCenter = FMath::Lerp(S.VisPath[I0], S.VisPath[I0 + 1], (double)Fr);
+			S.VisN = FMath::Lerp(S.VisPathN[I0], S.VisPathN[I0 + 1], (double)Fr).GetSafeNormal();
 			if (S.VisFlightT >= 1.f) S.VisN = S.CenterN;
+			// Frame log for the tests: where the ball is and how far it is from the wood.
+			S.VisFlightLog -= Dt;
+			if ((S.VisFlightLog <= 0.f || S.VisFlightT >= 1.f) && Tree)
+			{
+				S.VisFlightLog = 0.25f;
+				UE_LOG(LogLeafline, Log, TEXT("Flies: swarm %d in flight, %.0f%%, at %s, %.0f cm clear of the wood"), si, S.VisFlightT * 100.f,
+					*S.VisCenter.ToCompactString(), Tree->GetField().Distance(S.VisCenter));
+			}
 		}
 
 		// Drift toward a laden ant inside the swarm (the nearest one).
