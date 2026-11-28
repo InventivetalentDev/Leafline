@@ -369,8 +369,9 @@ def flies_hum():
     y = band(y, 200, 6000, 3)
     return norm(y, -12.0)
 
-def puffball_pop():
-    """A puffball bursting (N2), 0.6 s: a soft cork-like pop (a body sliding from 520 to 300 Hz over about 25 ms, gone
+def puffball_pop_cork():
+    """The first puffball_pop (N2), replaced on 28 Nov by the softer take now called puffball_pop; kept for reference,
+    not written by default. 0.6 s: a soft cork-like pop (a body sliding from 520 to 300 Hz over about 25 ms, gone
     in 50 ms) and then the spores breathing out (airy noise centred near 900 Hz, easing down to 450 Hz, swelling over
     20 ms and fading over 0.2 s). Peak -9 dBFS like cut_done. earshot (28 Nov), picked from seven candidates (plain
     noise bursts read "a snare hit" z +5 and more, with "gunshot" and "explosion" strong): describe "a snare hit" z +4.4
@@ -389,15 +390,16 @@ def puffball_pop():
     y = pk(pop) + 0.45 * pk(breath)
     return norm(fade(y, 0.002, 0.08), -9.0)
 
-def puffball_pop_soft():
-    """The best of 23 softer candidates for puffball_pop (28 Nov, the overseer's second pass: softer onset, a breathy tail,
-    "a gunshot" under z 2). Not written by default (make_audio.py <outdir> puffball_pop_soft): no take put "a puff of air"
-    or "a cork pop" above "a snare hit", so puffball_pop stays. A bubble-like chirp rising 600 -> 1100 Hz (10 ms onset,
+def puffball_pop():
+    """A puffball bursting (N2), the overseer's choice of 28 Nov (it was puffball_pop_soft, the best of 23 softer takes;
+    none put "a puff of air" or "a cork pop" above "a snare hit"). A bubble-like chirp rising 600 -> 1100 Hz (10 ms onset,
     gone in 40 ms) and an airy puff after it (band noise centred 1.2 kHz easing to 600 Hz, nothing under 300 Hz, 30 ms
     in, 0.25 s out). earshot: match "a puff of air" strong z +3.2 (would rank #3 of 322, after "a snare hit" +3.4 and "a
     snare roll" +3.2), "a fast whoosh" +3.2, "a gunshot" +1.8 (no match), "a cork pop" +1.5; attack 8 ms, decay 361 ms,
-    brightness 1.7 kHz, -23.9 LUFS, true peak -9.0 dBTP. (Taking the highs out made it worse: muffled low bursts read
-    "a gunshot" z +2.8 to +4.0.)"""
+    brightness 1.7 kHz. (Taking the highs out made it worse: muffled low bursts read "a gunshot" z +2.8 to +4.0.)
+    Level: peak -13 dBFS, set to the first take's loudness (at -9 it measured -23.9 LUFS, 3.8 dB over the old -27.7);
+    with the in-game volumes (the pop 0.9, cut_clean and the deposit chime 0.7) its first 0.24 s sit between cut_clean
+    and the deposit chime (see Art/Audio/README.md)."""
     r = rng_for("p5a"); n = N(0.6); t = tarr(n)
     f = 600 + 500 * (1 - np.exp(-t / 0.02))
     pop = np.sin(TAU * np.cumsum(f) / SR) * env_ad(n, 0.010, 0.04, 3.0)
@@ -408,7 +410,7 @@ def puffball_pop_soft():
         breath += band(air, c * 0.65, c * 1.5, 2) * np.exp(-0.5 * (np.log2(cen / c) / 0.9) ** 2)
     breath = band(breath * env_ad(n, 0.03, 0.25, 2.0), 300, None, 3)
     pk = lambda x: x / (np.max(np.abs(x)) + 1e-12)
-    return norm(fade(pk(pop) + 0.8 * pk(breath), 0.003, 0.08), -9.0)
+    return norm(fade(pk(pop) + 0.8 * pk(breath), 0.003, 0.08), -13.0)
 
 # ---------- main ----------
 def main():
