@@ -1,5 +1,5 @@
 # L1 leaf material 2: each view shot with Leaf.Tune look bLeafMaterial2 False then True, same camera (the switch swaps the material in place).
-# ringtips: on a crown-top ring bough near its tip, aimed back at the trunk: its tip leaves (rich, up to x3.0) and the leader's (about x1.8) in one frame.
+# ringtips: on a crown-top ring bough near its tip, aimed down toward the trunk: the upper faces of its tip leaves (rich, up to x3.0) and the leader's (about x1.8) in one frame.
 0|Leaf.Tune wind CalmMin 400
 0|Leaf.Tune wind CalmMax 400
 0|Leaf.Tune wind StreakCount 0
@@ -26,13 +26,13 @@
 39|SHOT topacross-on
 40|Leaf.Tune look bLeafMaterial2 False
 41|Leaf.Teleport 975 0.85
-42|Leaf.Aim trunk 10
+42|Leaf.Aim trunk -45
 49|SHOT ringtips-off
 50|Leaf.Tune look bLeafMaterial2 True
 52|SHOT ringtips-on
 53|Leaf.Tune look bLeafMaterial2 False
 54|Leaf.Teleport 976 0.85
-55|Leaf.Aim trunk 10
+55|Leaf.Aim trunk -45
 62|SHOT ringtips2-off
 63|Leaf.Tune look bLeafMaterial2 True
 65|SHOT ringtips2-on

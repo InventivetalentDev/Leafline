@@ -118,3 +118,19 @@ Codex (`l1leaf2c-codex-review.md`): "Not yet." The evening backlit loss of 0.008
 Changes in `leaf2_shade.hlsl`:
 - **`CREASE_BACK` 0.3 (new):** the underside keeps 30% of the crease and arch. A tilted normal underneath is the remaining cause of the backlit loss; round 3's milder stalk darkening there recovered only 0.002.
 - **`RICH_PALE` 0.15 → 0.30.**
+
+## Round 5, the last (28 Nov night): backlight gain
+
+Shots: `Saved/RefShots/l1leaf2d-sheet.jpg`. Leaf pixels, lightness off → on:
+- Looking down: 0.611 → 0.578. Top: 0.648 → 0.601.
+- **Ring-branch tips, looking down at the upper faces:** 0.585 → 0.553 and 0.580 → 0.552.
+- Nest at noon: 0.746 → 0.745. **Nest in the evening: 0.449 → 0.444**, short of the 1% bar (0.447). The loss shrank over the rounds: 0.010, 0.008, 0.005.
+
+Codex (`l1leaf2d-codex-review.md`): the rich paleness now reads ("the richest upper faces read as a softer, younger yellow-green against the surrounding x1.8 leaves", subtle, clearest on broad blades). It would make round 4 the default once the backlit views recover.
+
+**Node change, the only one** (`Tools/materials/build_leaf2_sss_mcp.py`, `MODE = 'build'`, run once on M_Leaf2):
+1. **Check the source.** Confirm what feeds M_Leaf2's **Subsurface Color**. `docs/plan.md` implies `LinearInterpolate_4`, the backlight blended toward brown by vertex R; set `SSS_FROM` if it is another node.
+2. **Add the Multiply.** Add a `Multiply` node (Desc `Leaf2 backlight gain`). Input A ← `SSS_FROM`; ConstB = **1.06**.
+3. **Rewire.** Multiply → **Subsurface Color**. Nothing else changes.
+
+1.06 aims slightly over: about 2.5% more transmitted light in linear terms, for the 1.1% display lightness lost. `MODE = 'gain'` changes the constant in place if it ever needs changing. The L1 agent retakes the nest views once to confirm 0.447 or above.
