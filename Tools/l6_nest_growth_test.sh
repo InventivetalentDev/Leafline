@@ -4,6 +4,7 @@
 #   Tools/l6_nest_growth_test.sh mound [label]            the mound at milestones 0, 1, 2, 3 (approach and above views)
 #   Tools/l6_nest_growth_test.sh screen [label]           the nest screen at three fill levels (RES=1280x720 for 720p)
 #   Tools/l6_nest_growth_test.sh off [label]              the same mound and screen views with the switch off
+#   Tools/l6_nest_growth_test.sh heaps [label]            the extra spoil mounds at milestones 1, 2: trunk 5 m up, above, arrival
 # Env: ROOT (checkout), HOLDER (lock holder name), RES (WxH, default 1920x1080), FOREST_LOCK_DIR / UNREAL_LOCK_SLOTS.
 # Shots land in Saved/RefShots/l6/ and their paths are printed.
 set -u
@@ -11,7 +12,7 @@ HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
-MODE=${1:?usage: l6_nest_growth_test.sh <mound|screen|off> [label]}
+MODE=${1:?usage: l6_nest_growth_test.sh <mound|screen|off|heaps> [label]}
 LABEL=${2:-t}
 RES=${RES:-1920x1080}
 RX=${RES%x*}
@@ -40,6 +41,26 @@ to_nest() { # t [hud]: hud toggles ShowHUD back on (the mound views hide it)
 	add "$(awk "BEGIN{print $1+12}")" "Leaf.Hold cut 0.2"
 }
 case "$MODE" in
+heaps)
+	# The extra spoil mounds at milestones 1 and 2: from the trunk 5 m up looking down, from the follow camera of an ant
+	# arriving from the trunk, and the above view.
+	CMDS="$FRESH,$CALM,Leaf.StartDay 1,$ON"
+	add 2 "Leaf.BuildLine 0"
+	add 2 "ShowHUD"
+	for m in 1 2; do
+		t=$(( (m - 1) * 14 + 3 ))
+		if [ $m = 1 ]; then add $t "Leaf.Give 30"; add $t "Leaf.Tune nest BroodOverride 1"; else add $t "Leaf.Give 170"; add $t "Leaf.Tune nest BroodOverride 3"; fi
+		add "$(awk "BEGIN{print $t+0.3}")" "Leaf.NestGrowth refresh"
+		add "$(awk "BEGIN{print $t+0.5}")" "Leaf.NestGrowth look trunk"
+		shot "$(awk "BEGIN{print $t+2}")" "m$m-trunk5m"
+		add "$(awk "BEGIN{print $t+2.5}")" "Leaf.NestGrowth look above"
+		shot "$(awk "BEGIN{print $t+4}")" "m$m-above"
+		add "$(awk "BEGIN{print $t+4.5}")" "Leaf.NestGrowth look arrive"
+		shot "$(awk "BEGIN{print $t+8}")" "m$m-arrive"
+		add "$(awk "BEGIN{print $t+9}")" "Leaf.NestGrowth check"
+	done
+	T=34
+	;;
 mound|off)
 	CMDS="$FRESH,$CALM,Leaf.StartDay 1,$ON"
 	add 2 "Leaf.BuildLine 0"
