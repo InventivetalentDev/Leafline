@@ -1,8 +1,8 @@
 // N2b, the puff shot (World/BirdPuffShot.cpp): while the controlled ant aims a puffball, a dotted arc from the ant along
 // the flight the sim would fly (ABirdSystem::PredictShot, the same fixed steps and end tests) and a ring where it ends: on
 // the bark (laid in the bark's plane), or round the bird when the arc passes within PuffSnapRadius of it (the mild aim
-// help: the ring snaps on, the shot itself is unchanged). Drawn with plain lines and squares as placeholders until Codex
-// delivers marks for them (owner: every HUD icon comes from Codex). Display only.
+// help: the ring snaps on, the shot itself is unchanged). The marks are Codex's Icon_AimDot and Icon_AimRing; plain squares and
+// a line ring stand in if they are missing. Display only.
 #include "UI/LeaflineHUD.h"
 #include "AntTreeGame.h"
 #include "Ant/AntPawn.h"
@@ -63,7 +63,7 @@ void ALeaflineHUD::DrawPuffAim(const AAntPawn* Ant, float Scale)
 		const float K = 1.f - 0.5f * float(i) / Pts.Num();
 		const float H = Sz * K;
 		// Icon_AimDot (Codex) when it is there; until then a plain square as its placeholder.
-		if (!DrawIcon(TEXT("Icon_AimDot"), S.X, S.Y, H * 2.f, AimDot * FLinearColor(1.f, 1.f, 1.f, K)))
+		if (!DrawIcon(TEXT("Icon_AimDot"), S.X, S.Y, FMath::Clamp(14.f * Scale * K, 8.f, 14.f), AimDot * FLinearColor(1.f, 1.f, 1.f, K)))
 		{
 			DrawRect(AimShade, S.X - H * 0.5f - 1.f, S.Y - H * 0.5f - 1.f, H + 2.f, H + 2.f);
 			DrawRect(AimDot * FLinearColor(1.f, 1.f, 1.f, K), S.X - H * 0.5f, S.Y - H * 0.5f, H, H);
@@ -93,7 +93,7 @@ void ALeaflineHUD::DrawPuffAim(const AAntPawn* Ant, float Scale)
 	// Icon_AimRing (Codex) when it is there, sized to the ring's projected width; until then the line ring below.
 	{
 		FVector2D C, E;
-		if (ToScreen(Centre, C) && ToScreen(Centre + U * Radius, E) && DrawIcon(TEXT("Icon_AimRing"), C.X, C.Y, 2.f * FMath::Max(float(FVector2D::Distance(C, E)), 8.f), Color)) return;
+		if (ToScreen(Centre, C) && ToScreen(Centre + U * Radius, E) && DrawIcon(TEXT("Icon_AimRing"), C.X, C.Y, FMath::Max(2.f * float(FVector2D::Distance(C, E)), 18.f), Color)) return;
 	}
 	constexpr int32 Segs = 32;
 	FVector2D Prev(0.f, 0.f);

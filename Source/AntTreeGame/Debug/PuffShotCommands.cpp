@@ -98,6 +98,12 @@ namespace
 					return;
 				}
 				bOk = B->SolveShotAtBird(A, true, Dir, &T);
+				if (!bOk && L && ++GFireRetries < 240)
+				{
+					// Out of reach at the dive's start (it comes in from far): try again as it closes.
+					L->ScheduleAtSim(L->GetSimTime() + 0.1, FString(TEXT("Leaf.PodFire ")) + FString::Join(Args, TEXT(" ")));
+					return;
+				}
 				const float FireAt = Warn - 0.4f - T; // dive seconds when it should leave
 				if (bOk && FireAt > Elapsed + 0.02f && L)
 				{
@@ -196,12 +202,23 @@ namespace
 			const bool bDiving = B->GetDiveClock(Elapsed, Warn);
 			const bool bHaveBird = B->GetBirdBody(BirdAt);
 			const float Dist = bHaveBird ? FVector::Dist(BirdAt, B->PodLaunchPos(A)) / 100.f : 1e9f;
-			const bool bWait = (Args.Contains(TEXT("indive")) && (!bDiving || Elapsed < 1.f)) || (Within > 0.f && Dist > Within);
+			// clear: also wait for a lead arc to the bird with no wood before it gets there (a player waits for an opening).
+			bool bBlocked = false;
+			if (Args.Contains(TEXT("clear")))
+			{
+				FVector Dir, End, N;
+				float T = 0.f;
+				bool bSnap = false;
+				bBlocked = !B->SolveShotAtBird(A, bLead, Dir, &T)
+					|| (B->PredictShot(B->PodLaunchPos(A), Dir * B->Tuning.PuffLaunchSpeed, nullptr, End, N, bSnap) == ABirdSystem::EPodEnd::Wood
+						&& FVector::Dist(End, B->PodLaunchPos(A)) < B->Tuning.PuffLaunchSpeed * T * 0.9f);
+			}
+			const bool bWait = (Args.Contains(TEXT("indive")) && (!bDiving || Elapsed < 1.f)) || (Within > 0.f && Dist > Within) || bBlocked;
 			if (bWait)
 			{
 				ALineSystem* L = ALineSystem::Get(World);
 				if (L && ++GAimRetries < 600) L->ScheduleAtSim(L->GetSimTime() + 0.1, FString(TEXT("Leaf.PodAim ")) + FString::Join(Args, TEXT(" ")));
-				else UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: the wait ran out (diving %d, the bird %.1f m away)"), bDiving ? 1 : 0, Dist);
+				else UE_LOG(LogLeafline, Log, TEXT("Leaf.PodAim: the wait ran out (diving %d, the bird %.1f m away, arc blocked %d)"), bDiving ? 1 : 0, Dist, bBlocked ? 1 : 0);
 				return;
 			}
 			GAimRetries = 0;
@@ -217,7 +234,11 @@ namespace
 				AAntPawn* Me = MyAnt(W);
 				if (!Bd || !Me || LeafDebug::HoldCut <= 0.f) return false;
 				FVector Dir;
-				if (Bd->SolveShotAtBird(Me, bLead, Dir)) AimCameraFor(W, Bd, Dir);
+				if (Bd->SolveShotAtBird(Me, bLead, Dir))
+				{
+					AimCameraFor(W, Bd, Dir);
+					Bd->DebugAimDir = Dir;
+				}
 				return true;
 			}));
 		}));
@@ -245,6 +266,8 @@ namespace
 				return;
 			}
 			const float Metres = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 6.f;
+			// behind: the pod holder goes up the scout's way (behind it), so the dive comes in toward the holder.
+			const float Side = Args.Contains(TEXT("behind")) ? -1.f : 1.f;
 			FVector Pos, Normal, Along;
 			if (!B->FindCoverSpot(TEXT("windward"), 0, Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 1, Pos, Normal, Along))
 			{
@@ -273,9 +296,9 @@ namespace
 				Other->GetAntMovement()->TeleportTo(Pos + Normal * 5.f, Along);
 				Other->GiveFragment(0.6f);
 			}
-			FVector Q = Pos + Along * (Metres * 100.f) + Normal * 5.f, N;
-			if (!Tree->GetField().Project(Q, N, 5.0)) Q = Pos + Along * (Metres * 100.f) + Normal * 5.f;
-			A->GetAntMovement()->TeleportTo(Q, -Along);
+			FVector Q = Pos + Along * (Side * Metres * 100.f) + Normal * 5.f, N;
+			if (!Tree->GetField().Project(Q, N, 5.0)) Q = Pos + Along * (Side * Metres * 100.f) + Normal * 5.f;
+			A->GetAntMovement()->TeleportTo(Q, -Along * Side);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodTarget: worker %d laden at %s; worker %d (holds a pod %d) %.1f m from it; Leaf.BirdNow"), Other->GetWorkerIndex(),
 				*Pos.ToCompactString(), A->GetWorkerIndex(), B->HasPod(A) ? 1 : 0, FVector::Dist(Q, Pos) / 100.0);
 			if (ALineSystem* L = ALineSystem::Get(World)) L->ScheduleAtSim(L->GetSimTime() + 0.25, TEXT("Leaf.PodTarget call 40"));
@@ -330,12 +353,35 @@ namespace
 			if (Cam)
 			{
 				Cam->SetTarget(A, false);
-				Cam->DebugAimDirection(Dir.GetSafeNormal2D().IsNearlyZero() ? FVector::ForwardVector : Dir.GetSafeNormal2D(), Pitch);
+				// After the camera's next ticks have caught up with the teleport (as Leaf.PuffballGo does), then held a moment.
+				TWeakObjectPtr<AAntCamera> WeakCam(Cam);
+				const FVector Flat = Dir.GetSafeNormal2D().IsNearlyZero() ? FVector::ForwardVector : Dir.GetSafeNormal2D();
+				for (const float Delay : { 0.3f, 0.8f, 1.3f })
+				{
+					FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakCam, Flat, Pitch](float)
+					{
+						if (AAntCamera* C = WeakCam.Get()) C->DebugAimDirection(Flat, Pitch);
+						return false;
+					}), Delay);
+				}
+			}
+			// Is the column in sight from here (1 m over the ant): its foot, and 3 and 6 m up it?
+			FString Sight;
+			if (ATreeActor* Tree = ATreeActor::Get(World))
+			{
+				const FVector Eye = Best->Pos + Best->Normal * 100.f;
+				for (const float Rise : { 30.f, 300.f, 600.f })
+				{
+					double Hit = 1.0;
+					const bool bBlocked = Tree->GetField().March(Eye, PPos + FVector(0, 0, Rise), 5.0, Hit);
+					Sight += FString::Printf(TEXT(" %.0f m up %s;"), Rise / 100.f, bBlocked ? TEXT("behind wood") : TEXT("in sight"));
+				}
 			}
 			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, (PPos - Best->Pos).GetSafeNormal()), -1.f, 1.f)));
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: worker %d on a line route %.1f m from puffball %s (%.0f cm, %s), view %s, %.0f degrees off the puffball"),
 				A->GetWorkerIndex(), FVector::Dist(Best->Pos, PPos) / 100.0, *Args[0], Dia, bBurst ? TEXT("burst") : TEXT("whole"),
 				bLook ? TEXT("at the puffball") : TEXT("along the route toward the cut"), Off);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: the column from 1 m over the ant:%s"), *Sight);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodInfo(

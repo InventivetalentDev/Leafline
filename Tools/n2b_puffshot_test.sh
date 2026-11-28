@@ -62,13 +62,13 @@ dive|late|close)
 	#   close: the same once the diving bird is within 10 m (the arc is flat and fast there).
 	#   late:  the dive cannot break off (bTestNoBreakOff, tests only); a computed shot meets the bird 0.4 s before its
 	#          pass, inside CommitSeconds.
-	[ "$MODE" = late ] && PRE2="Leaf.Tune bird bTestNoBreakOff True,"
+	[ "$MODE" != dive ] && PRE2="Leaf.Tune bird bTestNoBreakOff True,"
 	add 2 "Leaf.TestLines 1 0.4 exposed 7"
 	PICK 4.5 0
-	add 6.5 "Leaf.PodTarget 6"
+	if [ "$MODE" = dive ]; then add 6.5 "Leaf.PodTarget 6"; else add 6.5 "Leaf.PodTarget 6 behind"; fi
 	case "$MODE" in
 	dive) add 6.7 "Leaf.PodAim 0.6 bird indive" ;;
-	close) add 6.7 "Leaf.PodAim 0.4 bird indive within10" ;;
+	close) add 6.7 "Leaf.PodAim 0.4 bird indive within10 clear" ;;
 	late) add 6.7 "Leaf.PodFire birdlate indive" ;;
 	esac
 	shot 9 "$MODE-prompt"
@@ -145,7 +145,7 @@ motes)
 	for n in 0 1; do
 		for d in 15 30; do
 			for v in trail look; do
-				add $t "Leaf.PodView $n $d $v"; shot $((t + 2)) "p$n-${d}m-$v"; t=$((t + 3))
+				add $t "Leaf.PodView $n $d $v"; shot $((t + 2)) "p$n-${d}m-$v${MLABEL:-}"; t=$((t + 3))
 			done
 		done
 	done

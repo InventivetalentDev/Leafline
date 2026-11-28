@@ -214,7 +214,7 @@ struct FBirdTuning
 	 *  wood, the ground or its range end (PuffRange, PuffMaxSeconds). A hit startles the bird: a dive ends, it stays away
 	 *  PuffAwaySeconds (twice that in the dive's last CommitSeconds), no swoop used. Swarms within PuffFlyRadius scatter.
 	 *  Replaces the walk-in burst and "gone for the day"; off: the old N2 rule. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffShot = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffShot = true;
 	/** cm/s; with PuffGravity a 45 degree shot from flat lands 35 m out, about 31 m at the circling bird's height (4 m up): the circle sits 21 to 44 m from the ant (pushed out from the crown), so only its near pass is in reach. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffLaunchSpeed = 1850.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffGravity = 980.f;
@@ -471,8 +471,11 @@ public:
 	bool RequestDropPod(AAntPawn* Ant);
 	/** Releasing the aim: the pod leaves along Dir (a unit vector) at the next fixed step. */
 	bool RequestFire(AAntPawn* Ant, const FVector& Dir);
-	/** The launch direction for a camera forward (tilted up by PuffAimLift). */
+	/** The launch direction for a camera forward (tilted up by PuffAimLift); DebugAimDir instead while it is set. */
 	FVector AimDirFor(const FVector& CameraForward) const;
+	/** Tests (Leaf.PodAim bird): the aim a tracking player would hold, set every frame of the hold; the HUD's arc and the
+	 *  release read it in place of the camera (the follow camera does not hold a set direction). Cleared by the shot. */
+	FVector DebugAimDir = FVector::ZeroVector;
 	/** Where the pod leaves the ant (over its back). */
 	FVector PodLaunchPos(const AAntPawn* Ant) const;
 	/** How a shot ends. */

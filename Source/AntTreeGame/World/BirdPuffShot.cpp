@@ -83,11 +83,13 @@ bool ABirdSystem::RequestFire(AAntPawn* Ant, const FVector& Dir)
 	if (!HasPod(Ant) || bPodFlying || Dir.IsNearlyZero()) return false;
 	FireRequestBy = Ant;
 	FireRequestDir = Dir.GetSafeNormal();
+	DebugAimDir = FVector::ZeroVector;
 	return true;
 }
 
 FVector ABirdSystem::AimDirFor(const FVector& CameraForward) const
 {
+	if (!DebugAimDir.IsNearlyZero()) return DebugAimDir.GetSafeNormal();
 	const FVector F = CameraForward.GetSafeNormal();
 	const FVector H = F.GetSafeNormal2D();
 	if (H.IsNearlyZero()) return F;
