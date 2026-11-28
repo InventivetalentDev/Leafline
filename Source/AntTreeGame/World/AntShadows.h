@@ -25,12 +25,13 @@ struct FAntShadowTuning
 	/** Height of the disc above the bark (the ant's feet are drawn about 0.3 cm above it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Lift = 0.6f;
 
-	/** Darkness at the centre (the vertex alpha of M_Exposure, unlit, drawn black). 0.8 / 0.55 is variant B of the shots of
-	 *  28 Nov (A 0.55 / 0.4 read weak in shade, C 0.95 / 0.7 heavy). The profile falls through InnerAlpha
-	 *  and MidAlpha (fractions of Alpha at a third and two thirds of the way out) to nothing at the rim. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float Alpha = 0.8f;
+	/** Darkness at the centre (the disc's vertex alpha; drawn black). The profile falls through InnerAlpha and MidAlpha
+	 *  (fractions of Alpha at a third and two thirds of the way out) to nothing at the rim. 0.95 / 0.7 (variant C) under
+	 *  M_ContactShadow (Modulate: the scene times 1 - alpha) matches the look judged on 28 Nov with M_Exposure at 0.8 /
+	 *  0.55 (B): M_Exposure saturates its opacity (about 1.45 times alpha, clamped), so B under Modulate read like A there. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float Alpha = 0.95f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float InnerAlpha = 0.85f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MidAlpha = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float MidAlpha = 0.7f;
 	/** The disc's colour (linear). Black: M_Exposure multiplies vertex colour by a large gain, so even 0.006 / 0.004 /
 	 *  0.002 drew a mid brown about as bright as shaded bark (a reddish film, hardly darker; shots of 28 Nov). With
 	 *  M_ContactShadow (Modulate) the scene is multiplied toward this colour by the disc's alpha. */
