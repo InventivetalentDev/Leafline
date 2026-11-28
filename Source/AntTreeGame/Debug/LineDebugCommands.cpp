@@ -646,7 +646,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRouteView(
 		TEXT("Leaf.RouteView"),
-		TEXT("Leaf.RouteView [metres] [up metres] | off: R1 shots. Holds the game camera on the middle of the trail stretch the controlled scout's cut arc tints (the worst stretch of its trail home), from that far off the bark along its normal (default 3) and that far above (default 0), aimed so the stretch shows above the arc; off gives the camera back."),
+		TEXT("Leaf.RouteView [metres] [up metres] | off: R1 shots. Holds the game camera on the middle of the longest drawn trail stretch the controlled scout's cut arc tints, from that far off the bark along its normal (default 3) and that far above (default 0), aimed so the stretch shows above the arc; off gives the camera back."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
@@ -672,7 +672,20 @@ namespace
 				return;
 			}
 			const TArray<FTrailPoint>& Pts = D->GetTrails()->GetPoints(J.TrailPath);
-			const FTrailPoint& Mid = Pts[(J.TintFirst + J.TintLast) / 2];
+			// The longest tinted stretch the ribbon draws (it skips steps over 60 cm, which test walks have at junctions).
+			int32 First = J.TintFirst, Last = J.TintLast;
+			double BestLen = -1.0;
+			for (const FIntPoint& St : J.TintStretches)
+			{
+				double Len = 0.0;
+				for (int32 i = St.X; i < St.Y; ++i)
+				{
+					const double Step = FVector::Dist(Pts[i].Pos, Pts[i + 1].Pos);
+					if (Step <= 60.0) Len += Step;
+				}
+				if (Len > BestLen) { BestLen = Len; First = St.X; Last = St.Y; }
+			}
+			const FTrailPoint& Mid = Pts[(First + Last) / 2];
 			const double Off = (Args.Num() > 0 ? FCString::Atod(*Args[0]) : 3.0) * 100.0;
 			const double Up = (Args.Num() > 1 ? FCString::Atod(*Args[1]) : 0.0) * 100.0;
 			const FVector CamPos = Mid.Pos + Mid.Normal * Off + FVector::UpVector * Up;
@@ -682,7 +695,7 @@ namespace
 			Aim.Pitch -= 12.f;
 			AntCam->DriveExternal(FTransform(Aim, CamPos), 70.f, Mid.Pos);
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.RouteView: camera %.0f cm off the stretch's middle (point %d of %d to %d, %.1f m high)"),
-				Off, (J.TintFirst + J.TintLast) / 2, J.TintFirst, J.TintLast, Mid.Pos.Z / 100.0);
+				Off, (First + Last) / 2, First, Last, Mid.Pos.Z / 100.0);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTestWander(
