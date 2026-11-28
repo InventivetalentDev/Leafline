@@ -202,9 +202,10 @@ public:
 	void CycleHarvestView();
 	int32 GetHarvestView() const { return HarvestView; }
 	/** O6 (FDayTuning::bHarvestCycleAnts): what the harvest camera shows, for the HUD's line ("Worker 2 walking home. Move
-	 *  to take over", "A recruit on Trail 1", "Trail 2"; empty at the nest), and whether the cycle key has anything else to
-	 *  show and whether that next view is an ant. */
-	FString GetHarvestViewLabel() const;
+	 *  to take over", "A recruit on the blue-green trail", "The pink trail"; empty at the nest; OutLineNumber: the line the
+	 *  label names, for its swatch, else 0), and whether the cycle key has anything else to show and whether that next view
+	 *  is an ant. */
+	FString GetHarvestViewLabel(int32* OutLineNumber = nullptr) const;
 	bool HasOtherHarvestViews(bool* bOutNextIsAnt = nullptr) const;
 	/** O4: the cycle key would switch ants now (CycleWorker would shift to another scout, or to the one a prompt names). */
 	bool CanCycleWorker() const;

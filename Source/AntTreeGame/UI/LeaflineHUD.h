@@ -129,8 +129,11 @@ private:
 	float DrawWrappedText(const FString& Text, float CX, float Y, float Width, const FLinearColor& Color, float TextScale, float Scale);
 	/** The height DrawWrappedText would return, without drawing (panels sized to their content). */
 	float WrappedHeight(const FString& Text, float Width, float TextScale, float Scale) const;
+	/** Swatch (alpha > 0): a trail's colour swatch before the first row, for lines that name a trail by its colour. */
 	void DrawTextPanel(const FString& Text, float CX, float Y, const FLinearColor& Color, float TextScale, float Scale,
-		float Alpha = 1.f, float MaxWidth = 900.f);
+		float Alpha = 1.f, float MaxWidth = 900.f, const FLinearColor& Swatch = FLinearColor::Transparent);
+	/** A trail's colour swatch (as on the day panel's rows), edged in faint text colour; X its left edge, CY its centre. */
+	void DrawTrailSwatch(const FLinearColor& Color, float X, float CY, float Scale, float Alpha = 1.f);
 	bool UsingPad() const;
 	void DrawBuildLine(const class AAntPawn* Ant, const class ADayDirector* D, float Scale);
 	void DrawArc(float CX, float CY, float Radius, float From01, float To01, const FLinearColor& Color, float Thickness);
@@ -171,11 +174,12 @@ private:
 	/** R1's tint hint: shown until then; whether this cut has been counted already (cleared when no cut is up). */
 	float TintHintUntil = -1.f;
 	bool bTintHintCounted = false;
-	/** R1: "Trail N: too big for this trail after all", shown for a few seconds once a line is committed worse than its arc
-	 *  showed (the last line announced, its day, the text and until when). */
+	/** R1: "Too big for the pink trail after all" (after the trail's swatch), shown for a few seconds once a line is committed
+	 *  worse than its arc showed (the last line announced, its day, the text, its swatch and until when). */
 	int32 AfterAllLine = 0;
 	int32 AfterAllDay = -1;
 	FString AfterAllText;
+	FLinearColor AfterAllSwatch = FLinearColor::Transparent;
 	float AfterAllUntil = -1.f;
 	/** The bird's three hints (overseer, 28 Nov), each once a game session at its moment: a, the first bird day when it
 	 *  first circles; b, the first dive at the player's ant or the first shift prompt for a hunted scout; c, the first day

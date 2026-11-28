@@ -871,8 +871,9 @@ bool ADayDirector::HasOtherHarvestViews(bool* bOutNextIsAnt) const
 	return Views.Num() > 1;
 }
 
-FString ADayDirector::GetHarvestViewLabel() const
+FString ADayDirector::GetHarvestViewLabel(int32* OutLineNumber) const
 {
+	if (OutLineNumber) *OutLineNumber = 0;
 	if (Phase != EDayPhase::Harvest) return FString();
 	if (HarvestAntKind == 1 && Roster.IsValidIndex(HarvestAntIndex))
 	{
@@ -882,14 +883,20 @@ FString ADayDirector::GetHarvestViewLabel() const
 	}
 	if (HarvestAntKind == 2 && Lines && Lines->GetLines().IsValidIndex(HarvestAntIndex))
 	{
-		return FString::Printf(TEXT("A recruit on Trail %d"), Lines->GetLines()[HarvestAntIndex].Number);
+		const int32 Number = Lines->GetLines()[HarvestAntIndex].Number;
+		if (OutLineNumber) *OutLineNumber = Number;
+		return FString::Printf(TEXT("A recruit on the %s trail"), AFlySystem::GetTrailColourName(Number));
 	}
 	if (HarvestAntKind == 0 && HarvestView > 0 && Lines)
 	{
 		int32 k = 0;
 		for (const FColonyLine& L : Lines->GetLines())
 		{
-			if (L.IsLive() && ++k == HarvestView) return FString::Printf(TEXT("Trail %d"), L.Number);
+			if (L.IsLive() && ++k == HarvestView)
+			{
+				if (OutLineNumber) *OutLineNumber = L.Number;
+				return FString::Printf(TEXT("The %s trail"), AFlySystem::GetTrailColourName(L.Number));
+			}
 		}
 	}
 	return FString();
