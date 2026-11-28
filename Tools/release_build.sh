@@ -64,7 +64,8 @@ fresh_test() { # fresh_test <zip>: unzip into a new folder with spaces, play twe
 	local zip=$1 log
 	say "fresh folder: $FRESH"
 	rm -rf "$FRESH"; mkdir -p "$FRESH"
-	unzip -q "$zip" -d "$FRESH" || { problem "unzip of $zip failed"; return; }
+	# Windows tar, not Git Bash unzip: unzip trips over Leafline/AntTreeGame (folder) next to AntTreeGame.exe ("exists but is not directory").
+	mkdir -p "$FRESH" && (cd "$FRESH" && MSYS_NO_PATHCONV=1 /c/Windows/System32/tar.exe -xf "$(cygpath -w "$zip")") || { problem "unzip of $zip failed"; return; }
 	[ -f "$FRESH/Leafline/AntTreeGame.exe" ] || { problem "no Leafline/AntTreeGame.exe in the zip"; return; }
 	# A .bat file: a quoted Windows path with spaces does not survive cmd.exe /c from bash.
 	printf '@echo off\r\n"%s\\Leafline\\AntTreeGame.exe" -windowed -ResX=1280 -ResY=720 -RenderOffscreen -nosplash -unattended "-ExecCmds=Leaf.StartDay 1,Leaf.Delay 3 Leaf.AutoPlay %s 3 skip buy reload report quit,Leaf.QuitAfter 2700"\r\n' "$FRESH_WIN" "$DAYS" > "$OUT/fresh.bat"
