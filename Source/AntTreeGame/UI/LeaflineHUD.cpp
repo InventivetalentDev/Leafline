@@ -1481,6 +1481,7 @@ void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
 void ALeaflineHUD::DrawLeafTarget(const AAntPawn* Ant, float Scale)
 {
 	if (Ant->IsCutting() || Ant->IsCarrying()) return;
+	const ADayDirector* D = ADayDirector::Get(this);
 	// O7 follow-up: a refused press shakes the target's outline sideways for 0.35 s, fading (bCutRefusedFeedback).
 	int32 ShakeLeaf = INDEX_NONE;
 	const float ShakeT = Ant->GetRefusedShake(ShakeLeaf);
@@ -1501,7 +1502,12 @@ void ALeaflineHUD::DrawLeafTarget(const AAntPawn* Ant, float Scale)
 		DrawLeafOutline(Index, FLinearColor(1.f, 0.88f, 0.45f, Pulse), 2.f * Scale, ShakeLeaf == Index ? Shake : FVector2D::ZeroVector);
 		return;
 	}
-
+	// O7 follow-up (bCutTargetOutline): the target nearly in reach, not yet: a steady faint outline.
+	const int32 Near = Ant->GetLeafNearReach();
+	if (Near != INDEX_NONE && (!D || D->CleanCut.bCutTargetOutline))
+	{
+		DrawLeafOutline(Near, FLinearColor(1.f, 0.88f, 0.45f, 0.3f), 1.25f * Scale, ShakeLeaf == Near ? Shake : FVector2D::ZeroVector);
+	}
 }
 
 bool ALeaflineHUD::DrawLeafOutline(int32 Index, const FLinearColor& Color, float Thickness, const FVector2D& Offset)

@@ -189,6 +189,10 @@ struct FCleanCutTuning
 	 *  shakes that leaf's outline and plays a soft tick (cut_refused); nothing when no leaf is near. Leaf.Tune cut
 	 *  bCutRefusedFeedback 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutRefusedFeedback = true;
+	/** O7 follow-up: the target outline tells in reach from not yet: pulsing only when a press would start a cut, a steady
+	 *  faint outline on the nearest leaf within NearReachFactor x the reach. Off: the pulsing outline in reach only, as
+	 *  before. Leaf.Tune cut bCutTargetOutline 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutTargetOutline = true;
 	/** "Nearly in reach": a leaf within this many times the cut reach (FCutTuning::Reach) of the mouth. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float NearReachFactor = 2.f;
 };
