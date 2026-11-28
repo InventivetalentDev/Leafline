@@ -38,9 +38,10 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 	const FVector D = Target - Cam;
 	const double LX = FVector::DotProduct(D, Fwd), LY = FVector::DotProduct(D, Right), LZ = FVector::DotProduct(D, Up);
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	// Kept clear of the panels: the day and wind panels at the top, the prompt at the bottom.
-	const float ML = 70.f * Scale, MR = W - 70.f * Scale, MT = 170.f * Scale, MB = H - 120.f * Scale;
-	const float Icon = 30.f * Scale;
+	// Kept clear of the panels: the day and wind panels at the top corners, the hints at the top centre, the prompt at the
+	// bottom.
+	const float ML = 70.f * Scale, MR = W - 70.f * Scale, MT = 240.f * Scale, MB = H - 120.f * Scale;
+	const float Icon = 42.f * Scale;
 	FVector2D P;
 	bool bOn = false;
 	if (LX > 10.0)
@@ -53,9 +54,9 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 	UFont* Font = GEngine->GetMediumFont();
 	if (bOn)
 	{
-		// On the target: the icon just above it, the distance beside; fainter when near, so it does not hide it.
+		// On the target: the icon just below it (the motes rise above it), the distance beside; fainter when near.
 		const float A = Color.A * FMath::Lerp(0.55f, 1.f, FMath::Clamp((DistanceCm - 150.f) / 300.f, 0.f, 1.f));
-		const float CY = P.Y - 0.9f * Icon - Slot * (Icon + 6.f * Scale);
+		const float CY = P.Y + 0.9f * Icon + Slot * (Icon + 6.f * Scale);
 		if (!DrawIcon(IconName, P.X, CY, Icon, FLinearColor(Color.R, Color.G, Color.B, A)))
 		{
 			DrawRect(FLinearColor(Color.R, Color.G, Color.B, A), P.X - 0.3f * Icon, CY - 0.3f * Icon, 0.6f * Icon, 0.6f * Icon);
@@ -73,6 +74,7 @@ bool ALeaflineHUD::DrawEdgePointer(const TCHAR* IconName, const FVector& Target,
 		const float HX = 0.5f * (MR - ML), HY = 0.5f * (MB - MT);
 		const float K = FMath::Min(FMath::Abs(Dir.X) > 1e-4f ? HX / FMath::Abs(Dir.X) : 1e9f, FMath::Abs(Dir.Y) > 1e-4f ? HY / FMath::Abs(Dir.Y) : 1e9f);
 		P = C + Dir * K;
+		if (P.Y < 350.f * Scale && FMath::Abs(P.X - 0.5f * W) < 440.f * Scale) P.Y = 350.f * Scale;
 		// Slots stack along the edge, toward the screen centre.
 		const FVector2D Along = FMath::Abs(Dir.X) * HY > FMath::Abs(Dir.Y) * HX ? FVector2D(0.f, P.Y > C.Y ? -1.f : 1.f) : FVector2D(P.X > C.X ? -1.f : 1.f, 0.f);
 		P += Along * (Slot * (Icon + 26.f * Scale));

@@ -414,15 +414,19 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 	const float DiaLo = FMath::Max(Tuning.PuffballDiameterMin, 2.f);
 	const float DiaHi = FMath::Max(Tuning.PuffballDiameterMax, DiaLo);
 	const float NearTrail = FMath::Max(Tuning.PuffballNearTrail, 0.f);
-	const int32 Target = Puffballs.Num() + Count;
+	const int32 Goal = Puffballs.Num() + Count;
 	const int32 Before = Puffballs.Num();
 	TArray<FSpot> Spots;
-	double UsedLo = BandLo, UsedHi = BandHi;
+	double UsedLo = BandLo, UsedHi = BandHi, UsedReach = Tuning.PuffballBaseReach;
 	int32 Branches = 0, Tried = 0, Thin = 0, Steep = 0, NoProject = 0, Elsewhere = 0, Under = 0, NearBranch = 0, NearLeaf = 0, OnTrail = 0, FarTrail = 0, OutBand = 0;
 	// Widened by 10 m each round should the band leave too few spots.
-	for (int32 Round = 0; Round < 4 && Puffballs.Num() < Target; ++Round)
+	for (int32 Round = 0; Round < 4 && Puffballs.Num() < Goal; ++Round)
 	{
 		UsedLo = BandLo - 1000.0 * Round;
+		// Today's first line (bLate): from the third round twice the reach from the branch base, and closer to the others.
+		UsedReach = Tuning.PuffballBaseReach * (bLate && Round >= 2 ? 2.0 : 1.0);
+		const double Reach = UsedReach;
+		const double Spacing = Tuning.PuffballSpacing * (bLate ? 0.4 : 1.0);
 		UsedHi = BandHi + 1000.0 * Round;
 		Spots.Reset();
 		Branches = Tried = Thin = Steep = NoProject = Elsewhere = Under = NearBranch = NearLeaf = OnTrail = FarTrail = OutBand = 0;
@@ -443,7 +447,7 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				const float Dia = R.FRandRange(DiaLo, DiaHi);
 				const float Look = R.FRand();
 				const double MinOff = Tuning.PuffballClear + Dia;
-				const double S = S0 + R.FRandRange(MinOff, FMath::Max((double)Tuning.PuffballBaseReach, MinOff + 1.0));
+				const double S = S0 + R.FRandRange(MinOff, FMath::Max(Reach, MinOff + 1.0));
 				++Tried;
 				if (S >= B.Length() - 20.0) { ++Thin; continue; }
 				int32 Seg = 0;
@@ -498,11 +502,11 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			}
 		}
 		for (int32 i = Spots.Num() - 1; i > 0; --i) Spots.Swap(i, R.RandRange(0, i));
-		auto Fits = [this](const FSpot& S)
+		auto Fits = [this, Spacing](const FSpot& S)
 		{
 			for (const FPuffball& P : Puffballs)
 			{
-				if (P.Bough == S.B || FVector::DistSquared(P.Pos, S.Q) < FMath::Square((double)Tuning.PuffballSpacing)) return false;
+				if (P.Bough == S.B || FVector::DistSquared(P.Pos, S.Q) < FMath::Square(Spacing)) return false;
 			}
 			return true;
 		};
@@ -525,7 +529,7 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 		{
 			for (const FSpot& S : Spots)
 			{
-				if (Puffballs.Num() >= Target || (Pass == 0 && Puffballs.Num() > Before)) break;
+				if (Puffballs.Num() >= Goal || (Pass == 0 && Puffballs.Num() > Before)) break;
 				if (S.TrailD <= Passes[Pass] && Fits(S)) Grow(S);
 			}
 		}
@@ -542,8 +546,8 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, within %.0f m of the branch base: %d spots on %d branches: %s"),
 		Day, Puffballs.Num() - Before, bLate ? TEXT(" near today's first line") : TEXT(""), Count, (UsedLo - GroundZ) / 100.0, (UsedHi - GroundZ) / 100.0,
 		UsedLo != BandLo ? *FString::Printf(TEXT(" (widened from %.0f to %.0f)"), (BandLo - GroundZ) / 100.0, (BandHi - GroundZ) / 100.0) : TEXT(""),
-		Tuning.PuffballBaseReach / 100.0, Spots.Num(), Branches, Puffballs.Num() > Before ? *List : TEXT("none"));
-	if (Puffballs.Num() < Target)
+		UsedReach / 100.0, Spots.Num(), Branches, Puffballs.Num() > Before ? *List : TEXT("none"));
+	if (Puffballs.Num() < Goal)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Puffballs: %d spots tried: %d short or thin, %d steep, %d no projection, %d outside the band, %d slid elsewhere, %d not on the upper side, %d near a branch, %d near a leaf, %d on a trail, %d far from the trail"),
 			Tried, Thin, Steep, NoProject, OutBand, Elsewhere, Under, NearBranch, NearLeaf, OnTrail, FarTrail);
@@ -712,11 +716,22 @@ void ABirdSystem::AdvancePuffballs()
 	{
 		bLatePuffballDue = false;
 		const FColonyLine& First = Lines->GetLines()[0];
-		if (Tuning.bPuffballNearWork && First.Route.Num() >= 2)
+		TArray<FVector> Trail;
+		for (int32 k = 0; k < First.Route.Num(); k += 3) Trail.Add(First.Route[k].Pos);
+		if (First.Route.Num() > 0) Trail.Add(First.Route.Last().Pos);
+		// One of today's already beside the new trail: none more.
+		double Nearest = TNumericLimits<double>::Max();
+		for (const FPuffball& P : Puffballs)
 		{
-			TArray<FVector> Trail;
-			for (int32 k = 0; k < First.Route.Num(); k += 3) Trail.Add(First.Route[k].Pos);
-			Trail.Add(First.Route.Last().Pos);
+			if (P.bBurst) continue;
+			for (const FVector& Q : Trail) Nearest = FMath::Min(Nearest, FVector::DistSquared(P.Pos, Q));
+		}
+		if (Nearest <= FMath::Square((double)Tuning.PuffballNearTrail))
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, line %d is laid; one of today's is already %.1f m from its trail, so none more grows"), Day, First.Number, FMath::Sqrt(Nearest) / 100.0);
+		}
+		else if (Tuning.bPuffballNearWork && First.Route.Num() >= 2)
+		{
 			const TArray<double> WorkZ = { (double)First.Route.Last().Pos.Z };
 			FRandomStream R((int32)(HashCombine(GetTypeHash(Seed), GetTypeHash(Day * 6007 + 4099)) & 0x7fffffff));
 			const int32 Had = Puffballs.Num();
@@ -1075,10 +1090,11 @@ void ABirdSystem::UpdateMotes()
 				+ Across * (Sway * (3.f + 16.f * T)) + WindDir * (FMath::Cos(Now * 0.7f + i * 1.3f) * 6.f * T);
 			float A = Fade * FMath::SmoothStep(0.f, 0.12f, T) * (1.f - FMath::SmoothStep(0.55f, 1.f, T));
 			const float Half = A > 0.f ? FMath::Max(Tuning.MoteSize, 0.5f * Tuning.MotePixels * PixelAngle * (float)FVector::Dist(Pos, Cam)) : 0.f;
-			FLinearColor C = Tuning.MoteColor;
-			C.A = Tuning.MoteColor.A * A * 0.5f;
 			for (int32 q = 0; q < 2; ++q)
 			{
+				// A soft outer quad and a firmer core.
+				FLinearColor C = Tuning.MoteColor;
+				C.A = Tuning.MoteColor.A * A * (q ? 1.f : 0.5f);
 				const float Sz = Half * (q ? 0.55f : 1.f);
 				V.Append({ Pos + CamRight * Sz - CamUp * Sz, Pos - CamRight * Sz - CamUp * Sz, Pos + CamRight * Sz + CamUp * Sz, Pos - CamRight * Sz + CamUp * Sz });
 				Col.Append({ C, C, C, C });

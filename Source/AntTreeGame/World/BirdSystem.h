@@ -193,16 +193,16 @@ struct FBirdTuning
 	 *  MoteDrift plus MoteDriftWind times the wind's strength downwind over MoteSeconds; never under MotePixels on screen;
 	 *  full out to MoteFull, gone at MoteFar (cm from the camera). Unlit (M_Exposure), so the colour stays low. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballMotes = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 MoteCount = 18;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSeconds = 8.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteRise = 260.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 MoteCount = 30;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSeconds = 12.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteRise = 600.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteDrift = 40.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteDriftWind = 140.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSize = 1.2f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MotePixels = 2.5f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFull = 2500.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFar = 4000.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor MoteColor = FLinearColor(0.10f, 0.092f, 0.066f, 0.6f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteSize = 2.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MotePixels = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFull = 3000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float MoteFar = 4500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") FLinearColor MoteColor = FLinearColor(0.15f, 0.14f, 0.105f, 0.9f);
 	/** O3, Leaf.Tune bird bPuffballPointer: while the bird is out, a cream puffball icon at the screen edge pointing to the
 	 *  nearest whole puffball with its distance (on the puffball itself when it is on screen), and "Puffball 14 m" in the
 	 *  bird's row of the wind panel. */
