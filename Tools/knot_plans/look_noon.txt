@@ -1,0 +1,96 @@
+0|Leaf.Tune day BaseSeed 1112
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Recruits 1
+0|Leaf.StartDay 2
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.Cinematic 1
+0|Leaf.Tune look SunTimeOverride 0.5
+5|Leaf.KnotDents 0
+6|Leaf.GoKnot 1
+6.5|Leaf.GoKnot where
+9|SHOT off-k1-play
+9.3|Leaf.KnotView 1
+11.5|SHOT off-k1-view2m
+11.8|Leaf.KnotView 1 40 50
+14|SHOT off-k1-close
+14.3|Leaf.KnotView off
+15|Leaf.GoKnot 2
+15.5|Leaf.GoKnot where
+18|SHOT off-k2-play
+18.3|Leaf.KnotView 2
+20.5|SHOT off-k2-view2m
+20.8|Leaf.KnotView 2 40 50
+23|SHOT off-k2-close
+23.3|Leaf.KnotView off
+24|Leaf.GoKnot 3
+24.5|Leaf.GoKnot where
+27|SHOT off-k3-play
+27.3|Leaf.KnotView 3
+29.5|SHOT off-k3-view2m
+29.8|Leaf.KnotView 3 40 50
+32|SHOT off-k3-close
+32.3|Leaf.KnotView off
+33|Leaf.GoKnot 14
+33.5|Leaf.GoKnot where
+36|SHOT off-k14-play
+36.3|Leaf.KnotView 14
+38.5|SHOT off-k14-view2m
+38.8|Leaf.KnotView 14 40 50
+41|SHOT off-k14-close
+41.3|Leaf.KnotView off
+42|Leaf.GoKnot 19
+42.5|Leaf.GoKnot where
+45|SHOT off-k19-play
+45.3|Leaf.KnotView 19
+47.5|SHOT off-k19-view2m
+47.8|Leaf.KnotView 19 40 50
+50|SHOT off-k19-close
+50.3|Leaf.KnotView off
+51|Leaf.KnotDents 1
+52|Leaf.GoKnot 1
+52.5|Leaf.GoKnot where
+55|SHOT on-k1-play
+55.3|Leaf.KnotView 1
+57.5|SHOT on-k1-view2m
+57.8|Leaf.KnotView 1 40 50
+60|SHOT on-k1-close
+60.3|Leaf.KnotView off
+61|Leaf.GoKnot 2
+61.5|Leaf.GoKnot where
+64|SHOT on-k2-play
+64.3|Leaf.KnotView 2
+66.5|SHOT on-k2-view2m
+66.8|Leaf.KnotView 2 40 50
+69|SHOT on-k2-close
+69.3|Leaf.KnotView off
+70|Leaf.GoKnot 3
+70.5|Leaf.GoKnot where
+73|SHOT on-k3-play
+73.3|Leaf.KnotView 3
+75.5|SHOT on-k3-view2m
+75.8|Leaf.KnotView 3 40 50
+78|SHOT on-k3-close
+78.3|Leaf.KnotView off
+79|Leaf.GoKnot 14
+79.5|Leaf.GoKnot where
+82|SHOT on-k14-play
+82.3|Leaf.KnotView 14
+84.5|SHOT on-k14-view2m
+84.8|Leaf.KnotView 14 40 50
+87|SHOT on-k14-close
+87.3|Leaf.KnotView off
+88|Leaf.GoKnot 19
+88.5|Leaf.GoKnot where
+91|SHOT on-k19-play
+91.3|Leaf.KnotView 19
+93.5|SHOT on-k19-view2m
+93.8|Leaf.KnotView 19 40 50
+96|SHOT on-k19-close
+96.3|Leaf.KnotView off
+97|Leaf.QuitAfter 2
