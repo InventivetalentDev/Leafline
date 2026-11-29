@@ -476,6 +476,23 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			int32 First = 0;
 			while (First < NS - 1 && Field.BranchDistance(B.Parent, B.Samples[First]) < 0.0) ++First;
 			const double S0 = B.SampleDist[First];
+			// N2c (bPuffballOutOnBranch): out along the branch, past the junction's skirt, not in the crotch.
+			const bool bOut = Tuning.bPuffballOutOnBranch;
+			double OutLo = S0, OutHi = S0;
+			if (bOut)
+			{
+				double SkirtEnd = S0;
+				if (B.FilletK > 0.f && B.FilletOuter > 0.f)
+				{
+					int32 k = First;
+					while (k < NS - 1 && FVector::Dist(B.Samples[k], B.FilletCenter) < B.FilletOuter) ++k;
+					SkirtEnd = FMath::Max(S0, (double)B.SampleDist[k]);
+				}
+				OutLo = SkirtEnd + FMath::Max(Tuning.PuffballOutBeyondSkirt, 0.f);
+				// The along-branch fallback (Reach < 0) keeps its reach to the branch's end, past the skirt all the same.
+				OutHi = Reach < 0.0 ? (double)B.Length() - 20.0 : FMath::Min(S0 + (double)FMath::Max(Tuning.PuffballOutReach, 0.f), (double)B.Length() - 20.0);
+				if (OutHi <= OutLo) { ++Thin; continue; }
+			}
 			FSpot BestSpot{};
 			bool bBest = false;
 			for (int32 Attempt = 0; Attempt < Attempts; ++Attempt)
@@ -484,7 +501,8 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				const float Look = R.FRand();
 				const double MinOff = Tuning.PuffballClear + Dia;
 				const double Hi = Reach < 0.0 ? B.Length() - 20.0 - S0 : Reach;
-				const double S = S0 + R.FRandRange(MinOff, FMath::Max(Hi, MinOff + 1.0));
+				const double S = bOut ? FMath::Max((double)R.FRandRange((float)OutLo, (float)OutHi), S0 + MinOff)
+					: S0 + R.FRandRange(MinOff, FMath::Max(Hi, MinOff + 1.0));
 				++Tried;
 				if (S >= B.Length() - 20.0) { ++Thin; continue; }
 				int32 Seg = 0;
@@ -558,7 +576,9 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				}
 				// N2c: every try on this branch is weighed; the best seen (sunlit first among equals) is kept.
 				float Weighted = 0.f;
-				Sp.Seen = SeenFrom(Eyes, Q + PuffAxis(N) * (Dia * 0.6f), nullptr, &Weighted);
+				TArray<int32> Near;
+				LeavesNear(b, Q, Near);
+				Sp.Seen = SeenFrom(Eyes, Q + PuffAxis(N) * (Dia * 0.6f), nullptr, &Weighted, &Near);
 				Sp.Score = Weighted * (Sp.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f)) + (Sp.bLit ? 0.01f : 0.f);
 				++SightTested;
 				if (!bBest || Sp.Score > BestSpot.Score) BestSpot = Sp;
@@ -664,7 +684,9 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			const FPuffball& P = Puffballs[i];
 			if (P.TrailDist < 0.f || P.TrailDist > NearTrail) continue;
 			float W = 0.f;
-			SeenFrom(Eyes, P.Pos + PuffAxis(P.Normal) * (P.Diameter * 0.6f), nullptr, &W);
+			TArray<int32> Near;
+			LeavesNear(P.Bough, P.Pos, Near);
+			SeenFrom(Eyes, P.Pos + PuffAxis(P.Normal) * (P.Diameter * 0.6f), nullptr, &W, &Near);
 			W *= P.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f);
 			if (NearIdx == INDEX_NONE || W < NearScore) { NearIdx = i; NearScore = W; }
 		}
@@ -714,10 +736,12 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 		UE_LOG(LogLeafline, Log, TEXT("Puffballs: sight test: %d spots weighed against %d trail eyes in %.1f ms%s"), SightTested, Eyes.Num(),
 			(FPlatformTime::Seconds() - SightT0) * 1000.0, bAnySeen || Puffballs.Num() == Before ? TEXT("") : TEXT("; no spot in sight of the trail, the best by visible length taken"));
 	}
-	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, within %.0f m of the branch base: %d spots on %d branches: %s"),
+	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, %s: %d spots on %d branches: %s"),
 		Day, Puffballs.Num() - Before, bLate ? TEXT(" near today's first line") : TEXT(""), Count, (UsedLo - GroundZ) / 100.0, (UsedHi - GroundZ) / 100.0,
 		UsedLo != BandLo ? *FString::Printf(TEXT(" (widened from %.0f to %.0f)"), (BandLo - GroundZ) / 100.0, (BandHi - GroundZ) / 100.0) : TEXT(""),
-		UsedReach / 100.0, Spots.Num(), Branches, Puffballs.Num() > Before ? *List : TEXT("none"));
+		Tuning.bPuffballOutOnBranch ? *FString::Printf(TEXT("from %.1f m past the junction's skirt to %.0f m out along the branch"), Tuning.PuffballOutBeyondSkirt / 100.0, Tuning.PuffballOutReach / 100.0)
+			: *FString::Printf(TEXT("within %.0f m of the branch base"), UsedReach / 100.0),
+		Spots.Num(), Branches, Puffballs.Num() > Before ? *List : TEXT("none"));
 	if (Puffballs.Num() < Goal)
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Puffballs: %d spots tried: %d short or thin, %d steep, %d no projection, %d outside the band, %d slid elsewhere, %d not on the upper side, %d near a branch, %d near a leaf, %d on a trail, %d far from the trail"),
@@ -1424,7 +1448,65 @@ void ABirdSystem::UpdateSpores(float Dt)
 	}
 }
 
-float ABirdSystem::SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest, float* OutWeighted) const
+bool ABirdSystem::LineSees(const FVector& E, const FVector& P, const TArray<int32>* NearLeaves) const
+{
+	if (!Tree || !Tree->GetField().IsValid()) return false;
+	const FTreeField& Field = Tree->GetField();
+	double Hit = 1.0;
+	if (Field.March(E, P, -FMath::Max(Tuning.PuffSightTwig, 0.f), Hit)) return false;
+	// The last 1.5 m counts any wood (+2 cm): a line that grazes the puffball's own branch top does not see it.
+	const FVector Dir = (P - E).GetSafeNormal();
+	const double Last = FMath::Min(150.0, FVector::Dist(E, P) - 1.0);
+	if (Last > 5.0 && Field.March(P - Dir * Last, P - Dir * 4.0, 2.0, Hit)) return false;
+	// Leaves are not in the field: the blades growing round the puffball are tested one by one.
+	if (NearLeaves)
+	{
+		const FLeafSet& Leaves = Tree->GetLeaves();
+		for (int32 li : *NearLeaves)
+		{
+			const FTreeLeaf& L = Leaves.Get(li);
+			if (L.Remaining <= 0.05f) continue;
+			const double D0 = FVector::DotProduct(E - L.Origin, L.Normal), D1 = FVector::DotProduct(P - L.Origin, L.Normal);
+			if (D0 * D1 > 0.0) continue;
+			const double T = D0 / (D0 - D1);
+			const FVector X = FMath::Lerp(E, P, T) - L.Origin;
+			const float Along = (float)FVector::DotProduct(X, L.Dir);
+			if (Along < 0.f || Along > L.Length) continue;
+			if (FMath::Abs((float)FVector::DotProduct(X, L.Side)) <= L.HalfWidthAt(Along)) return false;
+		}
+	}
+	return true;
+}
+
+void ABirdSystem::LeavesNear(int32 Branch, const FVector& Q, TArray<int32>& Out) const
+{
+	Out.Reset();
+	if (!Tree) return;
+	const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+	const FLeafSet& Leaves = Tree->GetLeaves();
+	auto AddFrom = [&](int32 b)
+	{
+		if (const TArray<int32>* On = Leaves.LeavesOnBranch(b))
+		{
+			for (int32 li : *On)
+			{
+				if (FVector::DistSquared(Leaves.Get(li).Origin, Q) < FMath::Square(400.0)) Out.Add(li);
+			}
+		}
+	};
+	AddFrom(Branch);
+	for (int32 o = 0; o < Br.Num(); ++o)
+	{
+		if (Br[o].Parent != Branch || !Br[o].Bounds.IsValid || Br[o].Bounds.ComputeSquaredDistanceToPoint(Q) > FMath::Square(400.0)) continue;
+		AddFrom(o);
+		for (int32 g = 0; g < Br.Num(); ++g)
+		{
+			if (Br[g].Parent == o && Br[g].Bounds.IsValid && Br[g].Bounds.ComputeSquaredDistanceToPoint(Q) < FMath::Square(400.0)) AddFrom(g);
+		}
+	}
+}
+
+float ABirdSystem::SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest, float* OutWeighted, const TArray<int32>* NearLeaves) const
 {
 	double Weighted = 0.0;
 	const double Far = FMath::Max((double)Tuning.PuffSightFar, 1.0);
@@ -1438,12 +1520,7 @@ float ABirdSystem::SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float
 	{
 		const double D2 = FVector::DistSquared(E, P);
 		if (D2 > Range2) continue;
-		double Hit = 1.0;
-		if (Field.March(E, P, Twig, Hit)) continue;
-		// The last 1.5 m counts any wood (+2 cm): a line that grazes the puffball's own branch top does not see it.
-		const FVector Dir = (P - E).GetSafeNormal();
-		const double Last = FMath::Min(150.0, FMath::Sqrt(D2) - 1.0);
-		if (Last > 5.0 && Field.March(P - Dir * Last, P - Dir * 4.0, 2.0, Hit)) continue;
+		if (!LineSees(E, P, NearLeaves)) continue;
 		++Seen;
 		// Close by counts a tenth, ramping to full at PuffSightFar.
 		Weighted += FMath::Clamp((FMath::Sqrt(D2) - 500.0) / FMath::Max(Far - 500.0, 1.0), 0.1, 1.0);

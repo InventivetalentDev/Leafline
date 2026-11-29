@@ -219,6 +219,13 @@ struct FBirdTuning
 	/** The choice weighs each metre of trail that sees a spot by its distance: full from PuffSightFar, a quarter close by
 	 *  (so one that reads from along the trail beats one seen only from beside it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightFar = 1200.f;
+	/** N2c second pass (the overseer, 29 Nov: tucked into the crotch where the branch leaves the trunk, wood surrounds
+	 *  them). Leaf.Tune bird bPuffballOutOnBranch: the spot lies on the branch top from PuffballOutBeyondSkirt past the end
+	 *  of the junction's skirt (the fillet zone, FilletOuter round FilletCenter; where there is none, past the parent's
+	 *  wood) to PuffballOutReach out along the branch, in place of PuffballBaseReach from the base. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballOutOnBranch = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffballOutBeyondSkirt = 150.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffballOutReach = 800.f;
 	/** Leaf.Tune bird bPuffballSunSide: on the sunward flank of the branch top (tilted PuffSunTilt degrees toward the noon
 	 *  sun), and among equally seen spots one with a clear line to the sun first (a shaded one counts PuffShadeWeight). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballSunSide = true;
@@ -487,7 +494,13 @@ public:
 	/** N2c, Leaf.PuffBreath: puffball Index breathes now (display). */
 	void DebugBreathNow(int32 Index);
 	/** N2c: the metres of the given trail points (within PuffSightRange, PuffSightStep apart) that see point P. */
-	float SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest = nullptr, float* OutWeighted = nullptr) const;
+	float SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest = nullptr, float* OutWeighted = nullptr, const TArray<int32>* NearLeaves = nullptr) const;
+	/** N2c: the straight line from Eye sees P (wood thinner than PuffSightTwig does not hide it, the last 1.5 m any wood
+	 *  does, and none of NearLeaves' blades crosses it). */
+	bool LineSees(const FVector& Eye, const FVector& P, const TArray<int32>* NearLeaves) const;
+	/** N2c: the leaves on Branch and its twigs within 4 m of Q (the ones that can hide a puffball on it). */
+	void LeavesNear(int32 Branch, const FVector& Q, TArray<int32>& Out) const;
+	int32 GetPuffballBough(int32 Index) const { return Puffballs.IsValidIndex(Index) ? Puffballs[Index].Bough : INDEX_NONE; }
 	/** Leaf.Puffballs: today's puffballs, where, and how far from the controlled ant. */
 	void LogPuffballs() const;
 	/** O3: the pointer and the wind panel's "Puffball 14 m" show: the switch, the bird out today (not gone, swoops left)
