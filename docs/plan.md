@@ -196,7 +196,7 @@ From `docs/playtest-notes.md`; each feel change has an off switch for the owner'
 - [x] Controls: the stick is a screen direction everywhere with a camera snapshot (owner's design, 13 Nov afternoon); input view F3 / `Leaf.InputViz`; control trace in the log. Explainer page for the owner: https://claude.ai/artifact/GiZG9aHE4z9zALjSjgUvSB. Package and zip from 8563559 (13 Nov 14:40, 463.6 MB); packaged smoke test: input view, two days, no fatal lines.
 - [x] Controls follow-ups (owner): twig snap off by default, the stick read against the branch's on-screen direction, one lap a second; package and zip from 4f356c2 (13 Nov 15:37); packaged smoke test passed.
 - [x] Owner on the new controls (13 Nov, 15:37 package): "that feels pretty good now".
-- [ ] Still open: PS5 audio check (needs the owner's pad). Aiming stays as it is (owner).
+- [x] PS5 audio check: done by the owner, fine (29 Nov). Aiming stays as it is (owner).
 
 ## M5d: Look pass (Fri evening; brief `docs/briefs/look-pass.md`; owner's verdict from a package)
 
@@ -308,9 +308,11 @@ Agents in herdr tab `sat`; the main session merges, builds materials and imports
 
 ## After the MegaJam (to 1 Dec)
 
-- [x] A proper app icon (`Build/Windows/Application.ico` in the project, baked into the exe at packaging), e.g. from the key art; and a friendlier exe or launcher name than `AntTreeGame.exe` (renaming the project is risky; the zip already unpacks to `Leafline/`). Owner, 15 Nov. Done 28 Nov: icon from the copper-lead cover (`Tools/make_app_icon.py`, tracked under `Build/`); window title "Leafline" without the Development suffix; the zip names the launcher `Leafline.exe` (`Tools/zip_build.py`); exe version info CompanyName/copyright set (was "Epic Games, Inc." and the engine's placeholder). Checked in a test package: icon on both exes in Explorer, in the title bar and the firewall prompt; title "Leafline"; `Leafline/Leafline.exe` from the unzipped zip starts the game.
+- [x] A proper app icon (`Build/Windows/Application.ico` in the project, baked into the exe at packaging), e.g. from the key art; and a friendlier exe or launcher name than `AntTreeGame.exe` (renaming the project is risky; the zip already unpacks to `Leafline/`). Owner, 15 Nov. Done 28 Nov: icon from the copper-lead cover (`Tools/make_app_icon.py`, tracked under `Build/`); window title "Leafline" without the Development suffix; the zip names the launcher `Leafline.exe` (`Tools/zip_build.py`); exe version info CompanyName/copyright set (was "Epic Games, Inc." and the engine's placeholder). Owner, 29 Nov: the publisher text "inventivetalent" / "Copyright 2026 inventivetalent" is fine as it is. Checked in a test package: icon on both exes in Explorer, in the title bar and the firewall prompt; title "Leafline"; `Leafline/Leafline.exe` from the unzipped zip starts the game.
 
 Pick from `design.md`, "Out of the MegaJam build", after seeing what players say. Likely order: taking over returning ants, the visible fungus garden and skill tree, several trees. The bird already shipped in the MegaJam build.
+
+- [x] Owner answers, 29 Nov: the bird's alarm call (`bird_alarm`) is fine, current take kept; the exe publisher text is fine; the PS5 pad check is done and fine.
 
 ## After the jam
 

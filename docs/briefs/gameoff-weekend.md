@@ -120,7 +120,7 @@ iCeeker: "forced along ways the player doesn't want; controls feel terrible at t
 - [ ] **Docs**: `design.md`, `tech.md` (command table), `ui-text.md`, `economy.md`, `plan.md` (a new "M8: Game Off" section with these packages as tick boxes), `devlog.md` (entries for 27 to 30 Nov), `playtest-notes.md` (tick each v2 item with what was done).
 - [ ] **Game Off page**: update `docs/ship/itch-gameoff.md` and `.html` for the new features; screenshots with `Tools/itch_shots.sh` from the final package; `README.md`.
 - [ ] **Video**: a new cut from the final build only if the shift-to-any-ant and vignette features made it; the MegaJam video stays as it is on the MegaJam page.
-- [ ] **PS5 pad audio check** stays with the owner (`au.DisableDeviceSwap=1`, untested).
+- [x] **PS5 pad audio check**: done by the owner, fine (29 Nov).
 - [ ] **Final package** Mon 30 Nov with `Tools/release_build.sh` (all checks), a twenty-day unattended run twice, a fresh-save play to the end card by the owner. Tag `gameoff-submission`. Zip named for Game Off; the MegaJam zip is not overwritten. The owner submits.
 
 ## For the owner to decide (not started without a yes)
