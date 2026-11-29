@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "UI/Skin.h"
+#include "UI/KnotSight.h"
 #include "LeaflineHUD.generated.h"
 
 class AAntPawn;
@@ -178,6 +179,9 @@ private:
 	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
 	 *  nothing drawn. */
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
+	/** F6 (FDayTuning::bKnotFirstSight): "A knot in the bark. ...", once per save, the first time a knot has been clearly on
+	 *  screen for a second in calm weather (hint queue, in reach). Sight: this frame's on-screen test (LeafKnotSight). */
+	bool DrawKnotFirstSight(const AAntPawn* Ant, const ADayDirector* D, const LeafKnotSight::FResult& Sight, float Scale, bool bBlocked);
 	/** W1 follow-up (FCleanCutTuning::bPrizeCarryPrompts): "Grip! {Grip}", top centre, the hint queue's first danger line,
 	 *  while a gust warning or gust is on and the controlled prize carrier walks or rides on red bark. Every gust; the first
 	 *  showing of each gust is logged. True: drawn. */

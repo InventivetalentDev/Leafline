@@ -114,6 +114,9 @@ public:
 	/** W1: the prize hint (the first time a cut passes the mark), once per save. */
 	bool HasSeenPrizeHint() const;
 	void MarkPrizeHintSeen();
+	/** F6: a knot met on screen (the first-sight hint or a gust knot hint shown), once per save; Why goes in the log. */
+	bool HasSeenKnotSight() const;
+	void MarkKnotSightSeen(const TCHAR* Why);
 
 	/** Call after configuring a spawned ant. Captures its original tuning once; repeat calls never stack. */
 	void ApplyUpgradesToAnt(AAntPawn* Ant);

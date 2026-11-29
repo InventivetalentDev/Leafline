@@ -650,6 +650,28 @@ namespace
 	bool GBirdHintDue[3] = { false, false, false };
 	float GBirdHintDueAt[3] = { 0.f, 0.f, 0.f };
 	bool GKnotHintDue = false;
+	/** F6 (FDayTuning::bKnotFirstSight): the gust knot hint offers itself only while a knot is in view; the last real time
+	 *  one was, and the last state logged (so each change is logged once). */
+	float GKnotHintInViewAt = -100.f;
+	int32 GKnotHintViewLogged = -2; // -2 nothing yet, -1 none in view, else the knot
+	FString GKnotHintWhyLogged;
+	float GKnotHintWhyAt = -100.f;
+	int32 GKnotHintKnot = INDEX_NONE;
+	/** F6, the first-sight hint: seconds a knot has been in view (calm, no dive, the ant outside knots), the last real time
+	 *  one was, the frame clock, whether the hint is due, and the knot that made it due. */
+	float GSightHeld = 0.f;
+	float GSightInViewAt = -100.f;
+	float GSightClock = -1.f;
+	bool GSightDue = false;
+	int32 GSightKnot = INDEX_NONE;
+	double GSightCm = -1.0;
+	bool GSightOver = false;
+	/** F6: the on-screen test, run ten times a second (it marches the field), and when it last ran (real seconds). */
+	LeafKnotSight::FResult GSightCache;
+	float GSightCacheAt = -100.f;
+	/** F6 without the queue: shown until this real time. */
+	float GSightUntil = -1.f;
+	const TCHAR* const SightId = TEXT("knot-sight");
 
 	/** The bird's hint text (a: it is out, b: how to answer a dive, c: where it watches). */
 	FString BirdHintText(int32 Kind, const ABirdSystem* Bird)
@@ -876,17 +898,86 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
 	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
+	const bool bGustOn = bWarn || (Wind && Wind->IsGustActive());
 	// Overseer, 28 Nov: "Gust coming" during the warning, "Gust" once it is on (the hint stays due through the gust and
 	// runs its 9 s, so it can last into the easing).
 	const TCHAR* KnotText = bWarn ? LeafKnotWords::HintWarn
 		: LeafKnotWords::HintGust;
 	// Round 2 (bLeanPanels): the ant is already in the knot (sampled with the panel's exposure): nothing to say. It stays due.
 	const bool bInKnot = D && D->Tuning.bLeanPanels && bKnotShown;
+	// F6: the on-screen test (a knot near the ant, in view, facing the camera, no wood between), run ten times a second
+	// and only while one of the two hints could use it: the first sight not yet met, or in a warning or gust while the
+	// session's gust knot hint has not shown.
+	const bool bSight = D && D->Tuning.bKnotFirstSight;
+	ULeaflineGameInstance* SightGI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	LeafKnotSight::FResult Sight;
+	const bool bSightWanted = bSight && Ant && ((SightGI && !SightGI->HasSeenKnotSight()) || (bGustOn && !GKnotHintShown));
+	if (bSightWanted)
+	{
+		const UAntMovementComponent* SM = Ant->GetAntMovement();
+		if (SM && (Now - GSightCacheAt >= 0.1f || Now < GSightCacheAt))
+		{
+			GSightCache = LeafKnotSight::Find(ATreeActor::Get(this), GetOwningPlayerController(), SM->GetSurfacePosition(),
+				D->Tuning.KnotSightRange, D->Tuning.KnotSightFacing);
+			GSightCacheAt = Now;
+		}
+		Sight = GSightCache;
+	}
+	if (bSight && DrawKnotFirstSight(Ant, D, Sight, Scale, bBlocked)) return true;
+	// F6: with the first-sight switch the gust knot hint is due through the warning and the gust whenever a knot is in view
+	// (not only as the warning starts, and not for a knot merely within 8 m). Each change of what is in view is logged.
+	auto NoteGustView = [&]()
+	{
+		if (!bGustOn || GKnotHintShown)
+		{
+			GKnotHintViewLogged = -2;
+			return;
+		}
+		const int32 InView = Sight.Knot;
+		if (InView != INDEX_NONE)
+		{
+			GKnotHintInViewAt = Now;
+			GKnotHintKnot = InView;
+		}
+		const FString Why = InView == INDEX_NONE ? LeafKnotSight::Describe(Sight) : FString();
+		const bool bChanged = InView != GKnotHintViewLogged || (InView == INDEX_NONE && Why != GKnotHintWhyLogged && Now - GKnotHintWhyAt > 2.f);
+		if (!bChanged) return;
+		GKnotHintViewLogged = InView;
+		GKnotHintWhyLogged = Why;
+		GKnotHintWhyAt = Now;
+		if (InView != INDEX_NONE)
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint (%s): %s, in view"), bWarn ? TEXT("gust warning") : TEXT("gust"), *LeafKnotSight::Describe(Sight));
+		}
+		else
+		{
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint (%s): %s"), bWarn ? TEXT("gust warning") : TEXT("gust"), *Why);
+		}
+	};
+	// Shown: the session flag, and with F6 the first sight met too.
+	auto MarkKnotHintShown = [&]()
+	{
+		if (GKnotHintShown) return;
+		GKnotHintShown = true;
+		if (bSight && SightGI && !SightGI->HasSeenKnotSight())
+			SightGI->MarkKnotSightSeen(*FString::Printf(TEXT("the gust knot hint showed with knot %d in view"), GKnotHintKnot));
+	};
 	if (D && D->Tuning.bHintQueue)
 	{
 		// The queue: due as a warning starts with a knot within 8 m (whatever else shows), danger, while the warning or the
-		// gust lasts; marked shown when it shows, so a missed one comes at a later warning.
-		if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !GKnotHintDue)
+		// gust lasts; marked shown when it shows, so a missed one comes at a later warning. F6: due whenever a knot is in
+		// view during the warning or the gust, and offered only while one is (0.5 s of grace for a flicker).
+		if (bSight)
+		{
+			NoteGustView();
+			if (bGustOn && !GKnotHintShown && !GKnotHintDue && Sight.Knot != INDEX_NONE)
+			{
+				GKnotHintDue = true;
+				UE_LOG(LogLeafline, Log, TEXT("Knot hint due: %s with knot %d in view, %.1f m from the ant"), bWarn ? TEXT("a gust warning") : TEXT("a gust"),
+					Sight.Knot, Sight.DistCm / 100.0);
+			}
+		}
+		else if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !GKnotHintDue)
 		{
 			const ATreeActor* Tree = ATreeActor::Get(this);
 			const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
@@ -901,16 +992,18 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 		bKnotHintWarnSeen = bWarn;
 		if (!GKnotHintDue) return false;
 		// Due while the warning or the gust lasts; once on screen it runs its 9 s, as before.
-		if ((!(bWarn || (Wind && Wind->IsGustActive())) && !LeafHintQueue::HasShown(TEXT("knot"))) || LeafHintQueue::IsDone(TEXT("knot")))
+		if ((!bGustOn && !LeafHintQueue::HasShown(TEXT("knot"))) || LeafHintQueue::IsDone(TEXT("knot")))
 		{
 			GKnotHintDue = false;
 			if (!LeafHintQueue::HasShown(TEXT("knot"))) UE_LOG(LogLeafline, Log, TEXT("Queue: knot dropped unshown (the gust is over)"));
 			return false;
 		}
+		// F6: before it has shown, offered only while a knot is in view.
+		if (bSight && !LeafHintQueue::HasShown(TEXT("knot")) && Now - GKnotHintInViewAt > 0.5f) return false;
 		if (bInKnot || !LeafHintQueue::Offer(TEXT("knot"), LeafHintQueue::EKind::Danger, 9.f)) return false;
 		if (!GKnotHintShown)
 		{
-			GKnotHintShown = true;
+			MarkKnotHintShown();
 			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown"));
 		}
 		LeafHudLog::Note(TEXT("knot"), KnotText);
@@ -918,18 +1011,20 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 		return true;
 	}
-	// Only as a warning starts (not part-way through one), and not while a goal or the bird's hint has the spot.
-	if (bWarn && !bKnotHintWarnSeen && !GKnotHintShown && !bBlocked)
+	// Only as a warning starts (not part-way through one), and not while a goal or the bird's hint has the spot. F6: at any
+	// moment of the warning, with a knot in view.
+	if (bSight) NoteGustView();
+	if (bWarn && (bSight || !bKnotHintWarnSeen) && !GKnotHintShown && !bBlocked)
 	{
 		const ATreeActor* Tree = ATreeActor::Get(this);
 		const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
-		double Dist = -1.0;
-		const int32 Knot = Tree && M ? Tree->FindNearestKnot(M->GetSurfacePosition(), 800.0, &Dist) : INDEX_NONE;
+		double Dist = Sight.DistCm;
+		const int32 Knot = bSight ? Sight.Knot : Tree && M ? Tree->FindNearestKnot(M->GetSurfacePosition(), 800.0, &Dist) : INDEX_NONE;
 		if (Knot != INDEX_NONE)
 		{
-			GKnotHintShown = true;
+			MarkKnotHintShown();
 			KnotHintUntil = Now + 9.f;
-			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown: a gust warning with knot %d %.1f m from the ant"), Knot, Dist / 100.0);
+			UE_LOG(LogLeafline, Log, TEXT("Knot hint shown: a gust warning with knot %d %.1f m from the ant%s"), Knot, Dist / 100.0, bSight ? TEXT(", in view") : TEXT(""));
 		}
 	}
 	bKnotHintWarnSeen = bWarn;
@@ -938,6 +1033,89 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	DrawTextPanel(KnotText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 		SecondaryText(Scale), Scale, 0.75f, 700.f);
 	return true;
+}
+
+bool ALeaflineHUD::DrawKnotFirstSight(const AAntPawn* Ant, const ADayDirector* D, const LeafKnotSight::FResult& Sight, float Scale, bool bBlocked)
+{
+	ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
+	if (!GI || !D || !Ant) return false;
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	const float Dt = GSightClock < 0.f ? 0.f : FMath::Clamp(Now - GSightClock, 0.f, 0.1f);
+	GSightClock = Now;
+	const bool bQueue = D->Tuning.bHintQueue;
+	const AWindSystem* Wind = D->GetWind();
+	const ABirdSystem* Bird = ABirdSystem::Get(this);
+	// Calm weather only: never in a gust warning, a gust (or its easing), or a bird dive.
+	const bool bCalm = !Wind || Wind->GetPhase() == EWindPhase::Calm;
+	const bool bDive = Bird && Bird->IsDiving();
+	const TCHAR* Text = LeafKnotWords::FirstSight;
+	auto Draw = [&]()
+	{
+		LeafHudLog::Note(SightId, Text);
+		DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+		return true;
+	};
+	// On screen already: it runs its time (also if the knot leaves the view or the ant steps into it), unless the weather
+	// turns or the bird dives.
+	// Interrupted (by a danger or warning hint, a worker's banner, the weather or a dive), it ends for good: the moment
+	// with the knot has passed.
+	const bool bOnScreen = !GSightOver && (bQueue ? LeafHintQueue::HasShown(SightId) && !LeafHintQueue::IsDone(SightId) : Now < GSightUntil);
+	if (bOnScreen && GI->HasSeenKnotSight())
+	{
+		const bool bGoOn = bCalm && !bDive && (bQueue ? LeafHintQueue::Offer(SightId, LeafHintQueue::EKind::Reach, 9.f) : !bBlocked);
+		if (!bGoOn)
+		{
+			GSightOver = true;
+			GSightUntil = -1.f;
+			UE_LOG(LogLeafline, Log, TEXT("Knot first sight: the hint ends early (%s)"), bDive ? TEXT("a bird dive") : !bCalm ? TEXT("a gust warning")
+				: TEXT("another hint or a banner took the spot"));
+			return false;
+		}
+		return Draw();
+	}
+	if (GI->HasSeenKnotSight()) return false;
+	const bool bInView = Sight.Knot != INDEX_NONE;
+	// Not while the weather is up or the bird dives, nor started while the ant stands in a knot (the panel says it).
+	if (!bCalm || bDive || bKnotShown)
+	{
+		if (GSightDue) UE_LOG(LogLeafline, Log, TEXT("Knot first sight: dropped unshown (%s)"), bDive ? TEXT("a bird dive") : bKnotShown ? TEXT("the ant stands in a knot") : TEXT("a gust warning"));
+		GSightDue = false;
+		GSightHeld = 0.f;
+		return false;
+	}
+	if (bInView)
+	{
+		GSightHeld += Dt;
+		GSightInViewAt = Now;
+		GSightKnot = Sight.Knot;
+		GSightCm = Sight.DistCm;
+	}
+	else if (Now - GSightInViewAt > 0.25f && !GSightDue)
+	{
+		if (GSightHeld >= 0.3f) UE_LOG(LogLeafline, Log, TEXT("Knot first sight: knot %d left the view after %.1f s (%s)"), GSightKnot, GSightHeld, *LeafKnotSight::Describe(Sight));
+		GSightHeld = 0.f;
+	}
+	if (!GSightDue && GSightHeld >= D->Tuning.KnotSightHold)
+	{
+		GSightDue = true;
+		UE_LOG(LogLeafline, Log, TEXT("Knot first sight: knot %d, %.1f m, in view %.1f s"), GSightKnot, GSightCm / 100.0, GSightHeld);
+	}
+	// Due until shown, while a knot stays in view (1.5 s of grace: the queue may wait its gap after another hint).
+	if (GSightDue && !bInView && Now - GSightInViewAt > 1.5f)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Knot first sight: dropped unshown (%s)"), *LeafKnotSight::Describe(Sight));
+		GSightDue = false;
+		GSightHeld = 0.f;
+		return false;
+	}
+	if (!GSightDue) return false;
+	if (bQueue ? !LeafHintQueue::Offer(SightId, LeafHintQueue::EKind::Reach, 9.f) : bBlocked) return false;
+	GSightDue = false;
+	GSightOver = false;
+	if (!bQueue) GSightUntil = Now + 9.f;
+	GI->MarkKnotSightSeen(*FString::Printf(TEXT("the first-sight hint showed (knot %d, %.1f m)"), GSightKnot, GSightCm / 100.0));
+	UE_LOG(LogLeafline, Log, TEXT("Knot first sight: hint shown (knot %d, %.1f m from the ant)"), GSightKnot, GSightCm / 100.0);
+	return Draw();
 }
 
 void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)

@@ -6,6 +6,9 @@
 #include "Ant/AntCamera.h"
 #include "Game/LeaflinePlayerController.h"
 #include "World/WindSystem.h"
+#include "World/DayDirector.h"
+#include "UI/KnotSight.h"
+#include "Game/LeaflineGameInstance.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -206,6 +209,74 @@ namespace
 			Index, FVector::Dist(CamPos, K.Center), Back, Out, Fov);
 	}
 
+	/** Leaf.KnotSight [behind <n|trunk|any> [below cm]]: F6 tests. No argument: the on-screen test now. behind <n>: the ant on the far side of
+	 *  knot n's branch, at its height, facing along the branch. */
+	void KnotSightCmd(UWorld* World, const TArray<FString>& Args)
+	{
+		ALeaflinePlayerController* PC = World ? Cast<ALeaflinePlayerController>(World->GetFirstPlayerController()) : nullptr;
+		AAntPawn* Ant = PC ? PC->GetAnt() : nullptr;
+		ATreeActor* Tree = ATreeActor::Get(World);
+		const ADayDirector* D = ADayDirector::Get(World);
+		if (!Ant || !Ant->GetAntMovement() || !Tree || !D)
+		{
+			UE_LOG(LogLeafline, Warning, TEXT("Leaf.KnotSight: needs a running day with an ant"));
+			return;
+		}
+		const TArray<FTreeKnot>& Knots = Tree->GetKnots();
+		if (Args.Num() >= 2 && Args[0].Equals(TEXT("behind"), ESearchCase::IgnoreCase))
+		{
+			// Straight through the wood from the hollow to where the field turns positive again: the far side's bark.
+			const FTreeField& F = Tree->GetField();
+			auto FarSide = [&](const FTreeKnot& K)
+			{
+				bool bInWood = false;
+				for (double T = 5.0; T < 3000.0; T += 5.0)
+				{
+					if (F.Distance(K.Center - K.Normal * T) < 0.0) bInWood = true;
+					else if (bInWood) return T;
+				}
+				return -1.0;
+			};
+			// A number, or "trunk" / "any": the lowest knot (on the trunk / anywhere) whose far side is within 5 m.
+			int32 Index = Args[1].IsNumeric() ? FCString::Atoi(*Args[1]) : INDEX_NONE;
+			if (!Args[1].IsNumeric())
+			{
+				const bool bTrunk = Args[1].Equals(TEXT("trunk"), ESearchCase::IgnoreCase);
+				const TArray<FTreeBranch>& Br = Tree->GetSkeleton().Branches;
+				for (int32 i = 0; i < Knots.Num() && Index == INDEX_NONE; ++i)
+				{
+					if (bTrunk && !(Br.IsValidIndex(Knots[i].Branch) && Br[Knots[i].Branch].Level == 0)) continue;
+					const double T = FarSide(Knots[i]);
+					if (T > 0.0 && T + 30.0 <= 500.0) Index = i;
+				}
+			}
+			if (!Knots.IsValidIndex(Index))
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.KnotSight behind: no knot %s (the tree has %d)"), *Args[1], Knots.Num());
+				return;
+			}
+			const FTreeKnot& K = Knots[Index];
+			const double Exit = FarSide(K);
+			if (Exit < 0.0)
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.KnotSight behind: no far side found for knot %d"), Index);
+				return;
+			}
+			// Optionally that far down the branch on the far side, facing up it: the knot ahead in the view, the wood between.
+			const double Below = Args.Num() > 2 ? FCString::Atod(*Args[2]) : 0.0;
+			Ant->GetAntMovement()->TeleportTo(K.Center - K.Normal * (Exit + 30.0) - K.Along * Below, K.Along);
+			if (PC->GetAntCamera()) PC->GetAntCamera()->SetTarget(Ant, false);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotSight behind: the ant on the far side of knot %d's branch, %.0f cm through the wood, %.0f cm down the branch, %.1f m from the knot"),
+				Index, Exit, Below, FVector::Dist(Ant->GetAntMovement()->GetSurfacePosition(), K.Center) / 100.0);
+			return;
+		}
+		const LeafKnotSight::FResult R = LeafKnotSight::Find(Tree, PC, Ant->GetAntMovement()->GetSurfacePosition(), D->Tuning.KnotSightRange,
+			D->Tuning.KnotSightFacing);
+		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(World->GetGameInstance());
+		UE_LOG(LogLeafline, Log, TEXT("Leaf.KnotSight: %s; first sight %s; bKnotFirstSight %s"), *LeafKnotSight::Describe(R),
+			GI && GI->HasSeenKnotSight() ? TEXT("met in this save") : TEXT("not met yet"), D->Tuning.bKnotFirstSight ? TEXT("on") : TEXT("off"));
+	}
+
 	FAutoConsoleCommandWithWorldAndArgs CmdKnots(
 		TEXT("Leaf.Knots"),
 		TEXT("Leaf.Knots [0|1]: shelter knots on today's tree (hollows in the bark where an ant's exposure is 0: no gust, no bird) on or off (FTreeParams::bKnots); placed again at once, the tree and the day unchanged; no argument toggles."),
@@ -225,4 +296,9 @@ namespace
 		TEXT("Leaf.KnotView"),
 		TEXT("Leaf.KnotView <n|near> [back cm] [out cm] [fov] | off: a fixed camera looking at knot n (near: the one nearest the ant) from back cm down its branch and out cm off the bark (default 100 and 170: about 2 m), for screenshots; off returns to the ant."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { KnotViewCmd(World, Args); }));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdKnotSight(
+		TEXT("Leaf.KnotSight"),
+		TEXT("Leaf.KnotSight [behind <n|trunk|any>]: F6 tests. No argument: log the on-screen test (FDayTuning::bKnotFirstSight) for the controlled ant and camera now, and whether the save has met a knot. behind <n> [below cm]: put the ant on the far side of knot n's branch at its height (or that far down the branch), facing up the branch (the knot hidden by the wood); trunk / any: the lowest knot on the trunk / anywhere whose far side is within 5 m."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { KnotSightCmd(World, Args); }));
 }
