@@ -1,0 +1,66 @@
+# Packaged-build check (29 Nov): the controlled ant on sunlit and shaded trunk and on the ground at the trunk's foot, at the
+# play boom (170, pitch -25) and close (boom 70, pitch -35), each off then on. Seed 517192 (sun from heading 170), calm, no bird.
+# Run with Tools/pkg_shots.sh (EXE=<package>/AntTreeGame.exe).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.NewDay 517192
+3|Leaf.Cinematic 1
+3|Leaf.Tune shadow
+3.3|Leaf.Tune cam BoomLength 170
+3.6|Leaf.Goto -1182 208 2000
+4.1|Leaf.Aim trunk -25
+4.3|Leaf.AntShadow 0
+7.3|SHOT sun-play-off
+7.5|Leaf.AntShadow 1
+8.5|SHOT sun-play-on
+8.8|Leaf.Tune cam BoomLength 70
+9.3|Leaf.Aim trunk -35
+9.5|Leaf.AntShadow 0
+12.5|SHOT sun-close-off
+12.7|Leaf.AntShadow 1
+13.7|SHOT sun-close-on
+13.9|Leaf.AntShadow info
+14.3|Leaf.Tune cam BoomLength 170
+14.6|Leaf.Goto 1182 -208 2000
+15.1|Leaf.Aim trunk -25
+15.3|Leaf.AntShadow 0
+18.3|SHOT shade-play-off
+18.5|Leaf.AntShadow 1
+19.5|SHOT shade-play-on
+19.8|Leaf.Tune cam BoomLength 70
+20.3|Leaf.Aim trunk -35
+20.5|Leaf.AntShadow 0
+23.5|SHOT shade-close-off
+23.7|Leaf.AntShadow 1
+24.7|SHOT shade-close-on
+24.9|Leaf.AntShadow info
+25.3|Leaf.Tune cam BoomLength 170
+25.6|Leaf.NestFoot 90 150 -25
+26.3|Leaf.AntShadow 0
+29.3|SHOT ground90-play-off
+29.5|Leaf.AntShadow 1
+30.5|SHOT ground90-play-on
+30.8|Leaf.Tune cam BoomLength 70
+31.3|Leaf.NestFoot 90 150 -35
+31.5|Leaf.AntShadow 0
+34.5|SHOT ground90-close-off
+34.7|Leaf.AntShadow 1
+35.7|SHOT ground90-close-on
+35.9|Leaf.AntShadow info
+36.3|Leaf.Tune cam BoomLength 170
+36.6|Leaf.NestFoot 270 150 -25
+37.3|Leaf.AntShadow 0
+40.3|SHOT ground270-play-off
+40.5|Leaf.AntShadow 1
+41.5|SHOT ground270-play-on
+41.8|Leaf.Tune cam BoomLength 70
+42.3|Leaf.NestFoot 270 150 -35
+42.5|Leaf.AntShadow 0
+45.5|SHOT ground270-close-off
+45.7|Leaf.AntShadow 1
+46.7|SHOT ground270-close-on
+46.9|Leaf.AntShadow info
+47.3|Leaf.QuitAfter 1
