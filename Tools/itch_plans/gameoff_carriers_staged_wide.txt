@@ -1,0 +1,92 @@
+# Game Off page, 01c wide (29 Nov; the scout 0.9 s off the trail, boom 330): a STAGED file of carriers coming down one glowing trunk stretch, HUD off, for the first
+# sidebar image. Staging only for this picture: bigger patches (PatchMaxLeaves 12, PatchMaxPieces 30) so no recruit
+# waits for a new trail, recruits leaving 0.3 s apart instead of 1.5 (a closer file), a pool of 10. Two lines share
+# the trunk stretch (one colour there), the scout rides 3 s up, steps off it (as the video colony shot: the trail runs diagonally), the camera low looking up the trunk;
+# a shot every half second, then the harvest view.
+0|Leaf.Bird 0
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Tune line PatchMaxLeaves 12
+0|Leaf.Tune line PatchMaxPieces 30
+0|Leaf.Tune line DepartSpacing 0.3
+0|Leaf.Pool 10
+0|Leaf.StartDay 1 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.TestLines 2 0.6 climb
+10|Leaf.LineInfo
+15|Leaf.Hold follow 3
+18.3|Leaf.AutoStrafe 0.5
+19.2|Leaf.AutoStrafe 0
+19.3|Leaf.Tune cam BoomLength 330
+19.4|Leaf.Tune cam DepthOfFieldFstop 0
+19.5|Leaf.Aim up 16
+19.8|showhud
+21.0|SHOT s21.0
+21.5|SHOT s21.5
+22.0|SHOT s22.0
+22.5|SHOT s22.5
+23.0|SHOT s23.0
+23.5|SHOT s23.5
+24.0|SHOT s24.0
+24.5|SHOT s24.5
+25.0|SHOT s25.0
+25.5|SHOT s25.5
+26.0|SHOT s26.0
+26.5|SHOT s26.5
+27.0|SHOT s27.0
+27.5|SHOT s27.5
+28.0|SHOT s28.0
+28.5|SHOT s28.5
+29.0|SHOT s29.0
+29.5|SHOT s29.5
+30.0|SHOT s30.0
+30.5|SHOT s30.5
+31.0|SHOT s31.0
+31.5|SHOT s31.5
+32.0|SHOT s32.0
+32.5|SHOT s32.5
+33.0|SHOT s33.0
+33.5|SHOT s33.5
+34.0|SHOT s34.0
+34.5|SHOT s34.5
+35.0|SHOT s35.0
+35.5|SHOT s35.5
+36.0|SHOT s36.0
+36.5|SHOT s36.5
+37.0|SHOT s37.0
+37.5|SHOT s37.5
+38.0|SHOT s38.0
+38.5|SHOT s38.5
+39.0|SHOT s39.0
+39.5|SHOT s39.5
+40.0|SHOT s40.0
+40.5|SHOT s40.5
+41.0|SHOT s41.0
+41.5|SHOT s41.5
+42.0|SHOT s42.0
+42.5|SHOT s42.5
+43.0|SHOT s43.0
+43.5|SHOT s43.5
+44.0|SHOT s44.0
+44.5|SHOT s44.5
+45.0|SHOT s45.0
+45.5|SHOT s45.5
+46.0|SHOT s46.0
+46.5|SHOT s46.5
+47.0|SHOT s47.0
+47.5|SHOT s47.5
+48.0|SHOT s48.0
+48.5|Leaf.LineInfo
+49|Leaf.Harvest
+52|SHOT h52
+53|SHOT h53
+54|SHOT h54
+55|SHOT h55
+56|SHOT h56
+57|SHOT h57
+58|SHOT h58
+59|Leaf.QuitAfter 1
