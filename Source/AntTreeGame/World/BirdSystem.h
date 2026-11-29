@@ -210,7 +210,7 @@ struct FBirdTuning
 	/** N2c, puffballs you can see (the overseer, 29 Nov). Leaf.Tune bird bPuffballInSight: a spot counts by the metres of
 	 *  yesterday's or today's trail within PuffSightRange that see it in a straight line (from PuffSightEye over the trail
 	 *  bark; wood thinner than PuffSightTwig in radius does not hide it); the near-work rules stay, the best seen first. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballInSight = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballInSight = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightRange = 2500.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightTwig = 6.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightEye = 100.f;
@@ -221,12 +221,12 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightFar = 1200.f;
 	/** Leaf.Tune bird bPuffballSunSide: on the sunward flank of the branch top (tilted PuffSunTilt degrees toward the noon
 	 *  sun), and among equally seen spots one with a clear line to the sun first (a shaded one counts PuffShadeWeight). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballSunSide = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballSunSide = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSunTilt = 35.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffShadeWeight = 0.6f;
 	/** Leaf.Tune bird bPuffballBreath: every BreathPeriodMin..Max s a whole puffball lets out a few large soft pale puffs
 	 *  from its pore (BreathPuffs), rising BreathRise and drifting downwind over BreathSeconds. Display only. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreath = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreath = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathPeriodMin = 5.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathPeriodMax = 8.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathSeconds = 3.5f;
@@ -239,7 +239,7 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") FLinearColor BreathColor = FLinearColor(0.42f, 0.39f, 0.31f, 0.85f);
 	/** Leaf.Tune bird bPuffballBreathSound: a very soft "pff" (puffball_breath) at the puffball with each breath, full within
 	 *  BreathHearInner and gone by BreathHearRange (under the wind). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreathSound = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreathSound = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathVolume = 0.12f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathHearInner = 200.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathHearRange = 1200.f;
