@@ -17,6 +17,7 @@ namespace
 		bool bDone = false;
 		bool bEverShown = false;
 		bool bInterrupted = false; // put back by a Danger hint: comes back after a short gap
+		bool bFirst = false;       // ranked before the rest of its kind
 	};
 	TMap<FString, FItem> GItems;
 	FString GCurrent;
@@ -42,12 +43,13 @@ namespace
 	}
 }
 
-bool LeafHintQueue::Offer(const FString& Id, EKind Kind, float Seconds)
+bool LeafHintQueue::Offer(const FString& Id, EKind Kind, float Seconds, bool bFirst)
 {
 	const double Now = FPlatformTime::Seconds();
 	FItem& I = GItems.FindOrAdd(Id);
 	I.Kind = Kind;
 	I.Seconds = Seconds;
+	I.bFirst = bFirst;
 	if (I.bDone) return false;
 	if (I.DueSince < 0.0 || Now - I.LastOffer > 1.0) I.DueSince = Now;
 	I.LastOffer = Now;
@@ -94,14 +96,15 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 		GItems.FindChecked(GCurrent).bInterrupted = true;
 		GCurrent.Reset();
 	}
-	// The best hint due: by kind, then the longest waiting.
+	// The best hint due: by kind, then one ranked first in its kind, then the longest waiting.
 	FString Best;
 	const FItem* B = nullptr;
 	for (const TPair<FString, FItem>& P : GItems)
 	{
 		const FItem& I = P.Value;
 		if (!I.bOffered || I.bDone) continue;
-		if (!B || I.Kind < B->Kind || (I.Kind == B->Kind && I.DueSince < B->DueSince))
+		if (!B || I.Kind < B->Kind || (I.Kind == B->Kind && I.bFirst != B->bFirst && I.bFirst)
+			|| (I.Kind == B->Kind && I.bFirst == B->bFirst && I.DueSince < B->DueSince))
 		{
 			Best = P.Key;
 			B = &I;
@@ -110,7 +113,7 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 	if (B && !GCurrent.IsEmpty() && Best != GCurrent)
 	{
 		FItem& C = GItems.FindChecked(GCurrent);
-		if (B->Kind <= EKind::Warn && B->Kind < C.Kind)
+		if (B->Kind <= EKind::Warn && (B->Kind < C.Kind || (B->Kind == C.Kind && B->bFirst && !C.bFirst)))
 		{
 			UE_LOG(LogLeafline, Log, TEXT("Queue: %s waits: %s (%s) comes first"), *GCurrent, *Best, KindName(B->Kind));
 			C.bInterrupted = true;

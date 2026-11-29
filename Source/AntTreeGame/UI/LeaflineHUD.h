@@ -176,6 +176,10 @@ private:
 	/** The one-time knot hint, top centre; bBlocked (a goal or the bird's hint shows) neither starts nor draws it. False:
 	 *  nothing drawn. */
 	bool DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, float Scale, bool bBlocked);
+	/** W1 follow-up (FCleanCutTuning::bPrizeCarryPrompts): "Grip! {Grip}", top centre, the hint queue's first danger line,
+	 *  while a gust warning or gust is on and the controlled prize carrier walks or rides on red bark. Every gust; the first
+	 *  showing of each gust is logged. True: drawn. */
+	bool DrawPrizeGripHint(const AAntPawn* Ant, const ADayDirector* D, float Scale);
 	/** R1's amber hint (once per save, the first time a cut reads amber): shown until this real time, top centre. */
 	float AmberHintUntil = -1.f;
 	/** R1's tint hint: shown until then; whether this cut has been counted already (cleared when no cut is up). */
