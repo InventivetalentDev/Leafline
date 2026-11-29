@@ -36,7 +36,7 @@ namespace
 		// The side strip's rows repeated above (0..63) and below (1376..1439) the image.
 		float PatchH = 64.f;
 	};
-	const FLayout L;
+	const FLayout NestLayout;
 
 	struct FLoaded
 	{
@@ -84,8 +84,8 @@ namespace
 		FVector2D O = FVector2D::ZeroVector;
 		FMap(const FVector2D& CardMin, const FVector2D& CardMax, float ViewW)
 		{
-			S = FMath::Min((CardMax.X - CardMin.X) / L.Card.GetSize().X, ViewW / L.CenterSize.X);
-			O = 0.5f * (CardMin + CardMax) - L.Card.GetCenter() * S;
+			S = FMath::Min((CardMax.X - CardMin.X) / NestLayout.Card.GetSize().X, ViewW / NestLayout.CenterSize.X);
+			O = 0.5f * (CardMin + CardMax) - NestLayout.Card.GetCenter() * S;
 		}
 		FVector2D operator()(const FVector2D& Art) const { return O + Art * S; }
 	};
@@ -125,7 +125,7 @@ namespace
 		TArray<FColor> Out;
 		Out.SetNumUninitialized(SP.SizeX * SP.SizeY);
 		const TArrayView64<const FColor> S = SP.AsBGRA8(), Gd = GP.AsBGRA8();
-		const int32 Top = CropRow - FMath::RoundToInt(L.SurfaceBaseline); // garden row of the strip's first row
+		const int32 Top = CropRow - FMath::RoundToInt(NestLayout.SurfaceBaseline); // garden row of the strip's first row
 		for (int32 y = 0; y < SP.SizeY; ++y)
 		{
 			const int32 GY = Top + y;
@@ -158,43 +158,43 @@ namespace LeafNestArt
 		if (!Canvas || !IsReady()) return;
 		const float W = Canvas->ClipX, H = Canvas->ClipY;
 		const FMap M(CardMin, CardMax, W);
-		const FVector2D C0 = M(FVector2D::ZeroVector), C1 = M(L.CenterSize);
+		const FVector2D C0 = M(FVector2D::ZeroVector), C1 = M(NestLayout.CenterSize);
 
 		// The side strip at the art's scale, its tiles phased from the centre image's X = 0: beside the image the whole
 		// strip, above it its top 64 rows (the grass) and below it its bottom 64 rows (the soil), repeated as needed.
 		UTexture2D* SideTex = Side()->Tex;
-		const float TW = SideTex->GetSizeX() * M.S, SrcH = SideTex->GetSizeY(), PH = L.PatchH * M.S;
+		const float TW = SideTex->GetSizeX() * M.S, SrcH = SideTex->GetSizeY(), PH = NestLayout.PatchH * M.S;
 		const float U0 = -C0.X / TW, U1 = (W - C0.X) / TW;
 		Tile(Canvas, SideTex, FVector2D(0.f, C0.Y), FVector2D(W, C1.Y - C0.Y), FVector2D(U0, 0.f), FVector2D(U1, 1.f));
 		for (float Y = C0.Y; Y > 0.f; Y -= PH)
 		{
-			Tile(Canvas, SideTex, FVector2D(0.f, Y - PH), FVector2D(W, PH), FVector2D(U0, 0.f), FVector2D(U1, L.PatchH / SrcH));
+			Tile(Canvas, SideTex, FVector2D(0.f, Y - PH), FVector2D(W, PH), FVector2D(U0, 0.f), FVector2D(U1, NestLayout.PatchH / SrcH));
 		}
 		for (float Y = C1.Y; Y < H; Y += PH)
 		{
-			Tile(Canvas, SideTex, FVector2D(0.f, Y), FVector2D(W, PH), FVector2D(U0, 1.f - L.PatchH / SrcH), FVector2D(U1, 1.f));
+			Tile(Canvas, SideTex, FVector2D(0.f, Y), FVector2D(W, PH), FVector2D(U0, 1.f - NestLayout.PatchH / SrcH), FVector2D(U1, 1.f));
 		}
 		Tile(Canvas, Center()->Tex, C0, C1 - C0, FVector2D(0.f, 0.f), FVector2D(1.f, 1.f));
 
 		// The milestone overlays: the first Reached of them (the backdrop has the empty hollows).
 		for (int32 m = 0; m < FMath::Clamp(Reached, 0, 3); ++m)
 		{
-			const FVector2D P0 = M(L.Milestones[m].Min), P1 = M(L.Milestones[m].Max);
+			const FVector2D P0 = M(NestLayout.Milestones[m].Min), P1 = M(NestLayout.Milestones[m].Max);
 			Tile(Canvas, Milestone()->Tex, P0, P1 - P0, FVector2D(0.f, 0.f), FVector2D(1.f, 1.f));
 		}
 
 		// The garden: the sprite visible at and below the crop line (its UVs fixed), the crest pinned on the line.
 		const float F = FMath::Clamp(Fill, 0.f, 1.f);
 		if (F <= 0.f) return;
-		const float CropY = FMath::Lerp(L.FloorY, L.FullY, F);
-		const FVector2D G0 = M(L.Garden.Min), G1 = M(L.Garden.Max), GS = L.Garden.GetSize();
-		const float V0 = (CropY - L.Garden.Min.Y) / GS.Y;
-		const FVector2D Crop = M(FVector2D(L.Garden.Min.X, CropY));
+		const float CropY = FMath::Lerp(NestLayout.FloorY, NestLayout.FullY, F);
+		const FVector2D G0 = M(NestLayout.Garden.Min), G1 = M(NestLayout.Garden.Max), GS = NestLayout.Garden.GetSize();
+		const float V0 = (CropY - NestLayout.Garden.Min.Y) / GS.Y;
+		const FVector2D Crop = M(FVector2D(NestLayout.Garden.Min.X, CropY));
 		Tile(Canvas, GardenFill()->Tex, Crop, FVector2D(G1.X - G0.X, G1.Y - Crop.Y), FVector2D(0.f, V0), FVector2D(1.f, 1.f));
-		const int32 CropRow = FMath::RoundToInt(CropY - L.Garden.Min.Y);
+		const int32 CropRow = FMath::RoundToInt(CropY - NestLayout.Garden.Min.Y);
 		UTexture2D* Surf = MaskedSurface(CropRow);
 		const FVector2D SS(GardenSurface()->Tex->GetSizeX(), GardenSurface()->Tex->GetSizeY());
-		const FVector2D S0 = M(FVector2D(L.Garden.Min.X, L.Garden.Min.Y + CropRow - L.SurfaceBaseline));
+		const FVector2D S0 = M(FVector2D(NestLayout.Garden.Min.X, NestLayout.Garden.Min.Y + CropRow - NestLayout.SurfaceBaseline));
 		Tile(Canvas, Surf, S0, SS * M.S, FVector2D(0.f, 0.f), FVector2D(1.f, 1.f));
 	}
 
@@ -206,16 +206,16 @@ namespace LeafNestArt
 		OutImage = LeafSkin::FImage();
 		OutImage.Texture = Fr->Tex;
 		OutImage.Size = FIntPoint(Fr->Tex->GetSizeX(), Fr->Tex->GetSizeY());
-		OutImage.Left = L.SliceL;
-		OutImage.Top = L.SliceT;
-		OutImage.Right = L.SliceR;
-		OutImage.Bottom = L.SliceB;
+		OutImage.Left = NestLayout.SliceL;
+		OutImage.Top = NestLayout.SliceT;
+		OutImage.Right = NestLayout.SliceR;
+		OutImage.Bottom = NestLayout.SliceB;
 		// DrawNineSlice draws corners at margin * Scale / PixelsPerDesign: this gives margin * M.S, the art's scale.
 		OutImage.PixelsPerDesign = Scale / FMath::Max(M.S, 0.01f);
 		// Across: the projected reference rectangle (the art card's sides plus the outsets); down: the live card's top and
 		// bottom plus the outsets at the art's scale.
-		OutFrameMin = FVector2D(M(L.Card.Min).X - L.OutL * M.S, CardMin.Y - L.OutT * M.S);
-		OutFrameMax = FVector2D(M(L.Card.Max).X + L.OutR * M.S, CardMax.Y + L.OutB * M.S);
+		OutFrameMin = FVector2D(M(NestLayout.Card.Min).X - NestLayout.OutL * M.S, CardMin.Y - NestLayout.OutT * M.S);
+		OutFrameMax = FVector2D(M(NestLayout.Card.Max).X + NestLayout.OutR * M.S, CardMax.Y + NestLayout.OutB * M.S);
 		return true;
 	}
 }
