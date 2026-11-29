@@ -211,7 +211,7 @@ struct FCleanCutTuning
 	 *  piece's line starts (the recruits do not wait for the whole descent). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HandLineStartCm = 500.f;
 	/** W1 follow-up (overseer, 29 Nov; HUD only): carrying a prize, the prompt line names the ride home beside sending it
-	 *  ("{Send}: send home (a gust may take it)   {Follow}: ride the trail yourself", the ride part while a trail toward
+	 *  ("{Send}: send home (a gust may take it)   Hold {Follow}: ride the trail yourself", the ride part while a trail toward
 	 *  the nest is in reach), and in every gust warning or gust a prize carrier walking or riding on red bark (exposure at or
 	 *  over the HUD's exposed band) gets "Grip! {Grip}" as the hint queue's first danger line. Off: the HUD as before.
 	 *  Leaf.Tune cut bPrizeCarryPrompts 0|1. */

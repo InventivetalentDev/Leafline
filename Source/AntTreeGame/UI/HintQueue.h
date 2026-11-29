@@ -33,6 +33,9 @@ namespace LeafHintQueue
 	bool IsDone(const FString& Id);
 	/** Whether Id has been on screen at all. */
 	bool HasShown(const FString& Id);
+	/** Whether the danger ranked first in its kind (the prize carrier's Grip!) is on screen: it shows through a worker's
+	 *  banner, and the HUD does not draw the banner while it does. */
+	bool IsUrgentShowing();
 	/** End of the frame: decide what shows next frame. bBanner: a worker's banner is on screen. */
 	void Arbitrate(bool bBanner, const FGaps& Gaps);
 	/** The queue off (or a new game session): forget everything. */

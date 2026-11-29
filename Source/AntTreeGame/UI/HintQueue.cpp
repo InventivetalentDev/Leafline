@@ -19,6 +19,8 @@ namespace
 		bool bInterrupted = false; // put back by a Danger hint: comes back after a short gap
 		bool bFirst = false;       // ranked before the rest of its kind
 	};
+	/** The danger ranked first in its kind (the prize carrier's Grip!): it does not wait for a worker's banner. */
+	bool IsUrgent(const FItem& I) { return I.Kind == EKind::Danger && I.bFirst; }
 	TMap<FString, FItem> GItems;
 	FString GCurrent;
 	double GLastEnd = -1.0e9;
@@ -69,6 +71,12 @@ bool LeafHintQueue::HasShown(const FString& Id)
 	return I && I->bEverShown;
 }
 
+bool LeafHintQueue::IsUrgentShowing()
+{
+	const FItem* C = GCurrent.IsEmpty() ? nullptr : GItems.Find(GCurrent);
+	return C && IsUrgent(*C);
+}
+
 void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 {
 	const double Now = FPlatformTime::Seconds();
@@ -90,7 +98,9 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 		}
 	}
 	// A worker's banner pauses whatever shows (it comes back after, with the time it has left): never two at once.
-	if (bBanner && !GCurrent.IsEmpty())
+	// Except the danger ranked first in its kind (the prize carrier's Grip!): a gust does not wait for a banner, so it shows
+	// at once and the banner yields to it (the HUD skips drawing the banner while it shows; IsUrgentShowing).
+	if (bBanner && !GCurrent.IsEmpty() && !IsUrgent(GItems.FindChecked(GCurrent)))
 	{
 		UE_LOG(LogLeafline, Log, TEXT("Queue: %s waits: a worker's banner"), *GCurrent);
 		GItems.FindChecked(GCurrent).bInterrupted = true;
@@ -120,7 +130,7 @@ void LeafHintQueue::Arbitrate(bool bBanner, const FGaps& Gaps)
 			GCurrent.Reset(); // no gap after an interruption: the danger hint starts at once
 		}
 	}
-	if (B && GCurrent.IsEmpty() && !bBanner)
+	if (B && GCurrent.IsEmpty() && (!bBanner || IsUrgent(*B)))
 	{
 		const float Gap = B->bInterrupted ? 1.f : B->Kind <= EKind::Warn ? 0.f : B->Kind == EKind::Reach ? Gaps.Reach : B->Kind == EKind::Goal ? Gaps.Goal : Gaps.Tip;
 		if (Now - GLastEnd >= Gap)

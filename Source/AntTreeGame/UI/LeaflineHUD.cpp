@@ -1004,6 +1004,8 @@ void ALeaflineHUD::DrawShiftBanner(const ADayDirector* D, float Scale, float Dt)
 	}
 	if (BannerTime <= 0.f) return;
 	BannerTime = FMath::Max(0.f, BannerTime - Dt);
+	// The prize carrier's Grip! shows through the banner (a gust does not wait for it): the banner yields while it shows.
+	if (LeafHintQueue::IsUrgentShowing()) return;
 	LeafHudLog::Note(TEXT("banner"), BannerTitle.IsEmpty() ? BannerLine : BannerTitle + TEXT(" / ") + BannerLine);
 	const float A = FMath::Clamp(BannerTime / 0.6f, 0.f, 1.f);
 	UFont* Font = GEngine->GetMediumFont();
@@ -2326,7 +2328,7 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 				// bPrizeCarryPrompts: the ride home beside it while a trail toward the nest is in reach (IsTrailInReach is laden's
 				// direction; no ride home starts at the nest itself).
 				const bool bRide = S == EAntState::Walking && Ant->IsTrailInReach() && M && !D->IsNearNest(M->GetSurfacePosition());
-				Prompt = FString(TEXT("{Send}: send home (a gust may take it)")) + (bRide ? TEXT("   {Follow}: ride the trail yourself") : TEXT("")) + DropPart;
+				Prompt = FString(TEXT("{Send}: send home (a gust may take it)")) + (bRide ? TEXT("   Hold {Follow}: ride the trail yourself") : TEXT("")) + DropPart;
 			}
 			else Prompt = FString(TEXT("{Send} Send home: a gust may take it")) + DropPart;
 		}
