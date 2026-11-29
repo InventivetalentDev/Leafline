@@ -16,6 +16,7 @@
 #include "Game/Upgrades.h"
 #include "Game/LeaflineGameInstance.h"
 #include "Audio/LeafSound.h"
+#include "Audio/LeaflineAudioSubsystem.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "GameFramework/PlayerController.h"
@@ -215,6 +216,14 @@ void ABirdSystem::GrowPuffballs(bool bForce)
 				for (int32 k = 0; k < T.Points.Num(); k += 3) Trail.Add(T.Points[k]);
 				Trail.Add(T.Points.Last());
 				WorkZ.Add(FMath::Max(T.Points[0].Z, T.Points.Last().Z));
+			}
+		}
+		// N2c (bPuffballInSight): today's laid lines count as trail too (none at dawn; Leaf.Puffballs grow after lines).
+		if (Tuning.bPuffballInSight && Lines)
+		{
+			for (const FColonyLine& L : Lines->GetLines())
+			{
+				for (int32 k = 0; k < L.Route.Num(); k += 3) Trail.Add(L.Route[k].Pos);
 			}
 		}
 		const TCHAR* From = TEXT("yesterday's trails");
@@ -417,7 +426,31 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 		FVector Q, N, T;
 		int32 B;
 		float Dia, Look, Base, TrailD;
+		float Seen = -1.f;   // N2c: metres of trail that see it
+		bool bLit = true;    // N2c: a clear line to the noon sun
+		float Score = 0.f;   // N2c: Seen, a shaded one weighed down
 	};
+	// N2c: the sight test's eyes over the trail bark (PuffSightStep apart) and the noon sun.
+	const bool bSight = Tuning.bPuffballInSight && Trail.Num() > 0;
+	const bool bSun = Tuning.bPuffballSunSide;
+	const FVector SunDir = bSun && Director ? Director->GetSunToward(0.5f).GetSafeNormal() : FVector::UpVector;
+	TArray<FVector> Eyes;
+	// Built whenever there is a trail, so the log can say how much trail sees each puffball under the old rule too.
+	if (Trail.Num() > 0)
+	{
+		FVector Last(1e12, 1e12, 1e12);
+		const double Step2 = FMath::Square(FMath::Max((double)Tuning.PuffSightStep, 20.0));
+		for (const FVector& P : Trail)
+		{
+			if (FVector::DistSquared(P, Last) < Step2) continue;
+			Last = P;
+			FVector E = P, EN;
+			if (!Field.Project(E, EN, FMath::Max(Tuning.PuffSightEye, 1.f))) E = P + FVector::UpVector * Tuning.PuffSightEye;
+			Eyes.Add(E);
+		}
+	}
+	const double SightT0 = FPlatformTime::Seconds();
+	int32 SightTested = 0;
 	const float DiaLo = FMath::Max(Tuning.PuffballDiameterMin, 2.f);
 	const float DiaHi = FMath::Max(Tuning.PuffballDiameterMax, DiaLo);
 	const float NearTrail = FMath::Max(Tuning.PuffballNearTrail, 0.f);
@@ -443,6 +476,8 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			int32 First = 0;
 			while (First < NS - 1 && Field.BranchDistance(B.Parent, B.Samples[First]) < 0.0) ++First;
 			const double S0 = B.SampleDist[First];
+			FSpot BestSpot{};
+			bool bBest = false;
 			for (int32 Attempt = 0; Attempt < Attempts; ++Attempt)
 			{
 				const float Dia = R.FRandRange(DiaLo, DiaHi);
@@ -461,7 +496,18 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				const FVector T = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
 				if (RingR < Tuning.PuffballMinBoughRadius) { ++Thin; continue; }
 				if (T.IsNearlyZero() || FMath::Abs(T.Z) > 0.8f) { ++Steep; continue; }
-				const FVector U = (FVector::UpVector - T * T.Z).GetSafeNormal();
+				FVector U = (FVector::UpVector - T * T.Z).GetSafeNormal();
+				if (bSun)
+				{
+					// N2c: the sunward flank of the branch top, out of the branch's own shadow.
+					FVector SunPerp = SunDir - T * FVector::DotProduct(SunDir, T);
+					SunPerp -= U * FVector::DotProduct(SunPerp, U);
+					if (SunPerp.SizeSquared() > 1e-4)
+					{
+						const float Tilt = FMath::DegreesToRadians(FMath::Clamp(Tuning.PuffSunTilt, 0.f, 60.f));
+						U = (U * FMath::Cos(Tilt) + SunPerp.GetSafeNormal() * FMath::Sin(Tilt)).GetSafeNormal();
+					}
+				}
 				FVector Q = C + U * (RingR + 20.0), N;
 				if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
 				if (Q.Z < UsedLo || Q.Z > UsedHi) { ++OutBand; continue; }
@@ -499,9 +545,26 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 					}
 				}
 				if (bLeaf) { ++NearLeaf; continue; }
-				Out.Add({ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD });
-				break;
+				FSpot Sp{ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD };
+				if (bSun)
+				{
+					double Hit = 1.0;
+					Sp.bLit = !Field.March(Q + N * 20.0, Q + N * 20.0 + SunDir * 3000.0, -FMath::Max(Tuning.PuffSightTwig, 0.f), Hit);
+				}
+				if (!bSight)
+				{
+					Out.Add(Sp);
+					break;
+				}
+				// N2c: every try on this branch is weighed; the best seen (sunlit first among equals) is kept.
+				float Weighted = 0.f;
+				Sp.Seen = SeenFrom(Eyes, Q + PuffAxis(N) * (Dia * 0.6f), nullptr, &Weighted);
+				Sp.Score = Weighted * (Sp.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f)) + (Sp.bLit ? 0.01f : 0.f);
+				++SightTested;
+				if (!bBest || Sp.Score > BestSpot.Score) BestSpot = Sp;
+				bBest = true;
 			}
+			if (bBest) Out.Add(BestSpot);
 		}
 	};
 	auto Grow = [this, &Field](const FSpot& S)
@@ -515,6 +578,8 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 		P.Look = S.Look;
 		P.BaseDist = S.Base;
 		P.TrailDist = S.TrailD;
+		P.Seen = S.Seen;
+		P.bLit = S.bLit;
 		LayRing(Field, P.Pos, P.Normal, S.Dia * Tuning.PuffballMapRingInner, S.Dia * Tuning.PuffballMapRingOuter, 1.2f, P.RingIn, P.RingOut);
 	};
 	auto NearOneGrown = [&]()
@@ -546,8 +611,10 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			// Today's first line (bLate): from the third round twice the reach from the branch base.
 			UsedReach = Tuning.PuffballBaseReach * (bLate && Round >= 2 ? 2.0 : 1.0);
 			Spots.Reset();
-			Collect(UsedReach, 3, bLate, Spots);
+			Collect(UsedReach, bSight ? 8 : 3, bLate, Spots);
 			for (int32 i = Spots.Num() - 1; i > 0; --i) Spots.Swap(i, R.RandRange(0, i));
+			// N2c: the best seen from the trail first (the shuffle stays, so equal ones keep their order).
+			if (bSight) Spots.StableSort([](const FSpot& A, const FSpot& B) { return A.Score > B.Score; });
 			// One beside the trail first (when there is one), then those within twice that, then any in the band.
 			const float Passes[3] = { NearTrail, 2.f * NearTrail, TNumericLimits<float>::Max() };
 			for (int32 Pass = Trail.Num() > 0 ? 0 : 2; Pass < 3; ++Pass)
@@ -565,7 +632,11 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 		{
 			TArray<FSpot> Near;
 			Collect(-1.0, 6, true, Near);
-			Near.Sort([](const FSpot& A, const FSpot& B) { return A.Base < B.Base || (A.Base == B.Base && A.B < B.B); });
+			Near.Sort([bSight](const FSpot& A, const FSpot& B)
+			{
+				if (bSight && A.Score != B.Score) return A.Score > B.Score;
+				return A.Base < B.Base || (A.Base == B.Base && A.B < B.B);
+			});
 			for (const FSpot& S : Near)
 			{
 				const bool bFull = Puffballs.Num() >= Goal && Puffballs.Num() > Before;
@@ -581,14 +652,67 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			}
 		}
 	}
+	// N2c: the one beside the trail read poorly from along it (a limb base close by the trunk is seen only from beside
+	// it): a spot anywhere along the branches within NearTrail of trail bark (the O3 fallback's spots) takes its place
+	// when it is clearly better seen.
+	if (bSight && Puffballs.Num() > Before)
+	{
+		int32 NearIdx = INDEX_NONE;
+		float NearScore = 0.f;
+		for (int32 i = Before; i < Puffballs.Num(); ++i)
+		{
+			const FPuffball& P = Puffballs[i];
+			if (P.TrailDist < 0.f || P.TrailDist > NearTrail) continue;
+			float W = 0.f;
+			SeenFrom(Eyes, P.Pos + PuffAxis(P.Normal) * (P.Diameter * 0.6f), nullptr, &W);
+			W *= P.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f);
+			if (NearIdx == INDEX_NONE || W < NearScore) { NearIdx = i; NearScore = W; }
+		}
+		if (NearIdx != INDEX_NONE)
+		{
+			TArray<FSpot> Along;
+			Collect(-1.0, 12, true, Along);
+			Along.Sort([](const FSpot& A, const FSpot& B) { return A.Score > B.Score || (A.Score == B.Score && A.B < B.B); });
+			const FPuffball Kept = Puffballs[NearIdx];
+			Puffballs.RemoveAt(NearIdx);
+			bool bSwapped = false;
+			for (const FSpot& S : Along)
+			{
+				if (S.Score < NearScore * 1.5f + 1.f) break;
+				bool bFits = true;
+				for (const FPuffball& P : Puffballs)
+				{
+					if (P.Bough == S.B || FVector::DistSquared(P.Pos, S.Q) < FMath::Square((double)Tuning.PuffballSpacing * (bLate ? 0.4 : 1.0))) bFits = false;
+				}
+				if (!bFits) continue;
+				Grow(S);
+				const FPuffball Moved = Puffballs.Pop();
+				Puffballs.Insert(Moved, NearIdx);
+				UE_LOG(LogLeafline, Log, TEXT("Puffballs: the one beside the trail on %d read poorly from along it (weighted %.1f m): one %.1f m along branch %d takes its place (weighted %.1f m)"),
+					Kept.Bough, NearScore, S.Base / 100.0, S.B, S.Score);
+				bSwapped = true;
+				break;
+			}
+			if (!bSwapped) Puffballs.Insert(Kept, NearIdx);
+		}
+	}
 	const double GroundZ = Field.GroundZ;
 	FString List;
 	for (int32 i = Before; i < Puffballs.Num(); ++i)
 	{
 		const FPuffball& P = Puffballs[i];
-		List += FString::Printf(TEXT("%s%d on %s %d at %s (%.0f cm, %.0f m up, %.1f m from the branch base, %s, normal z %.2f)"), i > Before ? TEXT("; ") : TEXT(""),
+		List += FString::Printf(TEXT("%s%d on %s %d at %s (%.0f cm, %.0f m up, %.1f m from the branch base, %s, normal z %.2f%s%s)"), i > Before ? TEXT("; ") : TEXT(""),
 			i, Br[P.Bough].Level == 1 ? TEXT("limb") : TEXT("branch"), P.Bough, *P.Pos.ToCompactString(), P.Diameter, (P.Pos.Z - GroundZ) / 100.0,
-			P.BaseDist / 100.0, P.TrailDist >= 0.f ? *FString::Printf(TEXT("%.1f m from trail bark"), P.TrailDist / 100.0) : TEXT("no trail"), P.Normal.Z);
+			P.BaseDist / 100.0, P.TrailDist >= 0.f ? *FString::Printf(TEXT("%.1f m from trail bark"), P.TrailDist / 100.0) : TEXT("no trail"), P.Normal.Z,
+			P.Seen >= 0.f ? *FString::Printf(TEXT(", seen from %.0f m of trail"), P.Seen)
+				: Eyes.Num() > 0 ? *FString::Printf(TEXT(", seen from %.0f m of trail (not used to place it)"), SeenFrom(Eyes, P.Pos + PuffAxis(P.Normal) * (P.Diameter * 0.6f))) : TEXT(""), bSun ? (P.bLit ? TEXT(", sunlit at noon") : TEXT(", shaded at noon")) : TEXT(""));
+	}
+	if (bSight)
+	{
+		bool bAnySeen = false;
+		for (int32 i = Before; i < Puffballs.Num(); ++i) bAnySeen |= Puffballs[i].Seen > 0.f;
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: sight test: %d spots weighed against %d trail eyes in %.1f ms%s"), SightTested, Eyes.Num(),
+			(FPlatformTime::Seconds() - SightT0) * 1000.0, bAnySeen || Puffballs.Num() == Before ? TEXT("") : TEXT("; no spot in sight of the trail, the best by visible length taken"));
 	}
 	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, within %.0f m of the branch base: %d spots on %d branches: %s"),
 		Day, Puffballs.Num() - Before, bLate ? TEXT(" near today's first line") : TEXT(""), Count, (UsedLo - GroundZ) / 100.0, (UsedHi - GroundZ) / 100.0,
@@ -1128,6 +1252,7 @@ void ABirdSystem::UpdatePuffballVisual(float Dt)
 	UpdatePodVisual(Dt);
 	UpdateSpores(Dt);
 	UpdateMotes();
+	UpdateBreaths();
 }
 
 void ABirdSystem::UpdateMotes()
@@ -1296,6 +1421,147 @@ void ABirdSystem::UpdateSpores(float Dt)
 	else
 	{
 		SporeMesh->UpdateMeshSection_LinearColor(0, V, {}, {}, {}, {}, {}, Col, {}, false);
+	}
+}
+
+float ABirdSystem::SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest, float* OutWeighted) const
+{
+	double Weighted = 0.0;
+	const double Far = FMath::Max((double)Tuning.PuffSightFar, 1.0);
+	if (!Tree || !Tree->GetField().IsValid()) return 0.f;
+	const FTreeField& Field = Tree->GetField();
+	const double Range2 = FMath::Square((double)Tuning.PuffSightRange);
+	const double Twig = -FMath::Max(Tuning.PuffSightTwig, 0.f);
+	int32 Seen = 0;
+	double Nearest = TNumericLimits<double>::Max();
+	for (const FVector& E : Eyes)
+	{
+		const double D2 = FVector::DistSquared(E, P);
+		if (D2 > Range2) continue;
+		double Hit = 1.0;
+		if (Field.March(E, P, Twig, Hit)) continue;
+		// The last 1.5 m counts any wood (+2 cm): a line that grazes the puffball's own branch top does not see it.
+		const FVector Dir = (P - E).GetSafeNormal();
+		const double Last = FMath::Min(150.0, FMath::Sqrt(D2) - 1.0);
+		if (Last > 5.0 && Field.March(P - Dir * Last, P - Dir * 4.0, 2.0, Hit)) continue;
+		++Seen;
+		// Close by counts a tenth, ramping to full at PuffSightFar.
+		Weighted += FMath::Clamp((FMath::Sqrt(D2) - 500.0) / FMath::Max(Far - 500.0, 1.0), 0.1, 1.0);
+		Nearest = FMath::Min(Nearest, D2);
+	}
+	if (OutNearest) *OutNearest = Seen > 0 ? (float)FMath::Sqrt(Nearest) : -1.f;
+	if (OutWeighted) *OutWeighted = (float)(Weighted * FMath::Max(Tuning.PuffSightStep, 20.f) / 100.0);
+	return Seen * FMath::Max(Tuning.PuffSightStep, 20.f) / 100.f;
+}
+
+void ABirdSystem::DebugBreathNow(int32 Index)
+{
+	if (!Puffballs.IsValidIndex(Index)) return;
+	FPuffball& P = Puffballs[Index];
+	const float Now = (float)FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.0);
+	const float H = FMath::Frac(FMath::Sin(P.Look * 91.7f + 3.1f) * 43758.547f);
+	const float Period = FMath::Lerp(FMath::Max(Tuning.BreathPeriodMin, 1.f), FMath::Max(Tuning.BreathPeriodMax, Tuning.BreathPeriodMin), H);
+	const float Ph = Now + P.Look * Period * 3.1f + P.BreathShift;
+	// Shift its clock so a new cycle starts now.
+	P.BreathShift += Period - FMath::Fmod(Ph, Period);
+	UE_LOG(LogLeafline, Log, TEXT("Leaf.PuffBreath: puffball %d breathes now (every %.1f s)"), Index, Period);
+}
+
+void ABirdSystem::UpdateBreaths()
+{
+	if (!SporeMesh) return;
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const int32 Per = FMath::Clamp(Tuning.BreathPuffs, 0, 12);
+	if (!Tuning.bPuffballBreath || !ArePuffballsOn() || NumWhole() == 0 || Per == 0 || !PC || !PC->PlayerCameraManager)
+	{
+		if (BreathQuadCap > 0) SporeMesh->ClearMeshSection(2);
+		BreathQuadCap = 0;
+		return;
+	}
+	if (BreathSeen.Num() != Puffballs.Num()) BreathSeen.Init(-1, Puffballs.Num());
+	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+	const FRotator CamRot = PC->PlayerCameraManager->GetCameraRotation();
+	const FVector CamRight = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y), CamUp = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
+	const float Now = (float)FMath::Fmod(GetWorld()->GetTimeSeconds(), 3600.0);
+	FVector WindDir = Wind ? Wind->GetDirection().GetSafeNormal2D() : FVector::ForwardVector;
+	if (WindDir.IsNearlyZero()) WindDir = FVector::ForwardVector;
+	const FVector Across = FVector::CrossProduct(FVector::UpVector, WindDir);
+	const float Drift = Tuning.BreathDrift + Tuning.BreathDriftWind * (Wind ? FMath::Clamp(Wind->GetStrength(), 0.f, 1.5f) : 0.f);
+	const float Life = FMath::Max(Tuning.BreathSeconds, 0.5f);
+	const int32 Quads = Puffballs.Num() * Per * 3;
+	TArray<FVector> V;
+	TArray<FLinearColor> Col;
+	V.Reserve(Quads * 4);
+	Col.Reserve(Quads * 4);
+	for (int32 i = 0; i < Puffballs.Num(); ++i)
+	{
+		const FPuffball& P = Puffballs[i];
+		const bool bWhole = IsWhole(P);
+		// Its own beat, 5 to 8 s, and its own phase (a fixed hash of the puffball; stateless, nothing to save).
+		const float H = FMath::Frac(FMath::Sin(P.Look * 91.7f + 3.1f) * 43758.547f);
+		const float Period = FMath::Lerp(FMath::Max(Tuning.BreathPeriodMin, 1.f), FMath::Max(Tuning.BreathPeriodMax, Tuning.BreathPeriodMin), H);
+		const float Ph = Now + P.Look * Period * 3.1f + P.BreathShift;
+		const int32 Index = FMath::FloorToInt(Ph / Period);
+		const float T = Ph - Index * Period;
+		const FVector Top = PuffTop(P);
+		// The sound: once at each breath's start, at the pore, near enough to hear.
+		if (bWhole && T < 0.25f && BreathSeen[i] != Index)
+		{
+			BreathSeen[i] = Index;
+			if (Tuning.bPuffballBreathSound && FVector::DistSquared(Top, Cam) < FMath::Square(Tuning.BreathHearInner + Tuning.BreathHearRange) && !(Lines && Lines->GetSpeedFactor() > 1.5f))
+			{
+				static const bool bHave = FPaths::FileExists(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Leafline/AudioRaw/puffball_breath.wavraw")));
+				if (bHave)
+				{
+					if (ULeaflineAudioSubsystem* Audio = LeafSound::Get(this)) Audio->PlayOneShotAtRange(TEXT("puffball_breath"), Top, Tuning.BreathVolume, Tuning.BreathHearInner, Tuning.BreathHearRange);
+				}
+			}
+		}
+		for (int32 k = 0; k < Per; ++k)
+		{
+			const float Hk = FMath::Frac(FMath::Sin((k + 1) * 17.31f + P.Look * 53.7f) * 24634.635f);
+			const float Delay = k * 0.14f + Hk * 0.1f;
+			const float L = Life - Delay;
+			const float Age = T - Delay;
+			const bool bLive = bWhole && Age > 0.f && Age < L;
+			const float U = bLive ? Age / L : 0.f;
+			// Out of the pore, rising and slowing, then drifting off downwind, a little apart from each other.
+			const FVector Pos = Top + FVector::UpVector * (Tuning.BreathRise * (0.75f + 0.5f * Hk) * (1.f - FMath::Square(1.f - U)))
+				+ WindDir * (Drift * U * L * 0.5f) + Across * ((Hk - 0.5f) * 30.f * U);
+			const float Size = bLive ? FMath::Lerp(Tuning.BreathSize0, Tuning.BreathSize1, FMath::Sqrt(U)) * (0.8f + 0.4f * Hk) : 0.f;
+			const float A = bLive ? Tuning.BreathColor.A * FMath::SmoothStep(0.f, 0.1f, U) * FMath::Pow(1.f - U, 1.3f) : 0.f;
+			for (int32 q = 0; q < 3; ++q)
+			{
+				// Three nested soft quads (one quad of M_Exposure has a firm rim), the core paler: lit from above.
+				FLinearColor C = Tuning.BreathColor * (1.f + 0.12f * q);
+				C.A = A * (q == 0 ? 0.35f : q == 1 ? 0.5f : 0.7f);
+				const float Sz = Size * (1.f - 0.28f * q);
+				V.Append({ Pos + CamRight * Sz - CamUp * Sz, Pos - CamRight * Sz - CamUp * Sz, Pos + CamRight * Sz + CamUp * Sz, Pos - CamRight * Sz + CamUp * Sz });
+				Col.Append({ C, C, C, C });
+			}
+		}
+	}
+	if (BreathQuadCap != Quads)
+	{
+		TArray<int32> Tri;
+		TArray<FVector> Nrm;
+		TArray<FVector2D> UV;
+		Tri.Reserve(Quads * 6);
+		UV.Reserve(Quads * 4);
+		Nrm.Init(-FRotationMatrix(CamRot).GetUnitAxis(EAxis::X), Quads * 4);
+		for (int32 q = 0; q < Quads; ++q)
+		{
+			const int32 B = q * 4;
+			Tri.Append({ B, B + 2, B + 1, B + 1, B + 2, B + 3 });
+			UV.Append({ FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) });
+		}
+		SporeMesh->CreateMeshSection_LinearColor(2, V, Tri, Nrm, UV, {}, {}, {}, Col, {}, false, false);
+		if (SporeMaterial) SporeMesh->SetMaterial(2, SporeMaterial);
+		BreathQuadCap = Quads;
+	}
+	else
+	{
+		SporeMesh->UpdateMeshSection_LinearColor(2, V, {}, {}, {}, {}, {}, Col, {}, false);
 	}
 }
 

@@ -134,8 +134,8 @@ struct FBirdTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") int32 PuffballsMax = 3;
 	/** Diameter (cm), drawn per puffball between these (overseer, 28 Nov: about 24; the brief's 10 to 15 was too small to
 	 *  find). The owner's to tune. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMin = 20.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMax = 28.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMin = 24.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballDiameterMax = 32.f;
 	/** The body's height over its diameter (a slightly squashed sphere), and the short foot under it over the diameter. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballSquash = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") float PuffballFoot = 0.18f;
@@ -207,6 +207,42 @@ struct FBirdTuning
 	 *  nearest whole puffball with its distance (on the puffball itself when it is on screen), and "Puffball 14 m" in the
 	 *  bird's row of the wind panel. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Puffball") bool bPuffballPointer = true;
+	/** N2c, puffballs you can see (the overseer, 29 Nov). Leaf.Tune bird bPuffballInSight: a spot counts by the metres of
+	 *  yesterday's or today's trail within PuffSightRange that see it in a straight line (from PuffSightEye over the trail
+	 *  bark; wood thinner than PuffSightTwig in radius does not hide it); the near-work rules stay, the best seen first. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballInSight = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightRange = 2500.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightTwig = 6.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightEye = 100.f;
+	/** Trail points for the sight test, this far apart (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightStep = 150.f;
+	/** The choice weighs each metre of trail that sees a spot by its distance: full from PuffSightFar, a quarter close by
+	 *  (so one that reads from along the trail beats one seen only from beside it). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightFar = 1200.f;
+	/** Leaf.Tune bird bPuffballSunSide: on the sunward flank of the branch top (tilted PuffSunTilt degrees toward the noon
+	 *  sun), and among equally seen spots one with a clear line to the sun first (a shaded one counts PuffShadeWeight). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballSunSide = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSunTilt = 35.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffShadeWeight = 0.6f;
+	/** Leaf.Tune bird bPuffballBreath: every BreathPeriodMin..Max s a whole puffball lets out a few large soft pale puffs
+	 *  from its pore (BreathPuffs), rising BreathRise and drifting downwind over BreathSeconds. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreath = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathPeriodMin = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathPeriodMax = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathSeconds = 3.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") int32 BreathPuffs = 5;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathRise = 100.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathDrift = 40.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathDriftWind = 120.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathSize0 = 12.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathSize1 = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") FLinearColor BreathColor = FLinearColor(0.42f, 0.39f, 0.31f, 0.85f);
+	/** Leaf.Tune bird bPuffballBreathSound: a very soft "pff" (puffball_breath) at the puffball with each breath, full within
+	 *  BreathHearInner and gone by BreathHearRange (under the wind). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballBreathSound = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathVolume = 0.12f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathHearInner = 200.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float BreathHearRange = 1200.f;
 	/** Game Off N2b, the puff shot (Leaf.Tune bird bPuffShot): a puffball is ammunition. The controlled ant with no piece
 	 *  picks one up with the cut button and carries it overhead (weightless); holding the cut button aims (a dotted arc
 	 *  and a landing ring, time slowed to PuffAimSlowdown), letting go fires it on a ballistic arc (PuffLaunchSpeed,
@@ -448,6 +484,10 @@ public:
 	void DebugPlaceOnLine(int32 LineNumber, float Metres);
 	/** A puffball's foot, bark normal, the bough's direction there, diameter and whether it has burst. False if none. */
 	bool GetPuffball(int32 Index, FVector& OutPos, FVector& OutNormal, FVector& OutAlong, float& OutDiameter, bool& bOutBurst) const;
+	/** N2c, Leaf.PuffBreath: puffball Index breathes now (display). */
+	void DebugBreathNow(int32 Index);
+	/** N2c: the metres of the given trail points (within PuffSightRange, PuffSightStep apart) that see point P. */
+	float SeenFrom(const TArray<FVector>& Eyes, const FVector& P, float* OutNearest = nullptr, float* OutWeighted = nullptr) const;
 	/** Leaf.Puffballs: today's puffballs, where, and how far from the controlled ant. */
 	void LogPuffballs() const;
 	/** O3: the pointer and the wind panel's "Puffball 14 m" show: the switch, the bird out today (not gone, swoops left)
@@ -609,6 +649,9 @@ private:
 		float VisBurst = -1.f;                  // visible: seconds since its burst was shown; < 0 whole
 		float BaseDist = -1.f;                  // O3: cm along the branch from where it leaves its parent (< 0 unknown)
 		float TrailDist = -1.f;                 // O3: cm to the nearest trail bark when it grew (< 0 no trail)
+		float Seen = -1.f;                      // N2c: metres of trail that see it when it grew (< 0 not tested)
+		bool bLit = true;                       // N2c: a clear line to the noon sun when it grew
+		float BreathShift = 0.f;                // N2c (display): seconds added to its breath clock (Leaf.PuffBreath)
 		bool bCarried = false;                  // N2b: an ant holds it (not drawn on the bark)
 		bool bFired = false;                    // N2b: fired and spent (nothing left on the bark)
 	};
@@ -640,6 +683,8 @@ private:
 	void GrowNearWork(int32 Count, const TArray<FVector>& Trail, const TArray<double>& WorkZ, FRandomStream& R, bool bLate);
 	/** O3: the spore motes over the whole puffballs (SporeMesh section 1). */
 	void UpdateMotes();
+	/** N2c: the breath of the whole puffballs (SporeMesh section 2) and its sound. */
+	void UpdateBreaths();
 	/** O3 (test log, day end): along today's line routes, how often the nearest whole puffball lies behind wood (the trunk or a branch). */
 	void LogPuffballSides() const;
 	/** The top of puffball P (its pore). */
@@ -786,6 +831,9 @@ private:
 	/** O3: no trail at dawn, so one more puffball grows near today's first line once it is laid. */
 	bool bLatePuffballDue = false;
 	int32 MoteQuadCap = 0;
+	int32 BreathQuadCap = 0;
+	/** N2c (display): each puffball's last breath played (its sound once per breath). */
+	TArray<int32> BreathSeen;
 
 	// Puff shot (sim).
 	TWeakObjectPtr<AAntPawn> PodCarrier;
