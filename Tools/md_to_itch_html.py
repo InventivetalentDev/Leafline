@@ -19,6 +19,7 @@ def inline(t):
 def convert(src):
     src = re.sub(r'<!--.*?-->', '', src, flags=re.S)
     body = src.split('\n---\n', 1)[1] if '\n---\n' in src else src
+    body = body.split('\n---\n', 1)[0]  # a second --- ends the page: notes after it (shot lists, drafts) are not pasted
     out, para, lst, table = [], [], None, []
     def flush_para():
         if para:

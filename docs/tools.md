@@ -92,7 +92,7 @@ Tools/auto20_seeds.sh compare <labelA> <labelB>        # B minus A, seed by seed
 
 ## md_to_itch_html.py
 
-`py -3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. Regenerate the `.html` after editing the `.md`.
+`py -3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. A second `---` line ends the page text: notes after it (the Game Off page's screenshot list and update draft) are left out too. Regenerate the `.html` after editing the `.md`.
 
 ## econ_sim.py
 
