@@ -137,11 +137,11 @@ void AAntShadows::Tick(float DeltaTime)
 	// The ring profile: radius fraction and alpha fraction per ring (the centre is full).
 	const float RingR[DiscRings] = { 1.f / 3.f, 2.f / 3.f, 1.f };
 	const float RingA[DiscRings] = { T.InnerAlpha, T.MidAlpha, 0.f };
-	FVector2D Rim[Segments];
+	FVector2D DiscRim[Segments];
 	for (int32 k = 0; k < Segments; ++k)
 	{
 		const float A = 2.f * PI * k / Segments;
-		Rim[k] = FVector2D(FMath::Cos(A), FMath::Sin(A));
+		DiscRim[k] = FVector2D(FMath::Cos(A), FMath::Sin(A));
 	}
 
 	int32 Drawn = 0, Ants = 0;
@@ -273,7 +273,7 @@ void AAntShadows::Tick(float DeltaTime)
 			RC.A = CentreA * RingA[r];
 			for (int32 k = 0; k < Segments; ++k)
 			{
-				const FVector Off = Centre2 + Fwd * (Rim[k].X * HalfL * RingR[r]) + Right * (Rim[k].Y * HalfW * RingR[r]);
+				const FVector Off = Centre2 + Fwd * (DiscRim[k].X * HalfL * RingR[r]) + Right * (DiscRim[k].Y * HalfW * RingR[r]);
 				Verts[B + 1 + r * Segments + k] = Place(Off);
 				Colors[B + 1 + r * Segments + k] = RC;
 			}
