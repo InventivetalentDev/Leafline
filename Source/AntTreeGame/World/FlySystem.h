@@ -169,12 +169,14 @@ struct FFliesTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look") float ReadShadowAlpha = 0.65f;
 	/** O8: the hum carries (Leaf.Tune flies bHumCarries): its volume follows the listener's distance to the ball as
 	 *  HumCarryVolume x min(1, HumCarryRef / d), fading to silence over the last 30% before HumCarryMax, so it is heard
-	 *  over the wind bed and the music from about 15 m and grows as the ant nears. Off: the O2 hum (HumVolume, linear
-	 *  from HumInner to HumInner + HumFalloff). The clinging share and pitch apply both ways. */
+	 *  over the calm wind bed and the music to about 18 m and grows as the ant nears. Off: the O2 hum (HumVolume, linear
+	 *  from HumInner to HumInner + HumFalloff). The clinging share and pitch apply both ways.
+	 *  F1 (owner, 29 Nov: "flies sound is too loud"): 1.0 / 250 / 2200, was 3.0 / 400 / 4000. At 2 m 12.8 dB under the
+	 *  gust loop (two swarms 9.4 dB under), audible in calm air at 10 m, under the calm bed in every band at 20 m. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bHumCarries = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryVolume = 3.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryRef = 400.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryMax = 4000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryVolume = 1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryRef = 250.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound") float HumCarryMax = 2200.f;
 	/** O8 (overseer, 28 Nov: "what do flies actually do?"), the harm shown (Leaf.Tune flies bShowPester): while a laden ant
 	 *  is pestered the flies close in tight round its piece, the ant tosses its head and the piece wobbles harder toward
 	 *  the drop, and the shake as it lets go is longer and larger. Visual only (the ant keeps walking: stopping it would
