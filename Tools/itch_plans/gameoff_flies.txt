@@ -1,0 +1,52 @@
+# Game Off page, retake 8b (29 Nov): the swarm close round the laden scout on its trail (shot 8's staging, the camera
+# much closer and lower; ScatterRadius 0 so it stays); each moment HUD on, then off.
+0|Leaf.Bird 0
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Pool 6
+0|Leaf.StartDay 1 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.TestLines 2 0.6 climb
+10|Leaf.Tune flies ScatterRadius 0
+15|Leaf.Hold follow 3
+19|Leaf.Carry 0.5
+19.5|Leaf.FliesNow ant 25
+19.8|Leaf.Tune cam BoomLength 95
+19.9|Leaf.Tune cam DepthOfFieldFstop 0
+20|Leaf.Aim up 6
+23|SHOT f23
+23.2|showhud
+23.5|SHOT f23-nohud
+23.7|showhud
+25|SHOT f25
+25.2|showhud
+25.5|SHOT f25-nohud
+25.7|showhud
+27|SHOT f27
+27.2|showhud
+27.5|SHOT f27-nohud
+27.7|showhud
+28|Leaf.Aim up 16
+30|SHOT g30
+30.2|showhud
+30.5|SHOT g30-nohud
+30.7|showhud
+32|SHOT g32
+32.2|showhud
+32.5|SHOT g32-nohud
+32.7|showhud
+33|Leaf.Tune cam BoomLength 70
+35|SHOT k35
+35.2|showhud
+35.5|SHOT k35-nohud
+35.7|showhud
+37|SHOT k37
+37.2|showhud
+37.5|SHOT k37-nohud
+37.7|showhud
+38|Leaf.FliesInfo
+39|Leaf.QuitAfter 1
