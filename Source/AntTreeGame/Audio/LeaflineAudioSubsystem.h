@@ -45,6 +45,8 @@ public:
 	void PlayOneShot(FName Sound, float Volume = 1.f, float Pitch = 1.f);
 	/** A one-shot placed in the world (heard from where it is, fading with distance; silent out of earshot). */
 	void PlayOneShotAt(FName Sound, const FVector& Location, float Volume = 1.f, float Pitch = 1.f);
+	/** Placed in the world with its own reach: full within Inner, fading out over Falloff beyond it (cm). */
+	void PlayOneShotAtRange(FName Sound, const FVector& Location, float Volume, float Inner, float Falloff);
 	/** Returns nullptr on load/playback failure. A loop may start at volume zero. */
 	ULeaflineAudioLoop* StartLoop(FName Sound, float Volume = 1.f);
 	/** A loop placed in the world: full volume within Inner of the listener, silent at Inner + Falloff (cm). Move it with

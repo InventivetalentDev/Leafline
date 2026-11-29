@@ -19,6 +19,8 @@ namespace
 	/** Leaf.PodFire ... wait: retries left (every 0.25 sim s until an arc reaches the bird). */
 	int32 GFireRetries = 0;
 	int32 GAimRetries = 0;
+	/** N2c: the puffball Leaf.PodView last looked at (Leaf.PuffBreath -1 starts its breath). */
+	int32 GLastViewPuff = 0;
 	/** The bird's distance from the launch over the retries (m; the log says how near it came). */
 	float GWaitMin = 1e9f, GWaitMax = 0.f;
 
@@ -306,7 +308,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodView(
 		TEXT("Leaf.PodView"),
-		TEXT("Leaf.PodView <n> <metres> [trail|look]: the motes' check (overseer, 28 Nov): put the controlled ant on today's line routes at the point nearest to metres (straight) from puffball n, and turn the follow camera along the route toward the cut (trail, default: a player walking up, not told where to look) or at the puffball (look). Logs the distance and the angle between the view and the puffball."),
+		TEXT("Leaf.PodView <n> <metres> [trail|look|eye|off]: the motes' check (eye: the camera held 1 m over the trail point looking at the puffball; off ends that hold) (overseer, 28 Nov): put the controlled ant on today's line routes at the point nearest to metres (straight) from puffball n, and turn the follow camera along the route toward the cut (trail, default: a player walking up, not told where to look) or at the puffball (look). Logs the distance and the angle between the view and the puffball."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			ABirdSystem* B = ShotBird(World);
@@ -317,29 +319,71 @@ namespace
 			FVector PPos, PN, PAlong;
 			float Dia = 0.f;
 			bool bBurst = false;
-			if (!B->GetPuffball(FCString::Atoi(*Args[0]), PPos, PN, PAlong, Dia, bBurst))
+			const float Want = FCString::Atof(*Args[1]) * 100.f;
+			ATreeActor* SightTree = ATreeActor::Get(World);
+			// The route point within 3 m of the distance that sees puffball i (Err < -500), else the nearest to the distance.
+			auto Search = [&](int32 i, const FTrailPoint*& OutBest, const FTrailPoint*& OutNext, float& OutErr)
+			{
+				OutBest = OutNext = nullptr;
+				OutErr = 1e9f;
+				FVector Pp, Pn, Pa;
+				float D = 0.f;
+				bool bB = false;
+				if (!B->GetPuffball(i, Pp, Pn, Pa, D, bB)) return;
+				for (const FColonyLine& Line : L->GetLines())
+				{
+					for (int32 k = 0; k + 1 < Line.Route.Num(); ++k)
+					{
+						float Err = FMath::Abs(float(FVector::Dist(Line.Route[k].Pos, Pp)) - Want);
+						if (Err < 300.f && SightTree)
+						{
+							double Hit = 1.0;
+							const FVector Eye = Line.Route[k].Pos + Line.Route[k].Normal * 100.f;
+							const FVector Tgt = Pp + Pn * (D * 0.6f);
+							const FVector Dir = (Tgt - Eye).GetSafeNormal();
+							if (!SightTree->GetField().March(Eye, Tgt, -(double)B->Tuning.PuffSightTwig, Hit) && !SightTree->GetField().March(Tgt - Dir * 150.f, Tgt - Dir * 4.f, 2.0, Hit)) Err -= 1000.f;
+						}
+						if (Err < OutErr)
+						{
+							OutErr = Err;
+							OutBest = &Line.Route[k];
+							OutNext = &Line.Route[FMath::Min(k + 4, Line.Route.Num() - 1)];
+						}
+					}
+				}
+			};
+			// best: the first of today's whole puffballs that a route point at this distance sees (else puffball 0).
+			int32 Index = FCString::Atoi(*Args[0]);
+			if (Args[0] == TEXT("best"))
+			{
+				Index = 0;
+				for (int32 i = 0; i < B->NumPuffballs(); ++i)
+				{
+					const FTrailPoint* Bp;
+					const FTrailPoint* Np;
+					float E = 0.f;
+					if (B->GetPuffball(i, PPos, PN, PAlong, Dia, bBurst) && !bBurst)
+					{
+						Search(i, Bp, Np, E);
+						if (E < -500.f) { Index = i; break; }
+					}
+				}
+			}
+			if (!B->GetPuffball(Index, PPos, PN, PAlong, Dia, bBurst))
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodView: no puffball %s"), *Args[0]);
 				return;
 			}
-			const float Want = FCString::Atof(*Args[1]) * 100.f;
-			const bool bLook = Args.Num() > 2 && Args[2].ToLower() == TEXT("look");
+			GLastViewPuff = Index;
+			const bool bEyeView = Args.Num() > 2 && Args[2].ToLower() == TEXT("eye");
+			const bool bLook = bEyeView || (Args.Num() > 2 && Args[2].ToLower() == TEXT("look"));
+			if (AAntCamera* C0 = PC->GetAntCamera()) C0->EndExternalDrive();
+			// N2c: among route points within 3 m of the distance asked, one that sees the puffball (a player passing along
+			// the trail gets that view); else the nearest to the distance.
 			const FTrailPoint* Best = nullptr;
 			const FTrailPoint* Next = nullptr;
 			float BestErr = 1e9f;
-			for (const FColonyLine& Line : L->GetLines())
-			{
-				for (int32 k = 0; k + 1 < Line.Route.Num(); ++k)
-				{
-					const float Err = FMath::Abs(float(FVector::Dist(Line.Route[k].Pos, PPos)) - Want);
-					if (Err < BestErr)
-					{
-						BestErr = Err;
-						Best = &Line.Route[k];
-						Next = &Line.Route[FMath::Min(k + 4, Line.Route.Num() - 1)];
-					}
-				}
-			}
+			Search(Index, Best, Next, BestErr);
 			if (!Best)
 			{
 				UE_LOG(LogLeafline, Warning, TEXT("Leaf.PodView: no line routes today (Leaf.TestLines first)"));
@@ -350,7 +394,16 @@ namespace
 			AAntCamera* Cam = PC->GetAntCamera();
 			const FVector Dir = bLook ? (PPos - Best->Pos).GetSafeNormal() : Up;
 			const float Pitch = bLook ? FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Dir.Z, -1.f, 1.f))) : FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Dir.Z, -1.f, 1.f))), -30.f, 30.f);
-			if (Cam)
+			if (Cam && bEyeView)
+			{
+				// eye: the camera held 1 m over this trail point, looking at the puffball's top (what a player standing
+				// here sees when glancing toward it).
+				const FVector Eye = Best->Pos + Best->Normal * 100.f;
+				const FVector Look = PPos + PN * (Dia * 0.7f);
+				Cam->BeginExternalDrive();
+				Cam->DriveExternal(FTransform((Look - Eye).Rotation(), Eye), Cam->GetFieldOfView(), Look);
+			}
+			else if (Cam)
 			{
 				Cam->SetTarget(A, false);
 				// After the camera's next ticks have caught up with the teleport (as Leaf.PuffballGo does), then held a moment.
@@ -378,10 +431,21 @@ namespace
 				}
 			}
 			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Dir, (PPos - Best->Pos).GetSafeNormal()), -1.f, 1.f)));
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: worker %d on a line route %.1f m from puffball %s (%.0f cm, %s), view %s, %.0f degrees off the puffball"),
-				A->GetWorkerIndex(), FVector::Dist(Best->Pos, PPos) / 100.0, *Args[0], Dia, bBurst ? TEXT("burst") : TEXT("whole"),
-				bLook ? TEXT("at the puffball") : TEXT("along the route toward the cut"), Off);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: worker %d on a line route %.1f m from puffball %d (%.0f cm, %s), view %s, %.0f degrees off the puffball%s"),
+				A->GetWorkerIndex(), FVector::Dist(Best->Pos, PPos) / 100.0, Index, Dia, bBurst ? TEXT("burst") : TEXT("whole"),
+				bEyeView ? TEXT("held over the trail at the puffball") : bLook ? TEXT("at the puffball") : TEXT("along the route toward the cut"), Off,
+				BestErr < -500.f ? TEXT("; this point sees it") : TEXT("; no route point at this distance sees it"));
 			UE_LOG(LogLeafline, Log, TEXT("Leaf.PodView: the column from 1 m over the ant:%s"), *Sight);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdPuffBreath(
+		TEXT("Leaf.PuffBreath"),
+		TEXT("Leaf.PuffBreath [n]: puffball n (default 0) breathes now: its breath clock is shifted so a new breath starts (N2c, shots; display only)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			// -1: the puffball Leaf.PodView last looked at.
+			const int32 N = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 0;
+			if (ABirdSystem* B = ShotBird(World)) B->DebugBreathNow(N < 0 ? GLastViewPuff : N);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPodInfo(

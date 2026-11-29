@@ -180,6 +180,11 @@ void ULeaflineAudioSubsystem::PlayOneShotAt(FName Sound, const FVector& Location
 	if (AllowOneShot(Sound, Volume)) CreateVoice(Sound, Volume, Pitch, false, &Location);
 }
 
+void ULeaflineAudioSubsystem::PlayOneShotAtRange(FName Sound, const FVector& Location, float Volume, float Inner, float Falloff)
+{
+	if (AllowOneShot(Sound, Volume)) CreateVoice(Sound, Volume, 1.f, false, &Location, FMath::Max(Inner, 1.f), FMath::Max(Falloff, 1.f));
+}
+
 bool ULeaflineAudioSubsystem::AllowOneShot(FName Sound, float& Volume)
 {
 	if (PlaybackSpeed > 1.5f)

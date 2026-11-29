@@ -296,6 +296,10 @@ private:
 	/** Where the harvest camera should be for the current view. */
 	void UpdateHarvestCamera(float Dt);
 	void UpdateSun(float Dt, bool bSnap);
+public:
+	/** N2c: toward the sun at the day's time T (0 morning, 0.5 noon, 1 evening), as UpdateSun sets it. */
+	FVector GetSunToward(float T) const;
+private:
 	/** Seed of a stage's tree (never 0). */
 	int32 SeedForStage(int32 InStage) const;
 

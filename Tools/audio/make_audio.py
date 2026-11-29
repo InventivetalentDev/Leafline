@@ -452,6 +452,20 @@ def bird_alarm():
         if at > 0.45: break
     return norm(fade(y, 0.003, 0.03), -11.0)
 
+def puffball_breath():
+    """A whole puffball breathing out its spores (N2c): a very soft "pff". 0.55 s of breathy air (pink noise in bands round
+    a centre easing from 1.6 kHz to 800 Hz, 350 Hz to 3.5 kHz), swelling in and out (sin^2), no onset. Peak -24 dBFS,
+    played at BreathVolume 0.12 and only within about 12 m (PlayOneShotAtRange): under a footstep (step_01 peaks -27 dBFS,
+    played at 0.18). earshot (29 Nov, the best of four takes): "a short swish" z +4.0 (strong), "a fast whoosh" +3.6, "a
+    quick swipe" +3.6; "a snare hit" +2.1 (the first take, with a quick onset and a lip, read "a snare hit" +4.1)."""
+    r = rng_for("bb"); n = N(0.55); t = tarr(n); p = t / t[-1]
+    air = pink(n, r); y = np.zeros(n)
+    cen = 1600 * (800 / 1600) ** p
+    for c in [500, 800, 1300, 2000, 3200]:
+        y += band(air, c * 0.7, c * 1.4, 2) * np.exp(-0.5 * (np.log2(cen / c) / 0.9) ** 2)
+    y = band(y, 350, 3500, 3) * np.sin(np.pi * np.minimum(t / 0.55, 1)) ** 2
+    return norm(fade(y, 0.01, 0.08), -24.0)
+
 # ---------- main ----------
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -472,6 +486,7 @@ def main():
     write("flies_hum", flies_hum())
     write("puffball_pop", puffball_pop())
     write("puff_launch", puff_launch()); write("bird_alarm", bird_alarm())
+    write("puffball_breath", puffball_breath())
     print("done ->", os.path.abspath(OUT))
 
 if __name__ == "__main__":

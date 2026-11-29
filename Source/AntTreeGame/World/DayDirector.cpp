@@ -1629,6 +1629,15 @@ void ADayDirector::Tick(float DeltaTime)
 	UpdateSun(DeltaTime, false);
 }
 
+FVector ADayDirector::GetSunToward(float T) const
+{
+	T = FMath::Clamp(T, 0.f, 1.f);
+	const float Pitch = T < 0.5f ? FMath::Lerp(Tuning.SunPitchMorning, Tuning.SunPitchNoon, T * 2.f)
+	                             : FMath::Lerp(Tuning.SunPitchNoon, Tuning.SunPitchEvening, (T - 0.5f) * 2.f);
+	// The light travels along its forward; the sun is the other way.
+	return -FRotator(Pitch, SunYaw + T * 70.f, 0.f).Vector();
+}
+
 void ADayDirector::UpdateSun(float Dt, bool bSnap)
 {
 	if (!Sun.IsValid()) return;
