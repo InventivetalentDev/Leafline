@@ -130,7 +130,7 @@ struct FAntMoveTuning
 	 *  stick means on screen now (the live camera's exact reading, weighted by how well the bark is seen) for
 	 *  JunctionAfterSeconds. Once per junction: it re-arms only away from every junction zone. Open bark is unchanged.
 	 *  Leaf.Tune move bJunctionSteer True. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionSteer = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") bool bJunctionSteer = true;
 	/** Junction steer: how fast the held direction turns toward the screen reading (1/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Controls") float JunctionFollowRate = 10.f;
 	/** Junction steer: how long after the crossing it follows the screen reading (s). */

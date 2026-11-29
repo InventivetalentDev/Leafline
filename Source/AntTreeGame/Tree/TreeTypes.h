@@ -166,7 +166,7 @@ struct FTreeParams
 	 *  after every other branch from a random stream of its own, so the rest of the tree is the same tree (appended branches
 	 *  and leaves; a leaf near the top that the new wood would pass through is left out, which shifts the leaf indices after
 	 *  it, so a one-tree save's bites are dropped when the switch changes mid-stage). Off: the tree as before. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") bool bCrownTop = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") bool bCrownTop = true;
 	/** Crown top: boughs in the ring (4 since 28 Nov evening: 6 crowded the follow camera at the ring), and the leader's length (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") int32 CrownTopBoughs = 4;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh") float CrownLeaderLength = 1800.f;

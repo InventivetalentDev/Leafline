@@ -51,7 +51,7 @@ struct FForestFloorTuning
 	 *  beside it. Visual only: litter on a path is mostly left out and the rest lies flat, no grass or twigs grow on it, and
 	 *  the ground shows a bare packed tone if M_Ground3 exists (Tools/materials/ground3_path.hlsl). The walking field and
 	 *  everything else on the floor are unchanged (drop decisions use a hash, not the floor's random stream). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") bool bWornPaths = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") bool bWornPaths = true;
 	/** Half width of a path's bare core (cm); the edge fades over PathEdge beyond it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathHalf = 90.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paths") float PathEdge = 80.f;
@@ -72,7 +72,7 @@ struct FForestFloorTuning
 
 	/** L4: low shrubs (no collision) between the grass and the grove's understory, outside the walking boundary (70 m plus
 	 *  8 m), so beyond every corridor, path and route. A few woody stems, a dark core and a shell of leaves each. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") bool bShrubs = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") bool bShrubs = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") int32 Shrubs = 44;
 	/** Distance of a shrub's foot from the trunk axis (cm). ShrubMin keeps the whole crown beyond the walking boundary. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shrubs") float ShrubMin = 8800.f;

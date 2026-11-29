@@ -372,7 +372,7 @@ struct FNestGrowthTuning
 	GENERATED_BODY()
 
 	/** The switch for both the mound's growth and the nest screen's fungus chamber. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bGrow = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bGrow = true;
 	/** The fungus chamber on the nest screen (with bGrow). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bFungusChamber = true;
 	/** On the nest screen: each milestone already reached shows as a small full chamber beside the main one. */

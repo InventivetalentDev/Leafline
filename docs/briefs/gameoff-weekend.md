@@ -19,6 +19,7 @@ Rules that still hold: everything in `CLAUDE.md` (math only, nothing licensed, o
 Two rules for the weekend:
 
 1. **Every gameplay change gets an off switch** (a tuning flag and a `Leaf.` command), as on 14 and 15 Nov. The default flips on only after its acceptance test passes. The owner turns things off on Monday rather than reverting.
+1a. **On by default, the owner vetoes** (the owner, 29 Nov: "either you gotta tell me *how* to actually do shit or just turn stuff on by default and i can veto it"). Anything that has passed its own tests goes on by default, look items included; nothing waits for the owner's yes any more. Every report that asks the owner to try or judge something gives, in that message, what it changes in plain words and the exact console command that turns it off in the packaged game (with how to open the console there).
 2. **Main stays the integrator.** Agents work in their own worktrees on branches and touch only the files of their package. Main merges, builds materials and assets in the editor, runs the unattended days and packages. Do not build features in the main session while agents can.
 
 ## Wave 0: Windows (main, first)
@@ -106,7 +107,7 @@ iCeeker: "forced along ways the player doesn't want; controls feel terrible at t
 ## Wave 2: look (Sunday; ∥ with Wave 1 where the files allow)
 
 - **L1 Treetop and shadows.** iCeeker: "the treetop looks weird; tree shadows make no sense". Start with shots: from the nest looking up, from 40 m, from the top, at morning, noon and evening sun. Name what is wrong before fixing (likely candidates: the crown ends in bare tube ends; leaf cards read as flat from above; distant-shadow cut-off; the grove's shadows fall the wrong way against the sun step). Codex reviews the shots against the target image `Art/Concept/Codex/2026-11-12/initial/01-tree-ascent.png`.
-- **L2 Parked look switches, for the owner's verdict.** `Leaf.Relief 1` (hills beyond 90 m) and the trunk-to-ground fillet. Take before and after shots from the nest and from 40 m; fix what the shots show; propose a default.
+- **L2 Parked look switches** (since 29 Nov: on by default once their tests pass; the owner vetoes). `Leaf.Relief 1` (hills beyond 90 m) and the trunk-to-ground fillet. Take before and after shots from the nest and from 40 m; fix what the shots show; propose a default.
 - **L3 Contact shadow** under the ant (a soft dark disc on the bark, carried by the ant, from `docs/briefs/ant-and-ground.md`), for scouts and recruits.
 - **L4 Floor.** Paths worn through the litter radiating from the nest toward the trunk and roots (math in the floor's scatter and `M_Ground2`), and low shrubs between the grass and the understory. From `docs/briefs/floor-from-above.md`.
 - **L5 Leftovers from the plan.** Dark cutaway views near junctions while walking; leaf tone variation across the crown; the fillet items still open under M5e.

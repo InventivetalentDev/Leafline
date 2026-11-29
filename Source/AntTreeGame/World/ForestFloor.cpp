@@ -401,7 +401,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdFloorL4(
 		TEXT("Leaf.FloorL4"),
-		TEXT("Leaf.FloorL4 [0|1] [paths|shrubs]: L4's worn paths (the litter and, with M_Ground3, the ground) and low shrubs on the forest floor, both or one (default off); rebuilds the floor. No argument logs the state."),
+		TEXT("Leaf.FloorL4 [0|1] [paths|shrubs]: L4's worn paths (the litter and, with M_Ground3, the ground) and low shrubs on the forest floor, both or one (default on); rebuilds the floor. No argument logs the state."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) return;
