@@ -459,7 +459,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdCrownTop(
 		TEXT("Leaf.CrownTop"),
-		TEXT("Leaf.CrownTop [0|1]: L1 crown top: a leafy leader out of the trunk's tip and a ring of short upward boughs below it (1) (1, default) or the bare rounded tip as before (0); no argument toggles. Grows today's tree again, fresh."),
+		TEXT("Leaf.CrownTop [0|1]: L1 crown top: a leafy leader out of the trunk's tip and a ring of short upward boughs below it (1, default) or the bare rounded tip as before (0); no argument toggles. Grows today's tree again, fresh."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { CrownTop(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdRootBark(
