@@ -2109,14 +2109,55 @@ void AAntPawn::SetPieceGuarded(bool bGuarded)
 	if (!GuardMesh) return;
 	if (bPieceGuarded)
 	{
-		// Standing on the piece's upper rim (the piece is upright in its XZ plane, centred R * 0.95 up), facing along it.
+		// Standing on the piece's top edge (the leaf margin side), facing along it. The spot is read from the piece's own
+		// outline (section 0: vertex 0 the centre, then the rim loop), so the guard's feet follow the real surface at any
+		// size, cup and serration. The piece's poses (walking shake, grip, rides, a recruit's far-view scale-up) move the
+		// fragment component and the guard rides with it as its child. Until 29 Nov it stood at a fixed 1.9 R + 0.4, the
+		// top of the old full disc: 0.33 R (5 to 16 cm) above the flat margin edge at about 1.57 R (playtest: "guard ant
+		// on the leaf floats in mid-air").
 		const AFlySystem* Flies = AFlySystem::Get(this);
 		const float S = Flies ? Flies->Tuning.GuardScale : 0.33f;
 		const float R = 0.5f * DiameterForSize(CarriedSize);
 		if (GuardMesh->GetStaticMesh() != Body->GetStaticMesh()) GuardMesh->SetStaticMesh(Body->GetStaticMesh());
 		GuardMesh->SetMaterial(0, Body->GetMaterial(0));
-		GuardMesh->SetRelativeLocationAndRotation(FVector(-2.f, 0.f, R * 1.9f + 0.4f), FRotator::ZeroRotator);
+		FVector Spot(-2.f, 0.f, R * 1.57f);
+		float Pitch = 0.f;
+		const FProcMeshSection* Sec = FragmentMesh ? FragmentMesh->GetProcMeshSection(0) : nullptr;
+		if (Sec && Sec->ProcVertexBuffer.Num() > 3)
+		{
+			const TArray<FProcMeshVertex>& VB = Sec->ProcVertexBuffer;
+			const FVector C = VB[0].Position;
+			// The top of the outline at local X: the highest rim edge crossing it, with the cup's offset across the plane.
+			auto TopAt = [&VB, &C](double X, FVector& Out) -> bool
+			{
+				bool bAny = false;
+				const int32 M = VB.Num() - 1;
+				for (int32 i = 0; i < M; ++i)
+				{
+					const FVector A = VB[1 + i].Position, B = VB[1 + (i + 1) % M].Position;
+					if ((A.X - X) * (B.X - X) > 0.0 || FMath::IsNearlyEqual(A.X, B.X)) continue;
+					const FVector P = FMath::Lerp(A, B, (X - A.X) / (B.X - A.X));
+					if (P.Z > C.Z && (!bAny || P.Z > Out.Z)) { Out = P; bAny = true; }
+				}
+				return bAny;
+			};
+			// Over the guard's body length the edge is serrated: stand on the teeth (never sunk into one), tilted to match.
+			const double Half = FMath::Clamp(7.0 * S, 0.5, 0.25 * R);
+			FVector Mid, Front, Back;
+			if (TopAt(C.X, Mid))
+			{
+				Spot = Mid;
+				if (TopAt(C.X + Half, Front) && TopAt(C.X - Half, Back))
+				{
+					Spot.Z = FMath::Max(Mid.Z, 0.5 * (Front.Z + Back.Z));
+					Pitch = FMath::RadiansToDegrees(FMath::Atan2(Front.Z - Back.Z, 2.0 * Half));
+				}
+			}
+		}
+		GuardMesh->SetRelativeLocationAndRotation(Spot, FRotator(Pitch, 0.f, 0.f));
 		GuardMesh->SetRelativeScale3D(FVector(S));
+		UE_LOG(LogLeafline, Log, TEXT("Guard: %s's piece (size %.2f, %.0f cm across%s) has its guard on the top edge at %.1f cm (%.2f R), %.1f cm off the plane, pitch %.1f"),
+			*GetName(), CarriedSize, 2.f * R, bCarriedPrize ? TEXT(", prize rim") : TEXT(""), Spot.Z, Spot.Z / FMath::Max(R, 1.f), Spot.Y, Pitch);
 	}
 	GuardMesh->SetVisibility(bPieceGuarded);
 }
@@ -2361,6 +2402,10 @@ void AAntPawn::SetFragment(float Size01)
 	{
 		const AFlySystem* Flies = AFlySystem::Get(this);
 		SetPieceGuarded(Flies && Flies->AreScoutPiecesGuarded());
+	}
+	else if (bPieceGuarded)
+	{
+		SetPieceGuarded(true); // a new piece under a guard already on: stand on this one's edge, not the last one's
 	}
 }
 
