@@ -7,7 +7,7 @@
 set -u
 cd "$(dirname "$0")/.."
 N=${N:-50}; NB=${NB:-20}; H=${HOLD:-0.6}
-per() { awk "BEGIN{print int($1*2+8)}"; }
+per() { awk "BEGIN{print int($1*2.8+10)}"; }
 T=8; C="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.Tune wind CalmMin 9000,Leaf.Tune wind CalmMax 9000,Leaf.StartDay 1"
 C="$C,Leaf.Delay 6 Leaf.Tune cut bCutPollButtons False"
 suite() { C="$C,Leaf.Delay $T Leaf.GoLeaf,Leaf.Delay $((T+1)) Leaf.CutInputTest $1 $H $2"; T=$((T + 1 + $(per $3))); }
