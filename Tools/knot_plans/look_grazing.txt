@@ -1,0 +1,56 @@
+0|Leaf.Tune day BaseSeed 1112
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Recruits 1
+0|Leaf.StartDay 2
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.Cues 0
+0|Leaf.Bird 0
+0|Leaf.BuildLine 0
+0|Leaf.Cinematic 1
+0|Leaf.Tune look SunTimeOverride 0.5
+5|Leaf.KnotDents 0
+6|Leaf.GoKnot 14
+7.0|Leaf.KnotView 14 120 25
+9.0|SHOT off-k14-below
+10.0|Leaf.KnotView 14 -120 25
+12.0|SHOT off-k14-above
+13.0|Leaf.KnotView 14 50 12
+15.0|SHOT off-k14-low
+16.0|Leaf.KnotView 14 0 60
+18.0|SHOT off-k14-side
+18.5|Leaf.KnotView off
+19|Leaf.GoKnot 2
+20.0|Leaf.KnotView 2 120 25
+22.0|SHOT off-k2-below
+23.0|Leaf.KnotView 2 -120 25
+25.0|SHOT off-k2-above
+26.0|Leaf.KnotView 2 50 12
+28.0|SHOT off-k2-low
+29.0|Leaf.KnotView 2 0 60
+31.0|SHOT off-k2-side
+31.5|Leaf.KnotView off
+32|Leaf.KnotDents 1
+33|Leaf.GoKnot 14
+34.0|Leaf.KnotView 14 120 25
+36.0|SHOT on-k14-below
+37.0|Leaf.KnotView 14 -120 25
+39.0|SHOT on-k14-above
+40.0|Leaf.KnotView 14 50 12
+42.0|SHOT on-k14-low
+43.0|Leaf.KnotView 14 0 60
+45.0|SHOT on-k14-side
+45.5|Leaf.KnotView off
+46|Leaf.GoKnot 2
+47.0|Leaf.KnotView 2 120 25
+49.0|SHOT on-k2-below
+50.0|Leaf.KnotView 2 -120 25
+52.0|SHOT on-k2-above
+53.0|Leaf.KnotView 2 50 12
+55.0|SHOT on-k2-low
+56.0|Leaf.KnotView 2 0 60
+58.0|SHOT on-k2-side
+58.5|Leaf.KnotView off
+59|Leaf.QuitAfter 2

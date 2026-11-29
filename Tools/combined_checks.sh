@@ -10,7 +10,8 @@
 #   shots  all on: ground, mid-trunk, crown, nest and close views for clashes (nest growth with the worn paths, the crown top
 #          under grove shadows), noon and evening, 1920x1080, on the three trees.
 #   knots  all on: Leaf.KnotWalk over knots 2 (trunk), 5 (side of a limb) and 4 (under a limb) of tree 1, every path, speed and
-#          load (54 walks). CASE=off: the same with every item off.
+#          load (54 walks). CASE=off: the same with every item off. DENTS=1: knot dents on as well (Leaf.KnotDents 1, without
+#          force: the log says whether M_TreeBark5 let them in).
 # The switches: ON / OFF below (the off list is the owner's off list, as typed in the console).
 # Output: Saved/RefShots/combined-<mode>-<label>/ (shots, csv copies, summary.txt), log Saved/Logs/Combined-<mode>-<label>.log.
 set -u
@@ -113,6 +114,7 @@ case "$MODE" in
 		;;
 	knots)
 		if [ "${CASE:-on}" = off ]; then CMDS="$CMDS,$OFF"; else CMDS="$CMDS,$ON"; fi
+		[ "${DENTS:-0}" = 1 ] && CMDS="$CMDS,Leaf.KnotDents 1"
 		t=6
 		for k in 2 5 4; do add $t "Leaf.KnotWalk $k all all both"; t=$((t + ${KNOTGAP:-330})); done
 		;;
@@ -141,7 +143,7 @@ case "$MODE" in
 		echo "$i of ${#NAMES[@]} shots in $OUT"
 		;;
 	knots)
-		grep -a "LogLeafline" "$F" | grep -a "KnotWalk" | sed 's/^.*LogLeafline: //' | tee "$OUT/summary.txt"
+		grep -a "LogLeafline" "$F" | grep -a -E "KnotWalk|KnotDents|Knot dents" | sed 's/^.*LogLeafline: //' | tee "$OUT/summary.txt"
 		;;
 	perf)
 		mapfile -t CSVS < <(find "$CSVDIR" -name '*.csv' -newer "$MARK" | sort)
