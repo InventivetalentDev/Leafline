@@ -10,7 +10,7 @@
 #   shots  all on: ground, mid-trunk, crown, nest and close views for clashes (nest growth with the worn paths, the crown top
 #          under grove shadows), noon and evening, 1920x1080, on the three trees.
 #   knots  all on: Leaf.KnotWalk over knots 2 (trunk), 5 (side of a limb) and 4 (under a limb) of tree 1, every path, speed and
-#          load (54 walks), then the highest knot on trees 1 to 3.
+#          load (54 walks). CASE=off: the same with every item off.
 # The switches: ON / OFF below (the off list is the owner's off list, as typed in the console).
 # Output: Saved/RefShots/combined-<mode>-<label>/ (shots, csv copies, summary.txt), log Saved/Logs/Combined-<mode>-<label>.log.
 set -u
@@ -52,8 +52,9 @@ case "$MODE" in
 	perf)
 		CMDS="$CMDS,t.MaxFPS 0,r.VSync 0,Leaf.Tune look SunTimeOverride 0,Leaf.Cinematic 1"
 		t=4
-		for tree in 1 2 3; do
+		for tree in 1 2 3; do   # PERFTREE=n: only that tree in this run (the command line is limited to 8191 characters)
 			[ $tree -gt 1 ] && { nexttree $t; t=$T; }
+			[ -n "${PERFTREE:-}" ] && [ $tree != "$PERFTREE" ] && continue
 			for spot in nest mid crown; do
 				for rep in 1 2; do
 					for cs in off on; do
@@ -76,13 +77,42 @@ case "$MODE" in
 				add $t "Leaf.Tune look SunTimeOverride $([ $sun = noon ] && echo 0.5 || echo 1.0)"; t=$((t + 2))
 				for spot in ground mid crown top nest nestlook nestabove; do
 					place $t $spot; shot $((t + 3)) "t$tree-$sun-$spot"; t=$((t + 5))
-					[ ${spot#nest} != $spot ] && [ $spot != nest ] && { place $t nestoff; t=$((t + 1)); }
+					[ "${spot#nest}" != "$spot" ] && [ $spot != nest ] && { place $t nestoff; t=$((t + 1)); }
 				done
 			done
 		done
 		;;
+	clash)
+		# Pairs for clashes, noon, HUD build line on (the view's Leaf.Goto): the nest grown to the last stage (Leaf.Give 3000)
+		# with all on, without the worn paths and shrubs, without the nest growth; the crown spot and the top with the crown
+		# top on and off; the top in the evening with grove shadows on and off. On each of the three trees.
+		CMDS="$CMDS,$ON,Leaf.BuildLine 1,Leaf.Tune look SunTimeOverride 0.5,Leaf.Give 3000"
+		t=4
+		for tree in 1 2 3; do
+			[ $tree -gt 1 ] && { nexttree $t; t=$T; }
+			add $t "Leaf.NestGrowth refresh"; t=$((t + 2))
+			for v in all nopaths nogrowth; do
+				case $v in nopaths) add $t "Leaf.FloorL4 0";; nogrowth) add $t "Leaf.FloorL4 1"; add $t "Leaf.NestGrowth 0";; esac
+				t=$((t + 3))
+				for spot in nest nestlook nestabove; do
+					place $t $spot; shot $((t + 3)) "t$tree-$v-$spot"; t=$((t + 5))
+					[ $spot != nest ] && { place $t nestoff; t=$((t + 1)); }
+				done
+			done
+			add $t "Leaf.NestGrowth 1"; t=$((t + 2))
+			for ct in 1 0; do
+				add $t "Leaf.CrownTop $ct"; t=$((t + 4))
+				for spot in crown top; do place $t $spot; shot $((t + 3)) "t$tree-crowntop$ct-$spot"; t=$((t + 5)); done
+			done
+			add $t "Leaf.CrownTop 1"; add $t "Leaf.Tune look SunTimeOverride 1.0"; t=$((t + 4))
+			for g in True False; do
+				add $t "Leaf.Tune look bGroveShadows $g"; place $((t + 1)) top; shot $((t + 4)) "t$tree-evening-grove$g-top"; t=$((t + 6))
+			done
+			add $t "Leaf.Tune look bGroveShadows True"; add $t "Leaf.Tune look SunTimeOverride 0.5"; t=$((t + 1))
+		done
+		;;
 	knots)
-		CMDS="$CMDS,$ON"
+		if [ "${CASE:-on}" = off ]; then CMDS="$CMDS,$OFF"; else CMDS="$CMDS,$ON"; fi
 		t=6
 		for k in 2 5 4; do add $t "Leaf.KnotWalk $k all all both"; t=$((t + ${KNOTGAP:-330})); done
 		;;
@@ -90,6 +120,8 @@ case "$MODE" in
 esac
 T=$((t + 3))
 echo "$CMDS" | tr ',' '\n' > "$OUT/plan.txt"
+# cmd.exe refuses a command line over 8191 characters ("The command line is too long."); exec <file> does nothing here.
+[ ${#CMDS} -gt 7700 ] && { echo "the command line is ${#CMDS} characters, too long for cmd: fewer steps per run (PERFTREE)"; exit 1; }
 MARK=$OUT/.marker
 touch "$MARK"
 sleep 1
@@ -100,7 +132,7 @@ F=$ROOT/Saved/Logs/$LOG
 cp "$F" "$OUT/" 2>/dev/null
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
 case "$MODE" in
-	shots)
+	shots|clash)
 		i=0
 		for f in $(find "$SHOTDIR" -maxdepth 1 -name '*.png' -newer "$MARK" | sort); do
 			[ $i -ge ${#NAMES[@]} ] && break
