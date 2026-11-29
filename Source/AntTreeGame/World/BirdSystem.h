@@ -219,6 +219,10 @@ struct FBirdTuning
 	/** The choice weighs each metre of trail that sees a spot by its distance: full from PuffSightFar, a quarter close by
 	 *  (so one that reads from along the trail beats one seen only from beside it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightFar = 1200.f;
+	/** The requirement (overseer, 29 Nov): a trail point within this (cm) sees the spot. The sunward tilt is tried first;
+	 *  if no trail point within it sees the spot, the top is turned toward the trail stretch instead, and only then is the
+	 *  leaf clearance halved (bPuffballInSight). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffSightClose = 1500.f;
 	/** N2c second pass (the overseer, 29 Nov: tucked into the crotch where the branch leaves the trunk, wood surrounds
 	 *  them). Leaf.Tune bird bPuffballOutOnBranch: the spot lies on the branch top from PuffballOutBeyondSkirt past the end
 	 *  of the junction's skirt (the fillet zone, FilletOuter round FilletCenter; where there is none, past the parent's

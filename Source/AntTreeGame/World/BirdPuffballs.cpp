@@ -451,6 +451,7 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 	}
 	const double SightT0 = FPlatformTime::Seconds();
 	int32 SightTested = 0;
+	int32 TrailTilted = 0, LeafRelaxed = 0;
 	const float DiaLo = FMath::Max(Tuning.PuffballDiameterMin, 2.f);
 	const float DiaHi = FMath::Max(Tuning.PuffballDiameterMax, DiaLo);
 	const float NearTrail = FMath::Max(Tuning.PuffballNearTrail, 0.f);
@@ -495,6 +496,7 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 			}
 			FSpot BestSpot{};
 			bool bBest = false;
+			bool bBestClose = false;
 			for (int32 Attempt = 0; Attempt < Attempts; ++Attempt)
 			{
 				const float Dia = R.FRandRange(DiaLo, DiaHi);
@@ -514,74 +516,134 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 				const FVector T = (B.Samples[Seg + 1] - B.Samples[Seg]).GetSafeNormal();
 				if (RingR < Tuning.PuffballMinBoughRadius) { ++Thin; continue; }
 				if (T.IsNearlyZero() || FMath::Abs(T.Z) > 0.8f) { ++Steep; continue; }
-				FVector U = (FVector::UpVector - T * T.Z).GetSafeNormal();
-				if (bSun)
+				const FVector Up0 = (FVector::UpVector - T * T.Z).GetSafeNormal();
+				const float TiltRad = FMath::DegreesToRadians(FMath::Clamp(Tuning.PuffSunTilt, 0.f, 60.f));
+				// The branch top turned PuffSunTilt toward Want (across the branch); straight up when Want lies along it.
+				auto TiltToward = [&](const FVector& Want)
 				{
-					// N2c: the sunward flank of the branch top, out of the branch's own shadow.
-					FVector SunPerp = SunDir - T * FVector::DotProduct(SunDir, T);
-					SunPerp -= U * FVector::DotProduct(SunPerp, U);
-					if (SunPerp.SizeSquared() > 1e-4)
+					FVector Side = Want - T * FVector::DotProduct(Want, T);
+					Side -= Up0 * FVector::DotProduct(Side, Up0);
+					if (Side.SizeSquared() < 1e-4) return Up0;
+					return (Up0 * FMath::Cos(TiltRad) + Side.GetSafeNormal() * FMath::Sin(TiltRad)).GetSafeNormal();
+				};
+				// One placement of this try with the top turned to U: the old checks (bRelaxLeaf: half the leaf clearance),
+				// then its light and its sight. False when rejected (the counters say why).
+				auto TrySide = [&](const FVector& U, bool bRelaxLeaf, FSpot& OutSp, float& OutNearestSeen) -> bool
+				{
+					FVector Q = C + U * (RingR + 20.0), N;
+					if (!Field.Project(Q, N, 0.0)) { ++NoProject; return false; }
+					if (Q.Z < UsedLo || Q.Z > UsedHi) { ++OutBand; return false; }
+					float TrailD = -1.f;
+					if (Trail.Num() > 0)
 					{
-						const float Tilt = FMath::DegreesToRadians(FMath::Clamp(Tuning.PuffSunTilt, 0.f, 60.f));
-						U = (U * FMath::Cos(Tilt) + SunPerp.GetSafeNormal() * FMath::Sin(Tilt)).GetSafeNormal();
+						double Best = TNumericLimits<double>::Max();
+						for (const FVector& P : Trail) Best = FMath::Min(Best, FVector::DistSquared(P, Q));
+						TrailD = (float)FMath::Sqrt(Best);
+						// Beside the trail, never on it (walking into one bursts it).
+						if (TrailD < Tuning.PuffballTrailMin) { ++OnTrail; return false; }
+						if (bNearOnly && TrailD > NearTrail) { ++FarTrail; return false; }
 					}
-				}
-				FVector Q = C + U * (RingR + 20.0), N;
-				if (!Field.Project(Q, N, 0.0)) { ++NoProject; continue; }
-				if (Q.Z < UsedLo || Q.Z > UsedHi) { ++OutBand; continue; }
-				float TrailD = -1.f;
-				if (Trail.Num() > 0)
-				{
-					double Best = TNumericLimits<double>::Max();
-					for (const FVector& P : Trail) Best = FMath::Min(Best, FVector::DistSquared(P, Q));
-					TrailD = (float)FMath::Sqrt(Best);
-					// Beside the trail, never on it (walking into one bursts it).
-					if (TrailD < Tuning.PuffballTrailMin) { ++OnTrail; continue; }
-					if (bNearOnly && TrailD > NearTrail) { ++FarTrail; continue; }
-				}
-				int32 Nearest = INDEX_NONE;
-				Field.Distance(Q, &Nearest);
-				if (Nearest != b || FVector::DistSquared(Q, C + U * RingR) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; continue; }
-				if (N.Z < Tuning.PuffballMinUp) { ++Under; continue; }
-				const double Clear = Tuning.PuffballClear + Dia;
-				bool bNear = false;
-				for (int32 o = 0; o < Br.Num() && !bNear; ++o)
-				{
-					if (o == b) continue;
-					const FTreeBranch& O = Br[o];
-					if (!O.Bounds.IsValid || O.Bounds.ComputeSquaredDistanceToPoint(Q) > Clear * Clear) continue;
-					if (Field.BranchDistance(o, Q) < Clear) bNear = true;
-				}
-				if (bNear) { ++NearBranch; continue; }
-				bool bLeaf = false;
-				if (const TArray<int32>* OnBranch = Leaves.LeavesOnBranch(b))
-				{
-					for (int32 li : *OnBranch)
+					int32 Nearest = INDEX_NONE;
+					Field.Distance(Q, &Nearest);
+					if (Nearest != b || FVector::DistSquared(Q, C + U * RingR) > FMath::Square(0.25 * RingR + 30.0)) { ++Elsewhere; return false; }
+					if (N.Z < Tuning.PuffballMinUp) { ++Under; return false; }
+					const double Clear = Tuning.PuffballClear + Dia;
+					for (int32 o = 0; o < Br.Num(); ++o)
 					{
-						const FTreeLeaf& L = Leaves.Get(li);
-						if (FVector::DistSquared(L.Base, Q) < Clear * Clear || FVector::DistSquared(L.Origin, Q) < Clear * Clear) { bLeaf = true; break; }
+						if (o == b) continue;
+						const FTreeBranch& O = Br[o];
+						if (!O.Bounds.IsValid || O.Bounds.ComputeSquaredDistanceToPoint(Q) > Clear * Clear) continue;
+						if (Field.BranchDistance(o, Q) < Clear) { ++NearBranch; return false; }
 					}
-				}
-				if (bLeaf) { ++NearLeaf; continue; }
-				FSpot Sp{ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD };
-				if (bSun)
-				{
-					double Hit = 1.0;
-					Sp.bLit = !Field.March(Q + N * 20.0, Q + N * 20.0 + SunDir * 3000.0, -FMath::Max(Tuning.PuffSightTwig, 0.f), Hit);
-				}
+					const double LeafClear = Clear * (bRelaxLeaf ? 0.5 : 1.0);
+					if (const TArray<int32>* OnBranch = Leaves.LeavesOnBranch(b))
+					{
+						for (int32 li : *OnBranch)
+						{
+							const FTreeLeaf& L = Leaves.Get(li);
+							if (FVector::DistSquared(L.Base, Q) < LeafClear * LeafClear || FVector::DistSquared(L.Origin, Q) < LeafClear * LeafClear) { ++NearLeaf; return false; }
+						}
+					}
+					OutSp = FSpot{ Q, N, T, b, Dia, Look, (float)(S - S0), TrailD };
+					if (bSun)
+					{
+						double Hit = 1.0;
+						OutSp.bLit = !Field.March(Q + N * 20.0, Q + N * 20.0 + SunDir * 3000.0, -FMath::Max(Tuning.PuffSightTwig, 0.f), Hit);
+					}
+					OutNearestSeen = -1.f;
+					if (bSight)
+					{
+						float Weighted = 0.f;
+						TArray<int32> Near;
+						LeavesNear(b, Q, Near);
+						OutSp.Seen = SeenFrom(Eyes, Q + PuffAxis(N) * (Dia * 0.6f), &OutNearestSeen, &Weighted, &Near);
+						OutSp.Score = Weighted * (OutSp.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f)) + (OutSp.bLit ? 0.01f : 0.f);
+						++SightTested;
+					}
+					return true;
+				};
+				// 1. The sunward flank first (a preference).
+				FSpot Sp{};
+				float NearSeen = -1.f;
+				bool bOk = TrySide(bSun ? TiltToward(SunDir) : Up0, false, Sp, NearSeen);
 				if (!bSight)
 				{
+					if (!bOk) continue;
 					Out.Add(Sp);
 					break;
 				}
-				// N2c: every try on this branch is weighed; the best seen (sunlit first among equals) is kept.
-				float Weighted = 0.f;
-				TArray<int32> Near;
-				LeavesNear(b, Q, Near);
-				Sp.Seen = SeenFrom(Eyes, Q + PuffAxis(N) * (Dia * 0.6f), nullptr, &Weighted, &Near);
-				Sp.Score = Weighted * (Sp.bLit ? 1.f : FMath::Clamp(Tuning.PuffShadeWeight, 0.f, 1.f)) + (Sp.bLit ? 0.01f : 0.f);
-				++SightTested;
-				if (!bBest || Sp.Score > BestSpot.Score) BestSpot = Sp;
+				// The requirement (the overseer, 29 Nov): a trail point within PuffSightClose sees it.
+				const float Close = FMath::Max(Tuning.PuffSightClose, 1.f);
+				auto SeenClose = [Close](bool bValid, float Ns) { return bValid && Ns >= 0.f && Ns <= Close; };
+				if (!SeenClose(bOk, NearSeen) && Eyes.Num() > 0)
+				{
+					// 2. Turned toward the trail stretch that would see it: the eyes within PuffSightClose of the branch here
+					//    (else within PuffSightRange), their middle.
+					FVector Sum = FVector::ZeroVector;
+					int32 Cnt = 0;
+					for (const float R2 : { Close, Tuning.PuffSightRange })
+					{
+						for (const FVector& E : Eyes)
+						{
+							if (FVector::DistSquared(E, C) <= FMath::Square((double)R2)) { Sum += E; ++Cnt; }
+						}
+						if (Cnt > 0) break;
+					}
+					const FVector TrailSide = Cnt > 0 ? TiltToward(Sum / Cnt - C) : Up0;
+					FSpot Sp2{};
+					float Ns2 = -1.f;
+					if (TrySide(TrailSide, false, Sp2, Ns2) && (!bOk || SeenClose(true, Ns2) || Sp2.Score > Sp.Score))
+					{
+						Sp = Sp2;
+						NearSeen = Ns2;
+						bOk = true;
+						++TrailTilted;
+					}
+					// 3. Only then half the leaf clearance (toward the trail, then the sunward flank).
+					if (!SeenClose(bOk, NearSeen))
+					{
+						for (const FVector& U2 : { TrailSide, bSun ? TiltToward(SunDir) : Up0 })
+						{
+							FSpot Sp3{};
+							float Ns3 = -1.f;
+							if (TrySide(U2, true, Sp3, Ns3) && (!bOk || (SeenClose(true, Ns3) && !SeenClose(true, NearSeen)) || Sp3.Score > Sp.Score))
+							{
+								Sp = Sp3;
+								NearSeen = Ns3;
+								bOk = true;
+								++LeafRelaxed;
+							}
+						}
+					}
+				}
+				if (!bOk) continue;
+				// Every try on this branch is weighed; one seen from within PuffSightClose first, then the best seen.
+				const bool bClose = SeenClose(true, NearSeen);
+				if (!bBest || (bClose && !bBestClose) || (bClose == bBestClose && Sp.Score > BestSpot.Score))
+				{
+					BestSpot = Sp;
+					bBestClose = bClose;
+				}
 				bBest = true;
 			}
 			if (bBest) Out.Add(BestSpot);
@@ -733,8 +795,8 @@ void ABirdSystem::GrowNearWork(int32 Count, const TArray<FVector>& Trail, const 
 	{
 		bool bAnySeen = false;
 		for (int32 i = Before; i < Puffballs.Num(); ++i) bAnySeen |= Puffballs[i].Seen > 0.f;
-		UE_LOG(LogLeafline, Log, TEXT("Puffballs: sight test: %d spots weighed against %d trail eyes in %.1f ms%s"), SightTested, Eyes.Num(),
-			(FPlatformTime::Seconds() - SightT0) * 1000.0, bAnySeen || Puffballs.Num() == Before ? TEXT("") : TEXT("; no spot in sight of the trail, the best by visible length taken"));
+		UE_LOG(LogLeafline, Log, TEXT("Puffballs: sight test: %d spots weighed against %d trail eyes in %.1f ms (%d turned toward the trail, %d with half the leaf clearance)%s"), SightTested, Eyes.Num(),
+			(FPlatformTime::Seconds() - SightT0) * 1000.0, TrailTilted, LeafRelaxed, bAnySeen || Puffballs.Num() == Before ? TEXT("") : TEXT("; no spot in sight of the trail, the best by visible length taken"));
 	}
 	UE_LOG(LogLeafline, Log, TEXT("Puffballs: day %d, %d grow%s (%d wanted) in the band %.0f to %.0f m up%s, %s: %d spots on %d branches: %s"),
 		Day, Puffballs.Num() - Before, bLate ? TEXT(" near today's first line") : TEXT(""), Count, (UsedLo - GroundZ) / 100.0, (UsedHi - GroundZ) / 100.0,
