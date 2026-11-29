@@ -237,7 +237,7 @@ struct FTreeParams
 	// added to the field inside the knot's oval and its rim only (zero everywhere else, so the field away from knots and
 	// every leaf are unchanged); the bark shows it with M_TreeBark5's pixel depth offset (no mesh change). Off until its
 	// walks pass.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnotDents = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") bool bKnotDents = true;
 	/** Depth of the dent at the knot's centre (cm; the brief allows about 12). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Knots") float KnotDentDepth = 6.f;
 	/** Height of the raised rim round it (cm). */

@@ -213,7 +213,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdKnotDents(
 		TEXT("Leaf.KnotDents"),
-		TEXT("Leaf.KnotDents [0|1] [depth cm] [rim cm]: step 2, a real dent in the walking field at each knot (FTreeParams::bKnotDents, off by default) on or off, optionally its depth (8) and rim height (2.5); shown by M_TreeBark5 (without it the dents stay off, unless 'force' is given: tests only, the mesh then hides an ant in a dent); no argument toggles."),
+		TEXT("Leaf.KnotDents [0|1] [depth cm] [rim cm]: step 2, a real dent in the walking field at each knot (FTreeParams::bKnotDents, on by default) on or off, optionally its depth (8) and rim height (2.5); shown by M_TreeBark5 (without it the dents stay off, unless 'force' is given: tests only, the mesh then hides an ant in a dent); no argument toggles."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { KnotDentsCmd(World, Args); }));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGoKnot(
