@@ -19,6 +19,8 @@ for F in "$@"; do
 		/: cut button held into reach of leaf .*no cut/ { heldno++ }
 		/refused press feedback/ { feedback++ }
 		/a missed release\); released/ { missed++ }
+		/^Cut ended by the OS release guard/ { osguard++ }
+		/^Cut ended by a fresh press/ { repress++ }
 		/: cut ends at size / {
 			ends++; r = $0; sub(/^.*after [0-9.]+ s: /, "", r); sub(/ \(below the minimum size: nothing cut\)/, "", r); why[r]++
 			if ($0 ~ /nothing cut/) tiny++
@@ -35,6 +37,8 @@ for F in "$@"; do
 				printf "   Most refused presses: %s (%d of %d).\n", best, bn, refused
 			}
 			if (missed) printf "   %d releases the engine missed were caught (the stuck-click bug).\n", missed
+			if (osguard) printf "   %d cuts were ended by the OS release guard (F8: the button up on the device, the cut still held).\n", osguard
+			if (repress) printf "   %d cuts were ended by a fresh press of the cut button (F8: the release never seen).\n", repress
 			print ""
 			print "   Presses that started nothing, by reason:"
 			for (k in ant) printf "     %-48s %4d\n", k, ant[k]

@@ -159,6 +159,18 @@ private:
 	bool bCutNeedsRelease = false;
 	/** O7: the poll found the button up while the engine still had it held (logged once per episode). */
 	bool bCutStuck = false;
+	/** F8: frames in a row the OS has had the cut button up while the cut was held (bCutOsRelease), and the guard ended a
+	 *  cut: the button counts again only once the OS has it down again (a new press). */
+	int32 CutOsUpFrames = 0;
+	bool bCutOsEnded = false;
+	/** F8: a fresh press ended a running cut; the button counts again once the engine has it up. */
+	bool bCutPressEnded = false;
+	/** F8: the cursor is clipped to the window for the cut (bCutOsRelease); whether the game took the capture for it. */
+	bool bCutCursorLocked = false;
+	bool bCutCursorCaptured = false;
+	/** F8: the guard and the fresh press, after the buttons are read (FCleanCutTuning::bCutOsRelease). */
+	void ApplyCutOsGuard(class AAntPawn* Ant, uint32& Held, const TCHAR*& OutUpWhy, bool bDebugHold, bool bPress);
+	void UpdateCutCursorLock(bool bCutting);
 	/** O7: the cut button this frame, polled and filtered (see FCleanCutTuning::bCutPollButtons); OutWhy: why a held or
 	 *  pressed button does not count, for the log. */
 	bool ReadCutButton(class UEnhancedPlayerInput* Input, bool bMenu, const TCHAR*& OutUpWhy, bool& bOutPress);

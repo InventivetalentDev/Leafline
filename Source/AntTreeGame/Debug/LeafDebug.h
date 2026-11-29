@@ -31,6 +31,11 @@ namespace LeafDebug
 	 *  in a 200 ms stall), 3 focus, 4 tap, 5 all four in turn; hold seconds. */
 	extern int32 CutTestRequest;
 	extern float CutTestHold;
+	/** F8: Leaf.CutInputTest's options: the button (0 the mouse, 1 the pad's X), a second key held across the release (0 none,
+	 *  1 Tab, 2 right mouse), and how many times the mode runs. */
+	extern int32 CutTestKey;
+	extern int32 CutTestExtra;
+	extern int32 CutTestRepeat;
 	/** O5 shots (Leaf.CutMark): draw the arc's mark at this size instead of the real limit (below 0: the real one). For the
 	 *  tick and mark collision shot only; the label and the log keep the real limit. */
 	extern float CutMarkAt;

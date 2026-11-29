@@ -25,6 +25,11 @@
 #include "InputKeyEventArgs.h"
 #include "Misc/ConfigCacheIni.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "Widgets/SWindow.h"
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include <Windows.h>
@@ -48,6 +53,80 @@ namespace
 #endif
 	}
 
+#if PLATFORM_WINDOWS
+	/** F8: the pad's X (Gamepad_FaceButton_Left) from XInput, loaded at run time: 1 down, 0 up, -1 no XInput pad connected.
+	 *  Empty slots are asked once a second only (asking an empty slot every frame is slow). */
+	int32 PollXInputX()
+	{
+		struct FPadState { DWORD Packet; WORD Buttons; BYTE LT, RT; SHORT LX, LY, RX, RY; };
+		using FGetState = DWORD(WINAPI*)(DWORD, FPadState*);
+		static FGetState GetState = nullptr;
+		static bool bLoaded = false;
+		static uint8 Connected = 0;
+		static double NextScan = 0.0;
+		if (!bLoaded)
+		{
+			bLoaded = true;
+			HMODULE M = ::LoadLibraryW(L"xinput1_4.dll");
+			if (!M) M = ::LoadLibraryW(L"xinput9_1_0.dll");
+			if (M) GetState = (FGetState)(void*)::GetProcAddress(M, "XInputGetState");
+		}
+		if (!GetState) return -1;
+		const double Now = FPlatformTime::Seconds();
+		const bool bScan = Now >= NextScan;
+		if (bScan) NextScan = Now + 1.0;
+		bool bAny = false, bDown = false;
+		for (DWORD i = 0; i < 4; ++i)
+		{
+			const uint8 Bit = (uint8)(1u << i);
+			if (!(Connected & Bit) && !bScan) continue;
+			FPadState S = {};
+			if (GetState(i, &S) == 0 /* ERROR_SUCCESS */)
+			{
+				Connected |= Bit;
+				bAny = true;
+				bDown |= (S.Buttons & 0x4000 /* XINPUT_GAMEPAD_X */) != 0;
+			}
+			else
+			{
+				Connected &= (uint8)~Bit;
+			}
+		}
+		return bAny ? (bDown ? 1 : 0) : -1;
+	}
+
+	/** F8: the game's own window, for the cursor lock and the OS test. */
+	HWND GameWindowHandle(EWindowMode::Type* OutMode = nullptr)
+	{
+		if (!GEngine || !GEngine->GameViewport) return nullptr;
+		TSharedPtr<SWindow> Window = GEngine->GameViewport->GetWindow();
+		if (!Window.IsValid() || !Window->GetNativeWindow().IsValid()) return nullptr;
+		if (OutMode) *OutMode = Window->GetWindowMode();
+		return (HWND)Window->GetNativeWindow()->GetOSWindowHandle();
+	}
+
+	/** F8: the clip rectangle the cut's cursor lock replaced, put back when the cut ends. */
+	RECT GCutSavedClip = {};
+#endif
+
+	/** F8: is the cut button physically down, asked of the OS now (bCutOsRelease): 1 down, 0 up, -1 not known here.
+	 *  Windows: the mouse button (logical left, swapped buttons allowed for) and E by GetAsyncKeyState, the pad's X by
+	 *  XInput, or the engine's pad state when no XInput pad is connected (a pad the engine reads another way). */
+	int32 OsCutState(const APlayerController* PC)
+	{
+		if (LeafDebug::CutTestPhys >= 0) return LeafDebug::CutTestPhys;
+#if PLATFORM_WINDOWS
+		const int Lmb = ::GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+		if ((::GetAsyncKeyState(Lmb) & 0x8000) != 0 || (::GetAsyncKeyState('E') & 0x8000) != 0) return 1;
+		const int32 Pad = PollXInputX();
+		if (Pad > 0) return 1;
+		if (Pad < 0 && PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Left)) return 1;
+		return 0;
+#else
+		return -1;
+#endif
+	}
+
 	const FKey& CutKeyAt(int32 i)
 	{
 		static const FKey Keys[3] = { EKeys::LeftMouseButton, EKeys::E, EKeys::Gamepad_FaceButton_Left };
@@ -65,21 +144,33 @@ namespace
 	/** Leaf.CutInputTest's state (file-local: debug only). */
 	struct FCutTest
 	{
-		int32 Mode = 0;      // as LeafDebug::CutTestRequest (1..4)
+		int32 Mode = 0;      // as LeafDebug::CutTestRequest (1..4, 6..8)
 		int32 Queue = 0;     // "all": the modes still to run after this one
+		int32 RunsLeft = 0;  // n=: runs of this mode still to go after this one
 		int32 Step = 0;
 		double T = 0.0;
 		float SizeHeld = -1.f;
 		bool bStallNow = false;
 		bool bSawCut = false;
-		int32 Pass = 0, Fail = 0;
+		bool bRestarted = false;
+		uint64 ReleaseFrame = 0;
+		int32 Pass = 0, Fail = 0, Stuck = 0, MaxFrames = -1;
+		double SizeSum = 0.0;
+		int32 SizeN = 0;
 	};
 	FCutTest GCutTest;
 
 	const TCHAR* CutTestName(int32 Mode)
 	{
-		switch (Mode) { case 1: return TEXT("lost"); case 2: return TEXT("stall"); case 3: return TEXT("focus"); case 4: return TEXT("tap"); default: return TEXT("?"); }
+		switch (Mode)
+		{
+		case 1: return TEXT("lost"); case 2: return TEXT("stall"); case 3: return TEXT("focus"); case 4: return TEXT("tap");
+		case 6: return TEXT("outside"); case 7: return TEXT("plain"); case 8: return TEXT("repress"); default: return TEXT("?");
+		}
 	}
+
+	const FKey& CutTestKey() { return LeafDebug::CutTestKey ? EKeys::Gamepad_FaceButton_Left : EKeys::LeftMouseButton; }
+	const FKey* CutTestExtraKey() { return LeafDebug::CutTestExtra == 1 ? &EKeys::Tab : LeafDebug::CutTestExtra == 2 ? &EKeys::RightMouseButton : nullptr; }
 }
 
 namespace
@@ -89,12 +180,15 @@ namespace
 		FCutTest& T = GCutTest;
 		(bPass ? T.Pass : T.Fail)++;
 		const ADayDirector* D = ADayDirector::Get(PC);
-		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: %s: %s (poll %s, focus rule %s)"), CutTestName(T.Mode), bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail,
-			D && D->CleanCut.bCutPollButtons ? TEXT("on") : TEXT("off"), D && D->CleanCut.bCutEndOnFocusLoss ? TEXT("on") : TEXT("off"));
+		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: %s: %s (%s%s; poll %s, focus rule %s, OS guard %s)"), CutTestName(T.Mode), bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail,
+			LeafDebug::CutTestKey ? TEXT("pad X") : TEXT("mouse"), LeafDebug::CutTestExtra == 1 ? TEXT(", Tab held") : LeafDebug::CutTestExtra == 2 ? TEXT(", right mouse held") : TEXT(""),
+			D && D->CleanCut.bCutPollButtons ? TEXT("on") : TEXT("off"), D && D->CleanCut.bCutEndOnFocusLoss ? TEXT("on") : TEXT("off"),
+			D && D->CleanCut.bCutOsRelease ? TEXT("on") : TEXT("off"));
 		// Clean up: the button up for the engine and the device, the piece gone so the next mode can cut.
 		LeafDebug::CutTestPhys = 0;
 		LeafDebug::CutTestNoFocusFrames = 0;
-		if (PC->IsInputKeyDown(EKeys::LeftMouseButton)) SendKey(PC, EKeys::LeftMouseButton, IE_Released);
+		if (PC->IsInputKeyDown(CutTestKey())) SendKey(PC, CutTestKey(), IE_Released);
+		if (const FKey* Extra = CutTestExtraKey()) { if (PC->IsInputKeyDown(*Extra)) SendKey(PC, *Extra, IE_Released); }
 		if (Ant && Ant->IsCutting()) Ant->EndCutNow(TEXT("the test ended"));
 		if (Ant && Ant->IsCarrying()) Ant->ClearFragment();
 		T.Step = 9; // a few frames for the release to reach the engine before the next mode
@@ -112,6 +206,7 @@ namespace
 			LeafDebug::CutTestRequest = 0;
 			T.Mode = R == 5 ? 1 : R;
 			T.Queue = R == 5 ? 3 : 0;
+			T.RunsLeft = FMath::Max(0, LeafDebug::CutTestRepeat - 1);
 			LeafDebug::bCutTestActive = true;
 		}
 		if (T.Mode == 0) return;
@@ -123,6 +218,7 @@ namespace
 			LeafDebug::bCutTestActive = false;
 			return;
 		}
+		const FKey& Key = CutTestKey();
 		switch (T.Step)
 		{
 		case 0:
@@ -131,10 +227,10 @@ namespace
 				FinishCutTestMode(PC, Ant, false, TEXT("no leaf in reach (Leaf.GoLeaf first), or the ant carries or cuts"));
 				return;
 			}
-			SendKey(PC, EKeys::LeftMouseButton, IE_Pressed);
+			SendKey(PC, Key, IE_Pressed);
 			if (T.Mode == 4)
 			{
-				SendKey(PC, EKeys::LeftMouseButton, IE_Released); // the whole tap inside one frame
+				SendKey(PC, Key, IE_Released); // the whole tap inside one frame
 				LeafDebug::CutTestPhys = 0;
 			}
 			else
@@ -168,11 +264,23 @@ namespace
 					// Focus goes now: the cut must end in this frame's ant tick, at the size it has now.
 					T.SizeHeld = Ant->GetCutSize();
 					LeafDebug::CutTestNoFocusFrames = 20;
+					T.ReleaseFrame = GFrameCounter;
 					T.Step = 3;
+				}
+				else if (T.Mode == 8)
+				{
+					// The release never reaches the game or the OS (a mouse tool ate it): engine and device both still down.
+					// Then a fresh press: the cut must end at the size it has, and no second cut may start on that press.
+					T.SizeHeld = Ant->GetCutSize();
+					SendKey(PC, Key, IE_Pressed);
+					T.ReleaseFrame = GFrameCounter;
+					T.bRestarted = false;
+					T.Step = 4;
 				}
 				else
 				{
-					// This frame reads the button held; the release happens during a 200 ms stall at its end (TickCutTestEnd).
+					// This frame reads the button held; the release happens at its end (TickCutTestEnd), in a 200 ms stall for
+					// lost and stall.
 					T.bStallNow = true;
 					T.Step = 2;
 				}
@@ -180,7 +288,7 @@ namespace
 			}
 			break;
 		case 2:
-			// The frame after the stall: the size the player let go at is the size now, before the ant ticks.
+			// The frame after the release: the size the player let go at is the size now, before the ant ticks.
 			T.SizeHeld = Ant->GetCutSize();
 			T.Step = 3;
 			T.T = Now;
@@ -189,30 +297,88 @@ namespace
 			if (!Ant->IsCutting())
 			{
 				const float Piece = Ant->GetCarriedSize();
-				const bool bPass = Ant->IsCarrying() && FMath::Abs(Piece - T.SizeHeld) < 0.005f;
-				FinishCutTestMode(PC, Ant, bPass, FString::Printf(TEXT("size held %.3f, piece %.3f, cut ended %.0f ms after the release"),
-					T.SizeHeld, Piece, (Now - T.T) * 1000.0));
+				const int32 Frames = (int32)(GFrameCounter - T.ReleaseFrame);
+				T.MaxFrames = FMath::Max(T.MaxFrames, Frames);
+				T.SizeSum += Piece;
+				++T.SizeN;
+				// Seen at the start of a frame: the cut ended in the frame before. Within two frames of the release = seen by
+				// the third. The size: at most two frames' growth past the size held.
+				const bool bPass = Ant->IsCarrying() && Frames <= 3 && Piece >= T.SizeHeld - 0.005f && Piece - T.SizeHeld < 0.02f;
+				FinishCutTestMode(PC, Ant, bPass, FString::Printf(TEXT("size held %.3f, piece %.3f, cut ended %.0f ms after the release, seen %d frames after it"),
+					T.SizeHeld, Piece, (Now - T.T) * 1000.0, Frames));
 			}
 			else if (Now - T.T > 2.0)
 			{
+				++T.Stuck;
 				FinishCutTestMode(PC, Ant, false, FString::Printf(TEXT("still cutting 2 s after the release: size held %.3f, now %.3f (stuck)"), T.SizeHeld, Ant->GetCutSize()));
+			}
+			break;
+		case 4:
+			// repress: wait for the end, then watch 0.4 s for a second cut while the button stays down.
+			if (!Ant->IsCutting())
+			{
+				const int32 Frames = (int32)(GFrameCounter - T.ReleaseFrame);
+				T.MaxFrames = FMath::Max(T.MaxFrames, Frames);
+				T.SizeSum += Ant->GetCarriedSize();
+				++T.SizeN;
+				T.bSawCut = false; // from here: a cut seen is a second cut
+				T.T = Now;
+				T.bRestarted = false;
+				T.Step = 5;
+				UE_LOG(LogLeafline, Log, TEXT("Cut input test repress: the cut ended %d frames after the fresh press, piece %.3f (size at the press %.3f)"), Frames,
+					Ant->GetCarriedSize(), T.SizeHeld);
+			}
+			else if (Now - T.T > 2.0)
+			{
+				++T.Stuck;
+				FinishCutTestMode(PC, Ant, false, FString::Printf(TEXT("still cutting 2 s after the fresh press: size at the press %.3f, now %.3f (stuck)"), T.SizeHeld, Ant->GetCutSize()));
+			}
+			break;
+		case 5:
+			if (Ant->IsCutting()) T.bRestarted = true;
+			if (Now - T.T > 0.4)
+			{
+				const int32 Frames = T.MaxFrames;
+				const float Piece = Ant->GetCarriedSize();
+				const bool bPass = !T.bRestarted && Frames <= 3 && Piece >= T.SizeHeld - 0.005f && Piece - T.SizeHeld < 0.02f;
+				FinishCutTestMode(PC, Ant, bPass, FString::Printf(TEXT("size at the fresh press %.3f, piece %.3f, ended within %d frames, %s"), T.SizeHeld, Piece, Frames,
+					T.bRestarted ? TEXT("A SECOND CUT STARTED on the same press") : TEXT("no second cut while the button stayed down")));
+			}
+			break;
+		case 8:
+			if (Now - T.T > 0.4)
+			{
+				LeafDebug::CutTestPhys = -1;
+				T.Step = 0;
+				T.bSawCut = false;
+				T.SizeHeld = -1.f;
 			}
 			break;
 		case 9:
 			if (Now - T.T > 0.3)
 			{
-				LeafDebug::CutTestPhys = -1;
 				if (T.Queue > 0)
 				{
+					LeafDebug::CutTestPhys = -1;
 					--T.Queue;
 					++T.Mode;
 					T.Step = 0;
 					T.bSawCut = false;
 					T.SizeHeld = -1.f;
 				}
+				else if (T.RunsLeft > 0)
+				{
+					// The next run on a fresh leaf (the controlled ant may have changed: Tab shifts on its release).
+					--T.RunsLeft;
+					PC->ConsoleCommand(TEXT("Leaf.GoLeaf"));
+					T.Step = 8;
+					T.T = Now;
+				}
 				else
 				{
-					UE_LOG(LogLeafline, Log, TEXT("Cut input test done: %d passed, %d failed"), T.Pass, T.Fail);
+					LeafDebug::CutTestPhys = -1;
+					UE_LOG(LogLeafline, Log, TEXT("Cut input test done: %s, %d passed, %d failed, %d stuck, slowest end seen %d frames after the release, mean piece %.4f over %d"),
+						CutTestName(T.Mode), T.Pass, T.Fail, T.Stuck, T.MaxFrames, T.SizeN ? T.SizeSum / T.SizeN : 0.0, T.SizeN);
 					T.Mode = 0;
 					LeafDebug::bCutTestActive = false;
 				}
@@ -223,19 +389,24 @@ namespace
 		}
 	}
 
-	/** Leaf.CutInputTest, after the input has gone to the ant this frame: the stalled release. */
+	/** Leaf.CutInputTest, after the input has gone to the ant this frame: the release (stalled for lost and stall). */
 	void TickCutTestEnd(APlayerController* PC)
 	{
 		FCutTest& T = GCutTest;
 		if (!T.bStallNow) return;
 		T.bStallNow = false;
-		FPlatformProcess::Sleep(0.2f);
-		LeafDebug::CutTestPhys = 0; // let go during the stall
-		if (T.Mode == 2) SendKey(PC, EKeys::LeftMouseButton, IE_Released); // the release arrives (mode lost: it never does)
-		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: 200 ms stall, button let go during it%s"), CutTestName(T.Mode),
-			T.Mode == 2 ? TEXT(", release event delivered") : TEXT(", release event lost"));
+		if (const FKey* Extra = CutTestExtraKey()) SendKey(PC, *Extra, IE_Pressed); // down just before the release, up after the result
+		const bool bStall = T.Mode == 1 || T.Mode == 2;
+		if (bStall) FPlatformProcess::Sleep(0.2f);
+		LeafDebug::CutTestPhys = 0; // let go
+		const bool bDelivered = T.Mode == 2 || T.Mode == 7;
+		if (bDelivered) SendKey(PC, CutTestKey(), IE_Released); // the release arrives (lost, outside: it never does)
+		T.ReleaseFrame = GFrameCounter;
+		UE_LOG(LogLeafline, Log, TEXT("Cut input test %s: %sbutton let go%s"), CutTestName(T.Mode), bStall ? TEXT("200 ms stall, ") : TEXT(""),
+			bDelivered ? TEXT(", release event delivered") : TEXT(", release event lost"));
 	}
 }
+
 
 ALeaflinePlayerController::ALeaflinePlayerController()
 {
@@ -572,6 +743,8 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 			M->SetPlayerLooking(!bMenu && !Look.IsNearlyZero(0.01));
 			M->SetSprintInput((Held & LeafButtons::Sprint) != 0);
 		}
+		// F8: the OS has the last word on a running cut (bCutOsRelease).
+		if (!bMenu) ApplyCutOsGuard(Ant, Held, CutUpWhy, bDebugCut || LeafDebug::HoldCut > 0.f, bCutPress);
 		// O7: the cut button's press and release in the log, with the reason a press or a hold does not count.
 		const bool bCutNow = !bMenu && (Held & LeafButtons::Cut) != 0;
 		if (bMenu && (Held & LeafButtons::Cut)) CutUpWhy = TEXT("a menu or pause is up");
@@ -591,6 +764,7 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 		}
 		bCutOut = bCutNow;
 		Ant->SetActionInput(bCutNow, (Held & LeafButtons::Follow) != 0, (Held & LeafButtons::Grip) != 0, CutUpWhy);
+		UpdateCutCursorLock(bCutNow || Ant->IsCutting());
 		// Shift to any ant: a scout walking home by itself goes on until the player moves it, grips, drops or cuts.
 		if (!bMenu && Director.IsValid())
 		{
@@ -664,6 +838,124 @@ bool ALeaflinePlayerController::ReadCutButton(UEnhancedPlayerInput* Input, bool 
 		return false;
 	}
 	return bCut;
+}
+
+void ALeaflinePlayerController::ApplyCutOsGuard(AAntPawn* Ant, uint32& Held, const TCHAR*& OutUpWhy, bool bDebugHold, bool bPress)
+{
+	const ADayDirector* D = Director.Get();
+	if (D && !D->CleanCut.bCutOsRelease)
+	{
+		CutOsUpFrames = 0;
+		bCutOsEnded = false;
+		bCutPressEnded = false;
+		return;
+	}
+	if (bCutPressEnded)
+	{
+		// A fresh press ended the cut: no second cut on that press; the button counts again once the engine has it up.
+		if (!(Held & LeafButtons::Cut))
+		{
+			bCutPressEnded = false;
+		}
+		else
+		{
+			Held &= ~LeafButtons::Cut;
+			OutUpWhy = TEXT("still held after the press that ended the cut");
+			return;
+		}
+	}
+	// A fresh press while a cut still runs (its release never seen): the cut ends now, at the size it has.
+	if (bPress && !bDebugHold && Ant && Ant->IsCutting() && (Held & LeafButtons::Cut))
+	{
+		bCutPressEnded = true;
+		CutOsUpFrames = 0;
+		Held &= ~LeafButtons::Cut;
+		OutUpWhy = TEXT("a fresh press while cutting (the release was never seen)");
+		UE_LOG(LogLeafline, Warning, TEXT("Cut ended by a fresh press: the cut button was pressed again while the cut ran (size %.3f)"), Ant->GetCutSize());
+		return;
+	}
+	if (bCutOsEnded)
+	{
+		// After the guard ended a cut the button counts again once the engine lets it go or the OS has it down (a new press).
+		if (!(Held & LeafButtons::Cut) || OsCutState(this) != 0)
+		{
+			bCutOsEnded = false;
+		}
+		else
+		{
+			Held &= ~LeafButtons::Cut;
+			OutUpWhy = TEXT("up on the device (the OS release guard ended the cut)");
+			return;
+		}
+	}
+	// Leaf.Hold is no device; -1 (not Windows) counts as down.
+	if (bDebugHold || !Ant || !Ant->IsCutting() || !(Held & LeafButtons::Cut) || OsCutState(this) != 0)
+	{
+		CutOsUpFrames = 0;
+		return;
+	}
+	if (++CutOsUpFrames < 2)
+	{
+		Ant->HoldCutSizeThisFrame(); // no growth while the release is being confirmed (a hitch frame would add to the piece)
+		return;
+	}
+	CutOsUpFrames = 0;
+	bCutOsEnded = true;
+	Held &= ~LeafButtons::Cut;
+	OutUpWhy = TEXT("let go (ended by the OS release guard)");
+	FString Keys;
+	for (int32 i = 0; i < 3; ++i)
+	{
+		if (IsInputKeyDown(CutKeyAt(i))) Keys += (Keys.IsEmpty() ? TEXT("") : TEXT(", ")) + CutKeyAt(i).GetFName().ToString();
+	}
+	UE_LOG(LogLeafline, Warning, TEXT("Cut ended by the OS release guard: the button has been up for 2 frames (engine still held it: %s)"),
+		Keys.IsEmpty() ? TEXT("no key, the cut was held by another path") : *Keys);
+	// The engine's stuck keys are let go too, so the next press is a press.
+	for (int32 i = 0; i < 3; ++i)
+	{
+		if (IsInputKeyDown(CutKeyAt(i))) SendKey(this, CutKeyAt(i), IE_Released);
+	}
+}
+
+void ALeaflinePlayerController::UpdateCutCursorLock(bool bCutting)
+{
+#if PLATFORM_WINDOWS
+	const ADayDirector* D = Director.Get();
+	EWindowMode::Type Mode = EWindowMode::Windowed;
+	HWND Hwnd = GameWindowHandle(&Mode);
+	const bool bWant = bCutting && Hwnd && (!D || D->CleanCut.bCutOsRelease) && FApp::HasFocus() && !IsPaused() && Mode != EWindowMode::Fullscreen;
+	if (bWant)
+	{
+		RECT Cr = {};
+		::GetClientRect(Hwnd, &Cr);
+		POINT A = { Cr.left, Cr.top }, B = { Cr.right, Cr.bottom };
+		::ClientToScreen(Hwnd, &A);
+		::ClientToScreen(Hwnd, &B);
+		const RECT Clip = { A.x, A.y, B.x, B.y };
+		if (!bCutCursorLocked)
+		{
+			::GetClipCursor(&GCutSavedClip);
+			bCutCursorLocked = true;
+			bCutCursorCaptured = ::GetCapture() != Hwnd;
+			if (bCutCursorCaptured) ::SetCapture(Hwnd);
+			UE_LOG(LogLeafline, Log, TEXT("Cut cursor lock: on (clipped to the window's %dx%d client area at %d, %d; capture %s)"), Clip.right - Clip.left,
+				Clip.bottom - Clip.top, Clip.left, Clip.top, bCutCursorCaptured ? TEXT("taken") : TEXT("already the game's"));
+		}
+		// Every frame: Windows drops a clip on some window changes.
+		RECT Now = {};
+		::GetClipCursor(&Now);
+		if (Now.left != Clip.left || Now.top != Clip.top || Now.right != Clip.right || Now.bottom != Clip.bottom) ::ClipCursor(&Clip);
+		if (bCutCursorCaptured && ::GetCapture() != Hwnd) ::SetCapture(Hwnd);
+	}
+	else if (bCutCursorLocked)
+	{
+		bCutCursorLocked = false;
+		::ClipCursor(&GCutSavedClip);
+		if (bCutCursorCaptured && Hwnd && ::GetCapture() == Hwnd) ::ReleaseCapture();
+		bCutCursorCaptured = false;
+		UE_LOG(LogLeafline, Log, TEXT("Cut cursor lock: off (the clip before put back)"));
+	}
+#endif
 }
 
 bool ALeaflinePlayerController::InputKey(const FInputKeyEventArgs& Params)

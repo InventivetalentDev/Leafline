@@ -1085,6 +1085,7 @@ void AAntPawn::UpdateCutting(float Dt)
 			}
 			CuttingLeaf = LeafInReach;
 			CutSize = 0.f;
+			bCutHoldSizeOnce = false;
 			CutCap = Tree->LeafSizeCap(CuttingLeaf, Cut.LeafUsePerCut);
 			Movement->SetState(EAntState::Cutting);
 			if (!bRecruit) RecordCutSpot(CuttingLeaf);
@@ -1100,7 +1101,8 @@ void AAntPawn::UpdateCutting(float Dt)
 	else if (bCutHeld && IsPlayerControlled())
 	{
 		const float OldSize = CutSize;
-		CutSize = FMath::Min(CutCap, CutSize + Cut.CutRate * CutRateMultiplier * Dt);
+		CutSize = FMath::Min(CutCap, CutSize + (bCutHoldSizeOnce ? 0.f : Cut.CutRate * CutRateMultiplier * Dt));
+		bCutHoldSizeOnce = false;
 		if (LeafDebug::CutStopAt > 0.f) CutSize = FMath::Min(CutSize, FMath::Max(LeafDebug::CutStopAt, OldSize)); // Leaf.RouteWalk (shots)
 		// A long frame (a hitch, or a fast cut at high Mandibles) must not jump over a whole vein window: stop this
 		// frame's growth inside the first window the step would skip, so it lights for at least one frame.

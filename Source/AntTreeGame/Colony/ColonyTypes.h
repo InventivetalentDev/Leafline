@@ -177,6 +177,14 @@ struct FCleanCutTuning
 	/** O7: losing the window's focus (alt-tab) or pausing ends a cut at the size held, and the button counts again only once
 	 *  let go. Off: as before. Leaf.Tune cut bCutEndOnFocusLoss 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutEndOnFocusLoss = true;
+	/** F8 (Game Off, 29 Nov; the owner's stuck cut after O7, most likely a mouse tool on their PC): three safety nets for
+	 *  a running cut. (1) Each frame the OS is asked whether the physical button is down (Windows: GetAsyncKeyState for the
+	 *  mouse button and E; the pad's X from XInput, or the engine's pad state when no XInput pad is connected); up for two
+	 *  frames running ends the cut as a normal release ("Cut ended by the OS release guard"). (2) A fresh press of the cut
+	 *  button while a cut still runs ends it at the size it has, and starts no second cut until the button is let go.
+	 *  (3) In a window (not exclusive fullscreen) the cursor is captured by the game window and clipped to its client area
+	 *  while the cut button is held; the clip before is put back after. Off: as before. Leaf.Tune cut bCutOsRelease 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutOsRelease = true;
 	/** O5 (Game Off): the cut arc shows the limit before the player reaches it: a mark at the size where the piece stops
 	 *  being safe in any gust (ratio 1 at today's full gust on exposed bark, with this ant's grip), the track before it in
 	 *  green and beyond it in red from the cut's first frame, and the label under the limit reads "Safe in any gust up to
