@@ -43,6 +43,9 @@ namespace LeafDebug
 	bool bCutTestActive = false;
 	int32 CutTestRequest = 0;
 	float CutTestHold = 0.6f;
+	int32 CutTestKey = 0;
+	int32 CutTestExtra = 0;
+	int32 CutTestRepeat = 1;
 	float CutMarkAt = -1.f;
 	int32 ForcePadIcons = -1;
 	bool bInputViz = false;
@@ -284,13 +287,28 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdCutInputTest(
 		TEXT("Leaf.CutInputTest"),
-		TEXT("Leaf.CutInputTest <lost|stall|focus|tap|all> [hold seconds]: O7's scripted cut input test, with the ant beside a leaf (Leaf.GoLeaf). Presses the mouse button as a device event, holds, then: lost = a 200 ms stall on the release frame and the release event never arrives (the poll must end the cut); stall = the release arrives during that stall; focus = simulated focus loss mid-cut; tap = press and release in one frame (must start a cut). Logs PASS or FAIL with the size held and the piece."),
+		TEXT("Leaf.CutInputTest <lost|stall|focus|tap|outside|plain|repress|all> [hold seconds] [pad] [tab|rmb] [n=<count>]: O7/F8's scripted cut input test, in process (no OS input), with the ant beside a leaf (Leaf.GoLeaf; with n>1 each run goes to a new leaf). Presses the cut button as a device event, holds, then: lost = a 200 ms stall on the release frame and the release event never arrives (the poll or the OS guard must end the cut); stall = the release arrives during that stall; outside = the release event never arrives, no stall (as a release over another window); plain = an ordinary release; repress = the release never arrives anywhere (engine and device stay down), then a fresh press must end the cut at its size and start no second cut; focus = simulated focus loss mid-cut; tap = press and release in one frame (must start a cut). pad: the pad's X instead of the mouse; tab / rmb: that key goes down just before the release and up after the result. Logs PASS or FAIL with the size held, the piece and the frames from the release to the end."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
 		{
 			const FString M = Args.Num() ? Args[0].ToLower() : FString(TEXT("all"));
-			LeafDebug::CutTestRequest = M == TEXT("lost") ? 1 : M == TEXT("stall") ? 2 : M == TEXT("focus") ? 3 : M == TEXT("tap") ? 4 : 5;
-			LeafDebug::CutTestHold = Args.Num() > 1 ? FMath::Max(0.1f, FCString::Atof(*Args[1])) : 0.6f;
-			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutInputTest %s, hold %.2f s"), *M, LeafDebug::CutTestHold);
+			LeafDebug::CutTestRequest = M == TEXT("lost") ? 1 : M == TEXT("stall") ? 2 : M == TEXT("focus") ? 3 : M == TEXT("tap") ? 4 :
+				M == TEXT("outside") ? 6 : M == TEXT("plain") ? 7 : M == TEXT("repress") ? 8 : 5;
+			LeafDebug::CutTestHold = 0.6f;
+			LeafDebug::CutTestKey = 0;
+			LeafDebug::CutTestExtra = 0;
+			LeafDebug::CutTestRepeat = 1;
+			for (int32 i = 1; i < Args.Num(); ++i)
+			{
+				const FString A = Args[i].ToLower();
+				if (A == TEXT("pad")) LeafDebug::CutTestKey = 1;
+				else if (A == TEXT("tab")) LeafDebug::CutTestExtra = 1;
+				else if (A == TEXT("rmb")) LeafDebug::CutTestExtra = 2;
+				else if (A.StartsWith(TEXT("n="))) LeafDebug::CutTestRepeat = FMath::Clamp(FCString::Atoi(*A.Mid(2)), 1, 1000);
+				else LeafDebug::CutTestHold = FMath::Max(0.1f, FCString::Atof(*A));
+			}
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.CutInputTest %s, hold %.2f s, %s%s, %d run(s)"), *M, LeafDebug::CutTestHold, LeafDebug::CutTestKey ? TEXT("pad X") : TEXT("mouse"),
+				LeafDebug::CutTestExtra == 1 ? TEXT(", Tab held across the release") : LeafDebug::CutTestExtra == 2 ? TEXT(", right mouse held across the release") : TEXT(""),
+				LeafDebug::CutTestRepeat);
 		}));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdCutMark(

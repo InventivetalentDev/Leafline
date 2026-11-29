@@ -227,6 +227,9 @@ public:
 	void SetActionInput(bool bInCutHeld, bool bInFollowHeld, bool bInGripHeld, const TCHAR* CutUpWhy = nullptr);
 	/** O7: ends the player's cut now at the size held (focus loss, pause), logging why. */
 	void EndCutNow(const TCHAR* Why);
+	/** F8: the running cut does not grow in this frame's tick (the OS release guard's first frame with the button up, so a
+	 *  hitch frame before the release does not add to the piece). */
+	void HoldCutSizeThisFrame() { bCutHoldSizeOnce = true; }
 
 	// Cutting and carrying.
 	bool IsCutting() const { return CuttingLeaf != INDEX_NONE; }
@@ -458,6 +461,7 @@ private:
 	bool bRideRecOn = false;
 	int32 RideRecSerial = -1;
 	bool bCutHeld = false;
+	bool bCutHoldSizeOnce = false;
 	bool bPrevCutHeld = false;
 	/** O7: why the cut button went up (from the controller; a static string), when the cut started (real time), and whether
 	 *  the press of the current hold was refused (for the "held into reach" log). */
