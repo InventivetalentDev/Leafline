@@ -3225,6 +3225,12 @@ namespace
 
 void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, float Scale, bool bIcons)
 {
+	// F4: the short lines (owner, 29 Nov).
+	if (D->Tuning.bPanelShortLines)
+	{
+		DrawWindShort(D, Wind, Scale, bIcons);
+		return;
+	}
 	UFont* Font = GEngine->GetMediumFont();
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 	const float GW = 260.f * Scale, GH = Style.Bar * Scale;
@@ -3476,6 +3482,333 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 		if (Urgent.StartsWith(TEXT("Bird")) && FMath::Frac(Now * 2.f) >= 0.5f) UC.A *= 0.6f;
 		DrawTextAt(Urgent, GX, UrgentY, UC, SecondaryText(Scale), Font);
 	}
+}
+
+namespace
+{
+	/** F4: the short lines last logged and when (a change is logged at most once a second), and the lines already
+	 *  reported as wider than the panel. */
+	FString GShortLinesLogged;
+	double GShortLinesLoggedAt = -100.0;
+	TSet<FString> GShortLinesTooWide;
+	int32 GShortWidestAtY = 0;
+	struct FShortSeg
+	{
+		FString Text;
+		FLinearColor Color;
+	};
+}
+
+void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind, float Scale, bool bIcons)
+{
+	// One short state line per topic, each with the lean panel's icon in the left column (icon HUD): the wind over the
+	// gauge, the ant's spot, the bird (bird days), the flies (while a swarm is out). No explanations: the hints say why.
+	UFont* Font = GEngine->GetMediumFont();
+	const float TS = SecondaryText(Scale);
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	const float GW = 260.f * Scale, GH = Style.Bar * Scale;
+	const float GX = Canvas->ClipX - (Style.Edge + Style.Padding) * Scale - GW;
+	const float Top = (Style.Edge + Style.Padding) * Scale;
+	const bool bLean2 = D->Tuning.bLeanPanels;
+	const float IconSize = PanelIconSize(28.f, Scale, bLean2), ArrowSize = IconSize * (bLean2 ? 0.78f : 16.f / 28.f);
+	const float IconX = GX - 22.f * Scale, T = Style.Stroke * Scale;
+	const float LineH = MeasureText(TEXT("Ag"), Font, TS).Y;
+	// Rows never closer than the icons need (at 720p the icons are held at 24 px).
+	const float RowH = bIcons ? FMath::Max(Style.Row * Scale, 1.1f * IconSize + 2.f) : Style.Row * Scale;
+	const ALeaflinePlayerController* LPC = Cast<ALeaflinePlayerController>(GetOwningPlayerController());
+	const bool bMap = LPC && LPC->IsWindMapShown();
+	const bool bShift = D->GetPhase() == EDayPhase::Shift;
+	const APlayerController* PC = GetOwningPlayerController();
+	const AAntPawn* Ant = PC ? Cast<AAntPawn>(PC->GetPawn()) : nullptr;
+	const UAntMovementComponent* M = Ant ? Ant->GetAntMovement() : nullptr;
+	SampleExposure(M, Wind);
+	const FVector AntPos = M ? M->GetSurfacePosition() : FVector::ZeroVector;
+	const ABirdSystem* Bird = bShift ? ABirdSystem::Get(this) : nullptr;
+	const bool bBird = Bird && M && Bird->IsActiveToday();
+	const ALineSystem* LS = ALineSystem::Get(this);
+	const AFlySystem* Flies = bShift && LS && D->Tuning.bPanelFlyLine ? AFlySystem::Get(this) : nullptr;
+	TArray<FFlyRow> FlyRows;
+	if (Flies && M) Flies->GetRows(Ant, FlyRows);
+	if (FlyRows.Num() > 2) FlyRows.SetNum(2);
+	auto Width = [&](const FString& S) { return (float)MeasureText(S, Font, TS).X; };
+	auto Faded = [](FLinearColor C, float A) { C.A *= A; return C; };
+
+	// The wind.
+	const EWindPhase Ph = Wind->GetPhase();
+	const bool bGust = Wind->IsGustActive(), bWarn = Ph == EWindPhase::Warning;
+	const FLinearColor C = bGust ? StaminaLockedColor : (bWarn ? Style.Warning : TextColor);
+	const float Pulse = 0.5f + 0.5f * FMath::Sin(Now * 2.f * PI * 2.f);
+	const FString WindText = Ph == EWindPhase::Calm ? TEXT("Wind: calm") : bWarn ? TEXT("Wind: gust coming")
+		: Ph == EWindPhase::Falling ? TEXT("Wind: easing") : TEXT("Wind: GUST");
+
+	// The ant's spot (owner, 29 Nov: no "Here:" prefix, just the state).
+	const bool bExposure = M && ExposureShown >= 0.f;
+	const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
+	const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
+	const FString ExpText = !bExposure ? FString() : bKnotShown ? TEXT("In a knot, safe")
+		: bSheltered ? TEXT("Sheltered") : (bPartly ? TEXT("Partly exposed") : TEXT("Exposed"));
+
+	// The bird: its state; where it watches as the lean panel's arrow (after the words) or ring (round the icon).
+	const bool bCircling = bBird && Bird->IsPresent() && !Bird->IsDiving();
+	const bool bAway = bBird && !Bird->IsPresent();
+	const int32 Band = bCircling ? Bird->GetHuntBandFor(AntPos) : -1;
+	const int32 BirdUpDown = Band == 1 ? -1 : Band == 3 ? 1 : 0;
+	FString BirdText;
+	if (bBird)
+	{
+		if (Bird->IsDiving()) BirdText = TEXT("Bird: diving!");
+		else if (bCircling)
+		{
+			// The text HUD has no ring: "this branch" says it (U1's words); its arrows are glyphs.
+			BirdText = !bIcons && Band == 0 ? TEXT("Bird: this branch") : TEXT("Bird: circling");
+			if (!bIcons && BirdUpDown != 0) BirdText += BirdUpDown > 0 ? TEXT(" ↑") : TEXT(" ↓");
+		}
+		else if (Bird->IsGoneForDay()) BirdText = TEXT("Bird: gone for the day");
+		else BirdText = TEXT("Bird: away");
+	}
+	const FLinearColor BirdC = bAway && !Bird->IsGoneForDay() ? FLinearColor(Style.Muted.R, Style.Muted.G, Style.Muted.B, 0.6f) : TextColor;
+
+	// The flies: one line, the trails by colour, nearest first, one name per colour ("old" for the faint trails).
+	TArray<FShortSeg> FlySegs;
+	int32 FlyUpDown = 0;
+	const bool bFliesDown = FlyRows.Num() > 0 && FlyRows[0].bDown;
+	auto FlyHeight = [&](const FFlyRow& R)
+	{
+		if (!R.bOnTrail) return R.Height;
+		const float Dz = float(R.Pos.Z - AntPos.Z), Around = Flies ? Flies->Tuning.RowHeightAround : 600.f;
+		return Dz > Around ? 1 : (Dz < -Around ? -1 : 0);
+	};
+	auto BuildFly = [&](int32 Count)
+	{
+		FlySegs.Reset();
+		if (Count <= 0) return;
+		const float A = bFliesDown ? 0.45f : 1.f;
+		FlySegs.Add({ TEXT("Flies: "), Faded(TextColor, A) });
+		// Two swarms can share a trail: "trails" only for two trails (the faint ones carry no identity: one "old trail").
+		TArray<FString> Names;
+		TArray<int32> Trails;
+		for (int32 k = 0; k < Count; ++k)
+		{
+			const FFlyRow& R = FlyRows[k];
+			Trails.AddUnique(R.bOld ? INDEX_NONE : R.Line);
+			const FString Name = R.bOld ? TEXT("old") : AFlySystem::GetTrailColourName(R.Number);
+			if (Names.Contains(Name)) continue;
+			if (Names.Num() > 0) FlySegs.Add({ TEXT(", "), Faded(TextColor, A) });
+			Names.Add(Name);
+			FlySegs.Add({ Name, Faded(R.bOld ? FLinearColor(0.85f, 0.85f, 0.82f) : LS->GetLineColor(R.Number, 0.3f), A) });
+		}
+		FlySegs.Add({ Trails.Num() > 1 ? TEXT(" trails") : TEXT(" trail"), Faded(TextColor, A) });
+		// One trail: where the nearest swarm is, as the lean panel's arrow (icons) or a glyph (text HUD).
+		FlyUpDown = Trails.Num() == 1 ? FlyHeight(FlyRows[0]) : 0;
+		if (!bIcons && FlyUpDown != 0) FlySegs.Add({ FlyUpDown > 0 ? TEXT(" ↑") : TEXT(" ↓"), Faded(TextColor, A) });
+	};
+	auto SegsText = [&]() { FString S; for (const FShortSeg& G : FlySegs) S += G.Text; return S; };
+	BuildFly(FlyRows.Num());
+	// Never wider than the panel: two swarms that do not fit name the nearest only.
+	if (FlyRows.Num() > 1 && Width(SegsText()) > GW) BuildFly(1);
+	const FString FlyText = SegsText();
+
+	// Layout: the wind line, the gauge, then a row per line; the wind map's legend while Tab is held.
+	const float GY = Top + LineH + 6.f * Scale;
+	float Y = GY + GH + Style.Gap * Scale, Bottom = GY + GH;
+	float ExpY = Y, BirdY = Y, FlyY = Y;
+	if (!ExpText.IsEmpty()) { ExpY = Y; Bottom = Y + LineH; Y += RowH; }
+	if (!BirdText.IsEmpty()) { BirdY = Y; Bottom = Y + LineH; Y += RowH; }
+	if (!FlyText.IsEmpty()) { FlyY = Y; Bottom = Y + LineH; Y += RowH; }
+	// The last row's icon can stand a little past its text.
+	if (bIcons && Bottom > GY + GH) Bottom = FMath::Max(Bottom, Bottom - 0.5f * LineH + 0.55f * IconSize);
+	const float MapY = Bottom + Style.Gap * Scale;
+	if (M && bShift && bMap) Bottom = MapY + 3.f * Style.Row * Scale + LineH;
+	DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
+
+	// The wind line, its arrow (Codex's wind icon, streaks flowing along it) and the gauge.
+	DrawTextAt(WindText, GX, Top, C, TS, Font);
+	FLinearColor BarC = C;
+	if (bWarn) BarC.A *= 0.35f + 0.65f * Pulse;
+	DrawRect(Style.Track, GX, GY, GW, GH);
+	DrawRect(BarC, GX, GY, GW * FMath::Clamp(Wind->GetStrength(), 0.f, 1.f), GH);
+	DrawTrackOutline(GX, GY, GW, GH, Scale);
+	if (PC && PC->PlayerCameraManager)
+	{
+		FVector F = PC->PlayerCameraManager->GetCameraRotation().Vector();
+		F.Z = 0.0;
+		F = F.GetSafeNormal();
+		const FVector R(-F.Y, F.X, 0.0);
+		const FVector WindDir = Wind->GetDirection().GetSafeNormal2D();
+		FVector2D V(FVector::DotProduct(WindDir, R), -FVector::DotProduct(WindDir, F));
+		if (!F.IsNearlyZero() && !V.IsNearlyZero())
+		{
+			V.Normalize();
+			const FVector2D Side(-V.Y, V.X);
+			FVector2D Ctr(IconX, Top + 0.5f * LineH);
+			if (bIcons && bGust) Ctr += FVector2D(FMath::Sin(Now * 53.f), FMath::Cos(Now * 41.f)) * (3.5f * Scale);
+			const float AR = (bIcons ? 14.f : 13.f) * Scale * (bIcons && bWarn ? 1.f + 0.3f * Pulse : 1.f);
+			FLinearColor AC = C;
+			if (bIcons && bWarn) AC.A *= 0.4f + 0.6f * Pulse;
+			const float AngleDeg = FMath::RadiansToDegrees(FMath::Atan2(V.Y, V.X));
+			if (!bIcons || !DrawIcon(TEXT("Icon_Wind"), Ctr.X, Ctr.Y, 2.f * AR, AC, AngleDeg))
+			{
+				const FVector2D Tip = Ctr + V * AR, Tail = Ctr - V * AR;
+				const FVector2D H1 = Tip - V * (AR * 0.6f) + Side * (AR * 0.45f), H2 = Tip - V * (AR * 0.6f) - Side * (AR * 0.45f);
+				DrawLine(Tail.X, Tail.Y, Tip.X, Tip.Y, AC, T);
+				DrawLine(Tip.X, Tip.Y, H1.X, H1.Y, AC, T);
+				DrawLine(Tip.X, Tip.Y, H2.X, H2.Y, AC, T);
+			}
+			if (bIcons)
+			{
+				const float Speed = bGust ? 2.6f : (bWarn ? 1.6f : (Ph == EWindPhase::Falling ? 0.9f : 0.45f));
+				for (int32 k = 0; k < 2; ++k)
+				{
+					const float Phase = FMath::Frac(Now * Speed + k * 0.5f);
+					const float Along = FMath::Lerp(-1.3f * AR, 1.1f * AR, Phase), Len = 7.f * Scale;
+					const FVector2D Base = Ctr + Side * ((k == 0 ? 1.f : -1.f) * 10.f * Scale);
+					const FVector2D P0 = Base + V * (Along - 0.5f * Len), P1 = Base + V * (Along + 0.5f * Len);
+					FLinearColor SC = AC;
+					SC.A *= 0.8f * FMath::Sin(Phase * PI) * (Ph == EWindPhase::Calm ? 0.6f : 1.f);
+					DrawLine(P0.X, P0.Y, P1.X, P1.Y, SC, 1.5f * Scale);
+				}
+			}
+		}
+	}
+
+	// A small up or down arrow after a line's words (Codex's Icon_ArrowUp / Icon_ArrowDown; a drawn arrow without them).
+	auto DrawUpDown = [&](float CX, float CY, int32 Dir, const FLinearColor& AC)
+	{
+		if (Dir == 0) return;
+		if (DrawIcon(Dir > 0 ? TEXT("Icon_ArrowUp") : TEXT("Icon_ArrowDown"), CX, CY, ArrowSize, AC)) return;
+		const float H = 0.4f * ArrowSize, TipY = CY - (Dir > 0 ? H : -H), BackY = CY + (Dir > 0 ? H : -H);
+		DrawLine(CX, BackY, CX, TipY, AC, T);
+		DrawLine(CX, TipY, CX - 0.8f * H, TipY + 0.8f * (BackY - TipY) * 0.5f, AC, T);
+		DrawLine(CX, TipY, CX + 0.8f * H, TipY + 0.8f * (BackY - TipY) * 0.5f, AC, T);
+	};
+
+	// The ant's spot.
+	if (!ExpText.IsEmpty())
+	{
+		const float CY = ExpY + 0.5f * LineH;
+		if (bIcons)
+		{
+			if (bKnotShown)
+			{
+				if (!DrawIcon(TEXT("Icon_Knot"), IconX, CY, IconSize, EC))
+				{
+					DrawCircleOutline(this, IconX, CY, 0.42f * IconSize, EC, 2.f * T);
+					DrawCircleOutline(this, IconX, CY, 0.18f * IconSize, EC, T);
+				}
+			}
+			else DrawIcon(bSheltered ? TEXT("Icon_Sheltered") : (bPartly ? TEXT("Icon_Partly") : TEXT("Icon_Exposed")), IconX, CY, IconSize, EC);
+		}
+		DrawTextAt(ExpText, GX, ExpY, EC, TS, Font);
+	}
+
+	// The bird.
+	if (!BirdText.IsEmpty())
+	{
+		const float CY = BirdY + 0.5f * LineH;
+		if (bIcons)
+		{
+			const FLinearColor Grey = bLean2 ? FLinearColor(0.55f, 0.55f, 0.53f, 0.3f) : FLinearColor(TextColor.R, TextColor.G, TextColor.B, 0.4f);
+			if (Bird->IsDiving())
+			{
+				const float Blink = FMath::Frac(Now * 4.f) < 0.5f ? 1.f : 0.25f;
+				const float Stoop = FMath::Frac(Now * 2.f) * 6.f * Scale;
+				DrawIcon(TEXT("Icon_BirdDive"), IconX, CY - 2.f * Scale + Stoop, IconSize * 1.1f, FLinearColor(TextColor.R, TextColor.G, TextColor.B, Blink));
+			}
+			else if (bCircling)
+			{
+				const float Bob = FMath::Sin(Now * 2.f * PI * 0.6f);
+				DrawIcon(TEXT("Icon_BirdGlide"), IconX + FMath::Cos(Now * 2.f * PI * 0.3f) * 3.f * Scale, CY + Bob * 2.f * Scale, IconSize * 1.1f, TextColor, Bob * 12.f);
+				// It watches the branch the ant is on: the ring round it, kept inside the panel's icon column.
+				if (Band == 0 && !DrawIcon(TEXT("Icon_Ring"), IconX, CY, IconSize * 1.45f, TextColor))
+				{
+					DrawCircleOutline(this, IconX, CY, 0.72f * IconSize, TextColor, T);
+				}
+			}
+			else if (Bird->IsGoneForDay())
+			{
+				DrawIcon(TEXT("Icon_BirdGlide"), IconX, CY, IconSize * 1.1f, FLinearColor(TextColor.R, TextColor.G, TextColor.B, 0.45f));
+			}
+			else if (!DrawIcon(TEXT("Icon_BirdAway"), IconX, CY, IconSize * 1.1f, Grey))
+			{
+				DrawIcon(TEXT("Icon_BirdGlide"), IconX, CY, IconSize * 1.1f, Grey);
+			}
+		}
+		DrawTextAt(BirdText, GX, BirdY, BirdC, TS, Font);
+		if (bIcons && bCircling) DrawUpDown(GX + Width(BirdText) + 6.f * Scale + 0.5f * ArrowSize, CY, BirdUpDown, TextColor);
+	}
+
+	// The flies.
+	if (!FlyText.IsEmpty())
+	{
+		const float CY = FlyY + 0.5f * LineH;
+		const FLinearColor FC(TextColor.R, TextColor.G, TextColor.B, bFliesDown ? 0.4f : 1.f);
+		if (bIcons && (!bFliesDown || !DrawIcon(TEXT("Icon_FlyCling"), IconX, CY, IconSize, FC))) DrawIcon(TEXT("Icon_Fly"), IconX, CY, IconSize, FC);
+		float X = GX;
+		for (const FShortSeg& G : FlySegs)
+		{
+			DrawTextAt(G.Text, X, FlyY, G.Color, TS, Font);
+			X += Width(G.Text);
+		}
+		if (bIcons) DrawUpDown(X + 6.f * Scale + 0.5f * ArrowSize, CY, FlyUpDown, FC);
+	}
+
+	// The wind map's legend while Tab is held.
+	if (M && bShift && bMap)
+	{
+		DrawCrisp(Canvas, TEXT("Wind map"), TextColor, GX, MapY, Font, TS);
+		DrawCrisp(Canvas, TEXT("Green: sheltered"), Style.Sheltered, GX, MapY + Style.Row * Scale, Font, TS);
+		DrawCrisp(Canvas, TEXT("Amber: partly exposed"), Style.Partly, GX, MapY + 2.f * Style.Row * Scale, Font, TS);
+		DrawCrisp(Canvas, TEXT("Red: exposed"), StaminaLockedColor, GX, MapY + 3.f * Style.Row * Scale, Font, TS);
+	}
+
+	// Logged when the lines change (at most once a second); a line wider than the panel once each.
+	TArray<FString> Lines = { WindText };
+	if (!ExpText.IsEmpty()) Lines.Add(ExpText);
+	if (!BirdText.IsEmpty()) Lines.Add(BirdText + (bIcons && BirdUpDown != 0 ? (BirdUpDown > 0 ? TEXT(" (up)") : TEXT(" (down)")) : TEXT("")) + (bIcons && Band == 0 ? TEXT(" (ring)") : TEXT("")));
+	if (!FlyText.IsEmpty()) Lines.Add(FlyText + (bIcons && FlyUpDown != 0 ? (FlyUpDown > 0 ? TEXT(" (up)") : TEXT(" (down)")) : TEXT("")) + (bFliesDown ? TEXT(" (down in the gust)") : TEXT("")));
+	const FString Joined = FString::Join(Lines, TEXT(" | "));
+	const double RealNow = FPlatformTime::Seconds();
+	if (Joined != GShortLinesLogged && RealNow - GShortLinesLoggedAt >= 1.0)
+	{
+		UE_LOG(LogLeafline, Log, TEXT("Wind panel: short lines %s%s (panel %.0f px tall, %s HUD, %dx%d)"), *Joined,
+			bMap ? TEXT(" + wind map legend") : TEXT(""), Bottom - Top + 2.f * Style.Padding * Scale, bIcons ? TEXT("icon") : TEXT("text"),
+			FMath::RoundToInt(Canvas->ClipX), FMath::RoundToInt(Canvas->ClipY));
+		GShortLinesLogged = Joined;
+		GShortLinesLoggedAt = RealNow;
+	}
+	auto CheckWidth = [&](const FString& S, float Extra)
+	{
+		const float W = Width(S) + Extra;
+		if (W > GW && !GShortLinesTooWide.Contains(S))
+		{
+			GShortLinesTooWide.Add(S);
+			UE_LOG(LogLeafline, Warning, TEXT("Wind panel: \"%s\" is %.0f px, wider than the panel's %.0f"), *S, W, GW);
+		}
+	};
+	// Once per screen height: the widest lines the panel can ever show, measured (the arrow counted where one follows).
+	if (FMath::RoundToInt(Canvas->ClipY) != GShortWidestAtY)
+	{
+		GShortWidestAtY = FMath::RoundToInt(Canvas->ClipY);
+		const float ArrowW = 6.f * Scale + ArrowSize;
+		struct FWidest { const TCHAR* Text; bool bArrow; };
+		const FWidest Widest[] = { { TEXT("Wind: gust coming"), false }, { TEXT("Partly exposed"), false },
+			{ TEXT("In a knot, safe"), false }, { TEXT("Bird: circling"), true }, { TEXT("Bird: gone for the day"), false },
+			{ TEXT("Flies: blue-green trail"), true }, { TEXT("Flies: blue-green, violet trails"), false } };
+		FString Report;
+		float MaxW = 0.f;
+		for (const FWidest& L : Widest)
+		{
+			const float W = Width(L.Text) + (L.bArrow ? ArrowW : 0.f);
+			MaxW = FMath::Max(MaxW, W);
+			Report += FString::Printf(TEXT("%s\"%s\"%s %.0f"), Report.IsEmpty() ? TEXT("") : TEXT(", "), L.Text, L.bArrow ? TEXT(" + arrow") : TEXT(""), W);
+		}
+		UE_LOG(LogLeafline, Log, TEXT("Wind panel: widest lines at %dx%d, text column %.0f px: %s; widest %.0f px (%s)"), FMath::RoundToInt(Canvas->ClipX),
+			GShortWidestAtY, GW, *Report, MaxW, MaxW <= GW ? TEXT("fits") : TEXT("TOO WIDE"));
+	}
+	CheckWidth(WindText, 0.f);
+	CheckWidth(ExpText, 0.f);
+	CheckWidth(BirdText, bIcons && BirdUpDown != 0 ? 6.f * Scale + ArrowSize : 0.f);
+	CheckWidth(FlyText, bIcons && FlyUpDown != 0 ? 6.f * Scale + ArrowSize : 0.f);
 }
 
 void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)

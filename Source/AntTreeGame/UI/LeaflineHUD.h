@@ -70,6 +70,8 @@ private:
 	void DrawWindIcons(const ADayDirector* D, const class AWindSystem* Wind, float Scale);
 	/** U1 (FDayTuning::bLeanWindPanel): the wind panel as icons and at most one urgent line; bIcons false: the text HUD's short words. */
 	void DrawWindLean(const ADayDirector* D, const class AWindSystem* Wind, float Scale, bool bIcons);
+	/** F4 (FDayTuning::bPanelShortLines): the lean panel as one short state line per topic, each beside its icon. */
+	void DrawWindShort(const ADayDirector* D, const class AWindSystem* Wind, float Scale, bool bIcons);
 	void DrawCarryIcons(const AAntPawn* Ant, float Scale);
 	/** Icon versions of the day panel (an ant per worker in its state's colour and pose) and the colony counter (a leaf
 	 *  pile, "N hauled in all", today's +N and a bar toward the next milestone). */
