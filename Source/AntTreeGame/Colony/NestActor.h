@@ -41,6 +41,8 @@ public:
 
 	/** The nest screen's fungus chamber is drawn (bGrow and bFungusChamber). */
 	bool IsFungusChamberOn() const { return Tuning.bGrow && Tuning.bFungusChamber; }
+	/** F5: the nest screen shows Codex's "Chamber walls" art instead of the drawn chamber (bGrow and bNestScreenArt2). */
+	bool IsNestScreenArtOn() const { return Tuning.bGrow && Tuning.bNestScreenArt2; }
 	/** The milestone stage (0..3) and idle ants shown now; -1 while nothing is built. */
 	int32 GetShownStage() const { return ShownStage; }
 	int32 GetShownIdleAnts() const { return ShownAnts; }
