@@ -388,7 +388,7 @@ struct FNestGrowthTuning
 	/** F5, the nest screen art "Chamber walls" (Codex, UI/NestArt.cpp, with bGrow): the soil backdrop, the card's soil-edge
 	 *  frame, the garden filling in the right wall and a chamber per milestone reached, instead of the drawn chamber above
 	 *  and the card's skin panel. Leaf.Tune nest bNestScreenArt2 False shows today's screen. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bNestScreenArt2 = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bNestScreenArt2 = true;
 	/** On the nest screen: each milestone already reached shows as a small full chamber beside the main one. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Nest") bool bReachedChambers = true;
 	/** Half-angle (degrees) of the clearing on the trunk side of the nest: nothing taller than TallHeight is put inside it. */

@@ -4,6 +4,7 @@
 #   Tools/f5_nest_art_shots.sh [label]
 # Sizes: small (10 hauled, no milestone), mid1 (105, one), mid2 (200, two), large (340, all three); each with the art
 # on and off, then the large one with pad prompts (Leaf.PadIcons 1), and reaching milestone 3 from 320 (log line + shot).
+# PERF=1: no shots; frame time on the large colony's nest screen, off and on alternated three times (CSV captures).
 # Env: ROOT (checkout), HOLDER, RES (WxH, default 1920x1080), FOREST_LOCK_DIR / UNREAL_LOCK_SLOTS, EXTRA (commands at
 # the start). Shots: Saved/RefShots/f5/f5-<label>-<RES>-<name>.png.
 set -u
@@ -29,6 +30,26 @@ pair() { # t name: the art on, then off
 	add "$(awk "BEGIN{print $1+3.2}")" "$ART True"
 }
 add 2 "Leaf.BuildLine 0"
+if [ "${PERF:-0}" = 1 ]; then
+	# Frame time on the nest screen (large colony): CSV captures of SECS (default 8) s, off and on alternated three times.
+	SECS=${SECS:-8}
+	add 3 "Leaf.Give 340"
+	add 4.5 "Leaf.Harvest"
+	add 16 "Leaf.Hold cut 0.2"
+	add 18 "Leaf.Hold cut 0.2"
+	t=22
+	PERFORDER=()
+	for k in 1 2 3; do
+		for v in False True; do
+			add $t "$ART $v"; add $((t + 2)) "CsvProfile START"; add $((t + 2 + SECS)) "CsvProfile STOP"
+			PERFORDER+=("$v"); t=$((t + 4 + SECS))
+		done
+	done
+	T=$((t + 2))
+	add 3.5 "Leaf.NestGrowth 1"
+	CMDS="$CMDS"
+fi
+if [ "${PERF:-0}" != 1 ]; then
 add 3 "Leaf.Give 10"
 add 4.5 "Leaf.Harvest"
 add 16 "Leaf.Hold cut 0.2"
@@ -46,6 +67,7 @@ shot 44 large-pad
 add 44.6 "$ART False"
 shot 45.6 large-pad-off
 T=48
+fi
 LOG=F5NestArt-$RY.log
 SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
 OUT=$ROOT/Saved/RefShots/f5
@@ -68,3 +90,10 @@ for f in $(find "$SHOTDIR" -maxdepth 1 \( -name 'HighresScreenshot*.png' -o -nam
 	n=$((n + 1))
 done
 echo "$n shots (expected ${#NAMES[@]})"
+if [ "${PERF:-0}" = 1 ]; then
+	k=0
+	for c in $(find "$ROOT/Saved/Profiling/CSV" -name '*.csv' -newer "$MARK" | sort); do
+		py -3 "$HERE/Tools/csv_fps.py" --skip 1 --label "art ${PERFORDER[$k]:-?}" "$c"
+		k=$((k + 1))
+	done
+fi

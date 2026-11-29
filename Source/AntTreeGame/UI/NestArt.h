@@ -10,8 +10,8 @@ namespace LeafSkin { struct FImage; }
  * nest card, the card inside the dug-out hollow with an organic soil-edge frame, the fungus garden in the right wall
  * filling from its floor, and one milestone chamber on the left tunnel per milestone reached. Images load at runtime from
  * Content/Leafline/UIRaw/Nest*.pngraw; the layout (art pixels of NestBg_Center) is Codex's Art/UI/nest-art/layout.json,
- * copied into NestArt.cpp. The art's card rectangle is mapped onto the real card with one uniform scale, so nothing
- * stretches; NestBg_Side tiles out to any width and height.
+ * copied into NestArt.cpp. The art's card rectangle is centred on the real card with one uniform scale (capped so the
+ * centre image is never wider than the viewport), so nothing stretches; NestBg_Side tiles out to any width and height.
  */
 namespace LeafNestArt
 {
@@ -26,7 +26,7 @@ namespace LeafNestArt
 
 	/**
 	 * The card frame as a nine-slice image for ALeaflineHUD::DrawNineSlice, set for this card: OutFrameMin/Max is where to
-	 * draw it (the card rectangle grown by the frame's reach in the art). False if the frame is missing.
+	 * draw it (across: the art card's sides; down: the live card's top and bottom; both plus the frame's outsets). False if the frame is missing.
 	 */
-	bool GetFrame(const FVector2D& CardMin, const FVector2D& CardMax, float Scale, LeafSkin::FImage& OutImage, FVector2D& OutFrameMin, FVector2D& OutFrameMax);
+	bool GetFrame(const FVector2D& CardMin, const FVector2D& CardMax, float ViewW, float Scale, LeafSkin::FImage& OutImage, FVector2D& OutFrameMin, FVector2D& OutFrameMax);
 }

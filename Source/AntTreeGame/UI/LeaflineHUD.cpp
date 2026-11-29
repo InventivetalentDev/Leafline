@@ -2633,7 +2633,7 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 			LeafNestArt::DrawBack(Canvas, CardMin, CardMax, FMath::Max(Fill, 0.03f), Chambers);
 			LeafSkin::FImage FrameImage;
 			FVector2D F0, F1;
-			if (LeafNestArt::GetFrame(CardMin, CardMax, Scale, FrameImage, F0, F1))
+			if (LeafNestArt::GetFrame(CardMin, CardMax, Canvas->ClipX, Scale, FrameImage, F0, F1))
 			{
 				DrawNineSlice(FrameImage, F0.X, F0.Y, F1.X - F0.X, F1.Y - F0.Y, Scale, 1.f);
 				bFramed = true;
