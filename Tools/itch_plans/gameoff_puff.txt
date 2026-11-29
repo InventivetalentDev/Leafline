@@ -1,0 +1,25 @@
+# Game Off page screenshots (29 Nov), run 3 of 3: the puff shot's aim at the circling bird in slow motion, the dotted arc
+# and the ring (staging after Tools/f2_puffaim_test.sh's bird mode, with Leaf.PodAim: the hold is the game's own).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Tune bird bPuffball True
+0|Leaf.Tune bird bPuffShot True
+0|Leaf.Puffballs 1
+0|Leaf.Pool 2
+0|Leaf.StartDay 3 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.PuffballGo 0 40
+9|Leaf.PodPick
+10|Leaf.PodInfo
+11|Leaf.BirdInfo aim
+11.3|SHOT puff-before
+11.5|Leaf.PodAim 3 bird
+12.2|SHOT puff-aim-a
+12.8|SHOT puff-aim-b
+13.4|SHOT puff-aim-c
+16|Leaf.PodInfo
+17|Leaf.QuitAfter 1

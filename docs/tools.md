@@ -340,6 +340,9 @@ More in `video_capture.sh` (14 Nov, late):
 - Shot `recap2`: the recap earned from three real lines, then the nest and a Brood purchase from that haul. `RECAP_AT` is the recap's game time (10.5 s, from `--probe recap2`).
 - `Leaf.TestLines` lays only one line with `any` or `sheltered` on day 1's sparse low boughs (a single candidate leaf); `climb` picks the lowest leaves on different boughs.
 
+From a package (29 Nov): `GAME_DIR=<package folder> bash Tools/video_capture.sh ...` runs that package's `AntTreeGame.exe` instead of the editor binaries, and reads frames, logs and the save check from the package's own `AntTreeGame/Saved`. Film from a copy of the package (e.g. the video worktree's `Build/Pkg`), never from the folder the owner plays. The `puff` shot stages a puffball burst during a dive (`PUFF_*` variables in the script).
+`Tools/itch_shots.sh` takes `PKG=<package folder>` the same way; `PKG_OWN=1` skips its wait for other running games (an agent's own copy shares no Saved folder with the owner). The Game Off page's plans are `Tools/itch_plans/gameoff_{play,tree,bird,puff}.txt`.
+
 Sound, as it works since 15 Nov:
 - `bash Tools/video_capture.sh --sound <shot> <take>` adds sound to an existing take; `AUDIO=1` records it right after filming. Pass the same environment variables the take was filmed with (for example `WIND_AIM`, `COLONY_STRAFE`, `COLONY_AT`, and `DUMP_LEN_OVERRIDE` for a changed window length).
 - The sound run puts its three marker clicks just after the window. Since 15 Nov (evening) its game time follows the real clock (`MaxDeltaTime` 0.25 s, frame rate uncapped), so it stays in step when the machine is busy; `SOUND_CLOCK=fixed` brings back the fixed 60 frames per second, which needs the game to hold that rate. The check after the pass compares the clock times of the scripted steps in the log with their game times.

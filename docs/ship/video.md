@@ -352,3 +352,13 @@ Not usable, for the record:
 7. Submit. Agents prepare everything but never submit (§17).
 
 **Keep out of the frame:** logos (the UE logo only if you add it yourself, per Epic's guidelines), music you did not make, the desktop, the cursor, the console, the build line, and any recorder watermark.
+
+## Game Off reshoot (29 Nov)
+
+The MegaJam cut, filmed again from the packaged build of 29 Nov 16:58 (`Build/Windows-1658`, main 9b630e8, with F7). The package was copied to the video worktree's `Build/Pkg` (its own Saved folder, never the owner's) and run with `GAME_DIR` (`docs/tools.md`), offscreen, in lock slot 6. Cut list: `docs/ship/video_cut_gameoff.txt`. File: `Build/Video/leafline_gameoff.mp4` in the video worktree, 46.23 s, 1920x1080, 60 fps, H.264, AAC 48 kHz, 50 MB.
+
+- **The same film:** clips, in and out points, captions, title and end card, and `music_a` at −15.1 dB under the whole film. Every caption is still true in today's game.
+- **What looks different:** today's leaves and leafy treetop, the grove's shadows, the forest floor, contact shadows under the ants, the short top-right panel, the new prompt panels, and the new nest screen (Chamber walls, with the Puffballs row). The cut and the end card are new random views (the end take with `Leaf.Teleport L1` came out inside the wood once and was taken again: `end-g2`).
+- **Timing:** the recap now starts at 9.80 s (`RECAP_AT=9.8`), and the colony's recruits come down earlier (`COLONY_AT=19.3`: the first one close past the camera, the second far up the trunk, the trail one colour throughout).
+- **Sound: the MegaJam takes' recorded sound** (main checkout `Saved/VideoCap/audio/*-take1.wav`, `cut-nest.wav`), laid under the new takes one for one. No sound pass was run: it needs the owner to route the game to the VB-Audio cable in the Windows Volume mixer, which main put on hold (29 Nov) so as not to disturb the owner. The takes run the same scripted steps at the same game times and have the same lengths, so the cut, send-home, gust, grip, recap and purchase sounds land where they did. Today's new sounds (the clean cut, for one) are not in it. earshot: −19.6 LUFS integrated, loudest three seconds −10.8 LUFS (the gust), true peak −1.3 dBTP, no clipped samples; the send-home sound 4 ms from its cut. The silent takes are kept in `Saved/VideoCap/shots_silent`.
+- **Not in it: the slow-motion puffball shot.** On the test tree the ant at a puffball was never on bark the bird could dive at, so there was no dive to break off; the burst only sends a circling bird away, far up in the sky.

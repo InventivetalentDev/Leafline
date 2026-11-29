@@ -1,0 +1,31 @@
+# Game Off page screenshots (29 Nov), run 2 of 3: day 3 (a bird day): an ant in a shelter knot (HUD off), then the bird
+# diving at a laden ant (HUD on; staging after bird.txt).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Pool 2
+0|Leaf.StartDay 3 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.GoKnot
+9|Leaf.KnotView near 100 170
+9.5|showhud
+11.5|SHOT knot-a
+12|Leaf.KnotView near 160 110
+14|SHOT knot-b
+14.5|Leaf.KnotView off
+15|showhud
+16|Leaf.FaceWind exposed
+16.1|Leaf.Carry 0.35
+16.2|Leaf.Tune cam SurfaceFollow 0
+16.3|Leaf.Tune cam BoomLength 320
+18|Leaf.BirdNow
+18.3|Leaf.BirdInfo aim
+18.6|SHOT bird-a
+19.1|SHOT bird-b
+19.6|SHOT bird-c
+20.1|SHOT bird-d
+20.6|SHOT bird-e
+22|Leaf.QuitAfter 1

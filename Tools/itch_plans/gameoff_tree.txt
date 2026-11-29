@@ -1,0 +1,44 @@
+# Game Off page screenshots (29 Nov), run 4: the tree from a distance (HUD off): a crane up the old giant into its
+# leafy top, then the reveal pulling out over the grove; and the flies (HUD on) over a laden scout on a trail, with
+# ScatterRadius 0 so the ant does not scatter the test swarm at once (as Tools/n3_flies_test.sh shots).
+0|Leaf.Bird 0
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.StartDay 1 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|showhud
+8.5|Leaf.Teleport 0 0.2
+8.6|Leaf.Aim up 25
+10|Leaf.Shot crane 13
+14|SHOT crane-a
+16|SHOT crane-b
+18|SHOT crane-c
+20|SHOT crane-d
+24|Leaf.Teleport 0 0.1
+24.5|Leaf.Shot reveal 14
+27|SHOT reveal-a
+30|SHOT reveal-b
+33|SHOT reveal-c
+36|SHOT reveal-d
+37.5|SHOT reveal-e
+39|showhud
+40|Leaf.OneTree 1
+40.2|Leaf.Pool 6
+40.3|Leaf.StartDay 1 517192
+48|Leaf.TestLines 2 0.6 climb
+50|Leaf.Tune flies ScatterRadius 0
+55|Leaf.Hold follow 3
+59|Leaf.Carry 0.5
+59.5|Leaf.FliesNow ant 40
+60|Leaf.Aim up 10
+63|SHOT flies-a
+63.5|Leaf.FliesNow ant 120
+64|Leaf.Aim up 25
+67|SHOT flies-b
+67.5|Leaf.Aim trunk -15
+70|SHOT flies-c
+72|Leaf.QuitAfter 1
