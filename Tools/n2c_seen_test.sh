@@ -22,8 +22,8 @@ t=0
 add() { CMDS="$CMDS${CMDS:+,}Leaf.Delay $1 $2"; }
 shot() { add "$1" "HighResShot ${SHOTRES:-1920x1080}"; NAMES+=("$2"); }
 V=$([ "$MODE" = off ] && echo False || echo True)
-SW="Leaf.Tune bird bPuffballInSight $V,Leaf.Tune bird bPuffballSunSide $V,Leaf.Tune bird bPuffballBreath $V,Leaf.Tune bird bPuffballBreathSound $V"
-FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.Tune bird bPuffball True,Leaf.Puffballs 1,Leaf.Tune bird bPuffballPointer False"
+SW="Leaf.Tune bird bPuffballInSight $V,Leaf.Tune bird bPuffballSunSide $V,Leaf.Tune bird bPuffballBreath $V,Leaf.Tune bird bPuffballBreathSound $V,Leaf.Tune bird bPuffballOutOnBranch $V"
+FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.Tune bird bPuffball True,Leaf.Puffballs 1,Leaf.Tune bird bPuffballPointer False,Leaf.Tune bird CircleDistance 20000,Leaf.Tune bird SwoopInterval 100000"
 CALM="Leaf.Tune wind CalmMin 400,Leaf.Tune wind CalmMax 400,Leaf.Tune wind StreakCount 0,Leaf.Cues 0"
 CMDS="$FRESH,$SW,$CALM,Leaf.StartDay 2"
 t=2

@@ -330,6 +330,8 @@ namespace
 				float D = 0.f;
 				bool bB = false;
 				if (!B->GetPuffball(i, Pp, Pn, Pa, D, bB)) return;
+				TArray<int32> NearLeaves;
+				B->LeavesNear(B->GetPuffballBough(i), Pp, NearLeaves);
 				for (const FColonyLine& Line : L->GetLines())
 				{
 					for (int32 k = 0; k + 1 < Line.Route.Num(); ++k)
@@ -337,11 +339,9 @@ namespace
 						float Err = FMath::Abs(float(FVector::Dist(Line.Route[k].Pos, Pp)) - Want);
 						if (Err < 300.f && SightTree)
 						{
-							double Hit = 1.0;
+							// The same test as the placement's (wood, the own branch top, the puffball's own leaves).
 							const FVector Eye = Line.Route[k].Pos + Line.Route[k].Normal * 100.f;
-							const FVector Tgt = Pp + Pn * (D * 0.6f);
-							const FVector Dir = (Tgt - Eye).GetSafeNormal();
-							if (!SightTree->GetField().March(Eye, Tgt, -(double)B->Tuning.PuffSightTwig, Hit) && !SightTree->GetField().March(Tgt - Dir * 150.f, Tgt - Dir * 4.f, 2.0, Hit)) Err -= 1000.f;
+							if (B->LineSees(Eye, Pp + Pn * (D * 0.6f), &NearLeaves)) Err -= 1000.f;
 						}
 						if (Err < OutErr)
 						{
