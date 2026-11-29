@@ -14,6 +14,9 @@
 
 ## About
 
+<!-- Added 29 Nov 2026 with the owner's OK (editing the page text is allowed; only uploads are blocked on the MegaJam page). Nothing else on this page has changed since the submission on 15 Nov. The Game Off address is the draft one: check it before pasting. -->
+*This is the version submitted to the Epic AI MegaJam on 15 November 2026, kept as it was. The game has grown since; the current version, made for Game Off 2026, is here: [inventivetalent.itch.io/leafline-gameoff](https://inventivetalent.itch.io/leafline-gameoff).*
+
 You're a leafcutter ant on an enormous tree. Climb, lay a scent trail and cut a piece from a leaf. A bigger piece is worth more, but it slows you down and catches the wind like a sail. Send your ant home, take over the next one, and let your recruits follow your trails and harvest along them.
 
 The colony keeps its tree from day to day. Cut leaves don't grow back, and leaves higher up are worth more, so you climb higher and into stronger wind until the colony moves to a new, taller tree.
