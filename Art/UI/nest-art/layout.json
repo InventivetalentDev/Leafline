@@ -1,0 +1,48 @@
+{
+  "coordinate_system": "2560x1440 centre-image pixels, top-left origin, rects use x/y/width/height",
+  "center": {
+    "file": "NestBg_Center.pngraw",
+    "width": 2560,
+    "height": 1440
+  },
+  "card_rect": { "x": 512, "y": 168, "width": 1536, "height": 1104 },
+  "frame": {
+    "file": "NestCard_Frame.pngraw",
+    "width": 704,
+    "height": 632,
+    "slice_margins_px": { "left": 237, "top": 203, "right": 231, "bottom": 193 },
+    "outset_px": { "left": 56, "top": 28, "right": 42, "bottom": 52 },
+    "reference_rect": { "x": 456, "y": 140, "width": 1634, "height": 1184 }
+  },
+  "garden": {
+    "file": "NestGarden_Fill.pngraw",
+    "rect": { "x": 2080, "y": 395, "width": 424, "height": 760 },
+    "floor_y": 1138,
+    "full_level_y": 454,
+    "surface": {
+      "file": "NestGarden_Surface.pngraw",
+      "width": 424,
+      "height": 48,
+      "baseline_y_in_image": 26
+    }
+  },
+  "milestones": {
+    "file": "NestMilestone.pngraw",
+    "width": 320,
+    "height": 176,
+    "slots_in_reached_order": [
+      { "x": 78, "y": 423, "width": 320, "height": 176 },
+      { "x": 44, "y": 732, "width": 300, "height": 165 },
+      { "x": 99, "y": 1001, "width": 340, "height": 187 }
+    ]
+  },
+  "side_strip": {
+    "file": "NestBg_Side.pngraw",
+    "width": 320,
+    "height": 1440,
+    "y": 0,
+    "horizontal_tile_origin_x": 0,
+    "top_extension_source": { "x": 0, "y": 0, "width": 320, "height": 64 },
+    "bottom_extension_source": { "x": 0, "y": 1376, "width": 320, "height": 64 }
+  }
+}
