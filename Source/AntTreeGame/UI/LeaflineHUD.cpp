@@ -147,6 +147,14 @@ namespace
 	bool GTintDue = false;
 	bool GTintMarked = false;
 	FString GTintId;
+	/** W1: the prize hint is due (the arc passed the mark with bHandCarry on; once per save, marked seen when shown). */
+	bool GPrizeDue = false;
+	const TCHAR* const PrizeHintText = TEXT("Past the mark the piece is a prize: worth double, but a gust will take it unless you carry it and grip.");
+	/** W1: the prize's pale colour on the HUD (the rim on the piece in the world is the same cream). */
+	const FLinearColor PrizePale(1.f, 0.95f, 0.78f, 1.f);
+	/** W1: "x2" (or "x1.5") for the prize multiplier; "double" in words when it is 2. */
+	FString PrizeTag(float Mul) { return FMath::IsNearlyEqual(Mul, FMath::RoundToFloat(Mul)) ? FString::Printf(TEXT("×%.0f"), Mul) : FString::Printf(TEXT("×%.1f"), Mul); }
+	FString PrizeWorth(float Mul) { return FMath::IsNearlyEqual(Mul, 2.f) ? FString(TEXT("worth double")) : FString::Printf(TEXT("worth %s"), *PrizeTag(Mul)); }
 	/** The large shift prompt drew last frame (the patch read-out stays out of its way). */
 	bool GShiftBigDrawn = false;
 
@@ -549,6 +557,13 @@ void ALeaflineHUD::DrawHUD()
 			DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 				SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
+		if (GPrizeDue && (!bPiece || LeafHintQueue::IsDone(TEXT("prize")) || !HintGI)) GPrizeDue = false;
+		if (GPrizeDue && LeafHintQueue::Offer(TEXT("prize"), LeafHintQueue::EKind::Tip, 7.f))
+		{
+			if (!HintGI->HasSeenPrizeHint()) HintGI->MarkPrizeHintSeen();
+			LeafHudLog::Note(TEXT("prize"), PrizeHintText);
+			DrawTextPanel(PrizeHintText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+		}
 		if (GTintDue && (!bPiece || LeafHintQueue::IsDone(GTintId) || !HintGI)) GTintDue = false;
 		if (GTintDue && LeafHintQueue::Offer(GTintId, LeafHintQueue::EKind::Tip, 7.f))
 		{
@@ -568,6 +583,12 @@ void ALeaflineHUD::DrawHUD()
 		LeafHudLog::Note(TEXT("amber"), TEXT("Your trail keeps out of the wind, so this bigger piece gets home."));
 		DrawTextPanel(TEXT("Your trail keeps out of the wind, so this bigger piece gets home."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
+	}
+	// W1's prize hint without the queue: drawn like the amber hint.
+	if (!bQueue && GetWorld() && GetWorld()->GetRealTimeSeconds() < PrizeHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
+	{
+		LeafHudLog::Note(TEXT("prize"), PrizeHintText);
+		DrawTextPanel(PrizeHintText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
 	}
 	// R1's tint hint: set by the cut arc the first two times a red cut shows a tint (per save), drawn like the amber hint.
 	if (!Ant || !Ant->IsCutting()) bTintHintCounted = false;
@@ -1535,13 +1556,20 @@ void ALeaflineHUD::DrawCarry(const AAntPawn* Ant, float Scale)
 	const float X = (Style.Edge + Style.Padding) * Scale, Y = (Style.Edge + Style.Padding + 84.f) * Scale;
 	const FString CarryText = Ant->IsCarrying() ? FString::Printf(TEXT("Carrying %.1f"), Ant->GetCarriedMass()) : FString(TEXT("Carrying nothing"));
 	DrawTextAt(CarryText, X, Y, TextColor, SecondaryText(Scale), GEngine->GetMediumFont());
-	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
+	float MX = X + MeasureText(CarryText, GEngine->GetMediumFont(), SecondaryText(Scale)).X + 6.f * Scale;
+	// The leaf's multiplier (richness, clean cut) as before; W1's prize multiplier after it, in the prize's pale colour.
+	if (Ant->IsCarrying() && ShowsMultiplier(Ant->GetCarriedValueMultiplier(false)))
 	{
-		const float MX = X + MeasureText(CarryText, GEngine->GetMediumFont(), SecondaryText(Scale)).X + 6.f * Scale;
-		DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
+		const FString Mul = MultiplierText(Ant->GetCarriedValueMultiplier(false));
+		DrawTextAt(Mul, MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), GEngine->GetMediumFont());
+		MX += MeasureText(Mul, GEngine->GetMediumFont(), MultiplierTextScale(Scale)).X + 6.f * Scale;
 	}
+	const bool bPrize = Ant->IsCarryingPrize();
+	if (bPrize) DrawTextAt(PrizeTag(Ant->GetPrizeMultiplier()), MX, Y + 2.f * Scale, PrizePale, MultiplierTextScale(Scale), GEngine->GetMediumFont());
 	const float W = 440.f * Scale, H = Style.Bar * Scale, BY = Y + Style.Row * Scale;
 	DrawRect(Style.Track, X, BY, W, H);
+	// W1: the prize rim, a pale edge round the piece's bar.
+	if (bPrize) DrawRect(PrizePale, X - 2.f * Scale, BY - 2.f * Scale, W * FMath::Clamp(Ant->GetCarriedSize(), 0.f, 1.f) + 4.f * Scale, H + 4.f * Scale);
 	if (Ant->IsCarrying()) DrawRect(Style.Leaf, X, BY, W * FMath::Clamp(Ant->GetCarriedSize(), 0.f, 1.f), H);
 	DrawTrackOutline(X, BY, W, H, Scale);
 }
@@ -1745,8 +1773,30 @@ void ALeaflineHUD::DrawCutArc(const AAntPawn* Ant, float Scale)
 	const bool bUpToMark = bShowMark && SafeMark > 0.f && SafeMark < Cap && bRoute && Judged.Label == RouteRisk::ELabel::AnyGust;
 	const FString Label = bUpToMark ? FString(TEXT("Safe in any gust up to the mark")) : bRoute ? RouteRisk::LabelText(Judged, bAmber) : FString(Ratio >= 1.f ? TEXT("Too big: gusts blow it off exposed bark")
 		: (Wind && Ratio >= Wind->Tuning.RiskyRatio ? TEXT("Getting big: risky in gusts") : TEXT("Good size: safe in gusts")));
-	LeafHudLog::Note(TEXT("cut-label"), Label);
-	DrawTextPanel(Label, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
+	// W1: past the mark the piece is a prize: the label says what to do with it (amber, when on, keeps its own words).
+	FString ShownLabel = Label;
+	const bool bHandCarry = RouteDir && RouteDir->CleanCut.bHandCarry;
+	const bool bPastMark = bHandCarry && Ant->IsOverMark(Size) && !(bRoute && bAmber && Judged.Label == RouteRisk::ELabel::ThisTrail);
+	if (bPastMark)
+	{
+		ShownLabel = FString::Printf(TEXT("Too big for a gust. Carry it home yourself: %s."), *PrizeWorth(RouteDir->CleanCut.PrizeMultiplier));
+		// The prize hint, once per save, the first time the arc passes the mark.
+		if (ULeaflineGameInstance* HintGI = Cast<ULeaflineGameInstance>(GetGameInstance()); HintGI && !HintGI->HasSeenPrizeHint())
+		{
+			if (RouteDir->Tuning.bHintQueue)
+			{
+				if (!GPrizeDue) UE_LOG(LogLeafline, Log, TEXT("Queue: prize due (the arc passed the mark at size %.3f)"), Size);
+				GPrizeDue = true; // the queue marks it seen when it shows
+			}
+			else
+			{
+				HintGI->MarkPrizeHintSeen();
+				PrizeHintUntil = (GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) + 7.f;
+			}
+		}
+	}
+	LeafHudLog::Note(TEXT("cut-label"), ShownLabel);
+	DrawTextPanel(ShownLabel, CX, CY + R + 28.f * Scale, Now, SecondaryText(Scale), Scale);
 }
 
 void ALeaflineHUD::DrawCutLine(const AAntPawn* Ant, float Scale)
@@ -1884,7 +1934,9 @@ void ALeaflineHUD::DrawDeliveryPops(const ALineSystem* Lines, float Scale)
 		const float Rise = 80.f * Scale * (1.f - FMath::Square(1.f - T));
 		const float A = FMath::Clamp((1.f - T) / 0.4f, 0.f, 1.f);
 		const float Size = PrimaryText(Scale);
-		const FString Text = P.Mass >= 10.f ? FString::Printf(TEXT("+%.0f"), P.Mass) : FString::Printf(TEXT("+%.1f"), P.Mass);
+		FString Text = P.Mass >= 10.f ? FString::Printf(TEXT("+%.0f"), P.Mass) : FString::Printf(TEXT("+%.1f"), P.Mass);
+		// W1: a prize piece home says so.
+		if (P.bPrize) Text = FString::Printf(TEXT("+%.1f A prize piece, home!"), P.Mass);
 		DrawTextPanel(Text, S.X, S.Y - Rise, FLinearColor(Style.Delivery.R, Style.Delivery.G, Style.Delivery.B, A), Size, Scale, A);
 	}
 }
@@ -2020,7 +2072,9 @@ void ALeaflineHUD::DrawPatchPreview(const AAntPawn* Ant, const ALineSystem* Line
 		return;
 	}
 	if (!Lines) return;
-	const float Template = Ant->IsCutting() ? Ant->GetCutSize() : Lines->Tuning.PreviewTemplate;
+	float Template = Ant->IsCutting() ? Ant->GetCutSize() : Lines->Tuning.PreviewTemplate;
+	// W1: the recruits cut the line's size, capped at the mark: the read-out counts and values that.
+	if (const ADayDirector* PatchDir = ADayDirector::Get(this); PatchDir && PatchDir->CleanCut.bHandCarry) Template = FMath::Min(Template, Ant->GetSafeMarkSize());
 	FPatchPreview P;
 	if (!Lines->GetPatchPreview(Leaf, Template, P)) return;
 	if (P.Pieces <= 0)
@@ -2206,6 +2260,9 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			bBigPrompt = true;
 			bBigPromptShift = true;
 		}
+		// W1: a prize piece sent home walks on its own, and a gust on exposed bark takes it.
+		else if (Ant->IsCarryingPrize()) Prompt = bCanDrop ? TEXT("{Send} Send home: a gust may take it      {Drop}: drop your piece for the bird")
+			: TEXT("{Send} Send home: a gust may take it");
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");
@@ -2290,6 +2347,7 @@ void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
 	const int32 RecruitWindLost = FMath::Max(S.RecruitLost - (bBirdRow ? Bird->GetRecruitPiecesTaken() : 0) - (bFlyRow ? Flies->GetRecruitPiecesDropped() : 0), 0);
 	if (bShowLines && D->AreRecruitsOn()) Rows.Insert(FString::Printf(TEXT("Recruits: %d pieces home, %d lost to the wind"), S.RecruitPieces, RecruitWindLost), 1);
 	if (D->CleanCut.bCleanCut) Rows.Add(S.CleanCuts == 1 ? FString(TEXT("1 clean cut")) : FString::Printf(TEXT("%d clean cuts"), S.CleanCuts));
+	if (D->CleanCut.bHandCarry && S.PrizeCut > 0) Rows.Add(FString::Printf(TEXT("Prize pieces home: %d of %d"), S.PrizeHome, S.PrizeCut));
 	if (bBirdRow) Rows.Add(FString::Printf(TEXT("Pieces lost to the bird: %d"), Bird->GetPiecesTaken()));
 	if (bBirdRow && Bird->LeftAfterPuffball()) Rows.Add(TEXT("The bird stayed away after the puffball"));
 	// N2b: how often a puff shot scared the bird off today.
@@ -3363,14 +3421,20 @@ void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
 	const float Size01 = FMath::Clamp(Ant->GetCarriedSize(), 0.f, 1.f);
 	if (bCarry)
 	{
-		DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * (0.6f + 0.4f * Size01), Style.Leaf, FMath::Sin(Now * 2.f * PI * 0.7f) * 8.f);
+		const float Sway = FMath::Sin(Now * 2.f * PI * 0.7f) * 8.f;
+		// W1: a prize piece's leaf has the pale rim (the same leaf a little larger behind it, in the prize's colour).
+		if (Ant->IsCarryingPrize()) DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * (0.6f + 0.4f * Size01) + 5.f * Scale, PrizePale, Sway);
+		DrawIcon(TEXT("Icon_Leaf"), X + 0.5f * Icon, ICY, Icon * (0.6f + 0.4f * Size01), Style.Leaf, Sway);
 		const FString Weight = FString::Printf(TEXT("%.1f"), Ant->GetCarriedMass());
 		DrawTextAt(Weight, TextX, Y, TextColor, SecondaryText(Scale), Font);
-		if (ShowsMultiplier(Ant->GetCarriedValueMultiplier()))
+		float MX = TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale;
+		if (ShowsMultiplier(Ant->GetCarriedValueMultiplier(false)))
 		{
-			DrawTextAt(MultiplierText(Ant->GetCarriedValueMultiplier()), TextX + MeasureText(Weight, Font, SecondaryText(Scale)).X + 5.f * Scale, Y + 2.f * Scale,
-				Style.Rich, MultiplierTextScale(Scale), Font);
+			const FString Mul = MultiplierText(Ant->GetCarriedValueMultiplier(false));
+			DrawTextAt(Mul, MX, Y + 2.f * Scale, Style.Rich, MultiplierTextScale(Scale), Font);
+			MX += MeasureText(Mul, Font, MultiplierTextScale(Scale)).X + 5.f * Scale;
 		}
+		if (Ant->IsCarryingPrize()) DrawTextAt(PrizeTag(Ant->GetPrizeMultiplier()), MX, Y + 2.f * Scale, PrizePale, MultiplierTextScale(Scale), Font);
 	}
 	else
 	{
@@ -3388,6 +3452,7 @@ void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
 	}
 	const float W = 440.f * Scale, H = Style.Bar * Scale, BY = Y + Style.Row * Scale;
 	DrawRect(Style.Track, X, BY, W, H);
+	if (bCarry && Ant->IsCarryingPrize()) DrawRect(PrizePale, X - 2.f * Scale, BY - 2.f * Scale, W * Size01 + 4.f * Scale, H + 4.f * Scale);
 	if (bCarry) DrawRect(Style.Leaf, X, BY, W * Size01, H);
 	DrawTrackOutline(X, BY, W, H, Scale);
 }

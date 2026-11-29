@@ -89,6 +89,9 @@ struct FDayStats
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 RecruitLost = 0;
 	/** Mass hauled by scouts themselves (the rest came from recruits). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") float ScoutMass = 0.f;
+	/** W1: prize pieces (over the mark) the scouts cut today, and how many of them reached the nest. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 PrizeCut = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") int32 PrizeHome = 0;
 	/** Set at day end: the best day before this one, and whether this day beat it. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") float PreviousBest = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Day") bool bNewBest = false;
@@ -195,6 +198,18 @@ struct FCleanCutTuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bCutTargetOutline = true;
 	/** "Nearly in reach": a leaf within this many times the cut reach (FCutTuning::Reach) of the mouth. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float NearReachFactor = 2.f;
+	/** W1 (Game Off, "the big one is yours to carry"): the red part of the cut arc is a choice, not a mistake. A line's piece
+	 *  size is the scout's or the mark's (the largest size safe in any gust), whichever is smaller, so recruits never copy a
+	 *  too-big piece; a scout's piece over the mark is a prize, worth PrizeMultiplier times its value at the nest however it
+	 *  gets there (a pale rim on the piece, "x2" on the carry read-out); a prize the player carries starts its line once the
+	 *  scout has come HandLineStartCm of route toward the nest; a laden player's ride (hold F) goes toward the nest. Off: all
+	 *  as before. Leaf.Tune cut bHandCarry 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bHandCarry = true;
+	/** W1: a prize piece's value at the nest, times its normal value. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "1")) float PrizeMultiplier = 2.f;
+	/** W1: how far (cm of the route home) the player's laden scout comes toward the nest from the cut before its prize
+	 *  piece's line starts (the recruits do not wait for the whole descent). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HandLineStartCm = 500.f;
 };
 
 /** Day structure numbers. */

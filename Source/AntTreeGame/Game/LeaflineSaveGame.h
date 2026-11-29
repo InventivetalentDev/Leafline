@@ -36,6 +36,8 @@ public:
 	UPROPERTY(SaveGame) bool bAmberHintSeen = false;
 	/** How many cuts have shown R1's tint hint (two per save; FCleanCutTuning::bRouteTintHint). */
 	UPROPERTY(SaveGame) int32 RouteTintHintsShown = 0;
+	/** Set once a cut past the mark has shown W1's prize hint (once per save; FCleanCutTuning::bHandCarry). */
+	UPROPERTY(SaveGame) bool bPrizeHintSeen = false;
 
 	// One tree per stage (version 3). Written at day end together with the day's haul.
 	/** The colony's tree, 0 for the first. */

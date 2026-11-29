@@ -111,6 +111,9 @@ public:
 	/** R1's tint hint: how many cuts have shown it in this save (it shows on the first two), and count one more. */
 	int32 GetRouteTintHints() const;
 	void MarkRouteTintHint();
+	/** W1: the prize hint (the first time a cut passes the mark), once per save. */
+	bool HasSeenPrizeHint() const;
+	void MarkPrizeHintSeen();
 
 	/** Call after configuring a spawned ant. Captures its original tuning once; repeat calls never stack. */
 	void ApplyUpgradesToAnt(AAntPawn* Ant);

@@ -155,6 +155,18 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	L.CutLeaf = C.Leaf;
 	L.CutBranch = C.Branch;
 	L.Template = C.Size;
+	// W1 (FCleanCutTuning::bHandCarry): recruits never copy a too-big piece: the line's size is the scout's or the mark's (the
+	// largest size safe in any gust), whichever is smaller. The scout's own piece keeps its size (a prize).
+	float MarkCap = -1.f;
+	if (Director && Director->CleanCut.bHandCarry)
+	{
+		const float Mark = Scout->GetSafeMarkSize();
+		if (Mark < C.Size)
+		{
+			MarkCap = Mark;
+			L.Template = FMath::Max(Mark, Scout->Cut.MinSize);
+		}
+	}
 	const ATreeActor* T = Tree;
 	auto CanCross = [T](const FVector& A, const FVector& B) { return T->StaysOnBark(A, B); };
 	const bool bShort = Director && Director->AreShortLinesOn();
@@ -242,7 +254,8 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 	if (Wind && Director && Director->CleanCut.bRouteRisk)
 	{
 		const ULeaflineGameInstance* GI = Cast<ULeaflineGameInstance>(GetGameInstance());
-		const float Ratio = Wind->PredictRiskRatio(Scout->DiameterForSize(C.Size), GI ? GI->GetGripMultiplier() : 1.f);
+		// The label speaks for the line's recruits: judged at their piece size (W1: capped at the mark).
+		const float Ratio = Wind->PredictRiskRatio(Scout->DiameterForSize(L.Template), GI ? GI->GetGripMultiplier() : 1.f);
 		const float Corridor = Director->CleanCut.RouteCorridor;
 		RouteRisk::SetJunctions(Director->CleanCut.bRouteRiskJunctions);
 		RouteRisk::SetAmber(Director->CleanCut.bRouteRiskAmber);
@@ -255,15 +268,17 @@ void ALineSystem::AddLine(AAntPawn* Scout, bool bPieceAlreadyHome)
 		Committed.Size = C.Size;
 		L.JudgedMax = FMath::Max(Committed.TrailMax, Committed.LeafMax);
 		L.LineLabel = (uint8)Committed.Label;
-		L.ArcLabel = Arc && Arc->Leaf == C.Leaf && FMath::IsNearlyEqual(Arc->Size, C.Size, 0.001f) ? (uint8)Arc->Label : 0;
+		// W1: a capped line is judged at another size than the arc showed (the scout's prize): nothing to compare.
+		L.ArcLabel = MarkCap < 0.f && Arc && Arc->Leaf == C.Leaf && FMath::IsNearlyEqual(Arc->Size, C.Size, 0.001f) ? (uint8)Arc->Label : 0;
 		L.bWorseAtCommit = L.ArcLabel != 0 && L.LineLabel > L.ArcLabel;
 		L.bDiffersAtCommit = L.ArcLabel != 0 && L.LineLabel != L.ArcLabel;
 	}
 	Lines.Add(MoveTemp(L));
 	const FColonyLine& Added = Lines.Last();
-	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s"),
+	UE_LOG(LogLeafline, Log, TEXT("Line %d laid by worker %d: %d route points, %.0f m, template %.2f, patch %d leaves, %d pieces left (+1 the scout's), rich x%.2f%s%s"),
 		Added.Number, Added.Worker, Added.Route.Num(), RouteLength(Added.Route) / 100.0, Added.Template, Added.Patch.Num(),
-		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""));
+		Added.PatchRemaining, Added.Richness, bPieceAlreadyHome ? TEXT(", scout's piece already home") : TEXT(""),
+		MarkCap >= 0.f ? *FString::Printf(TEXT(", capped at the mark %.3f (the scout's piece %.3f is a prize)"), MarkCap, C.Size) : TEXT(""));
 	if (Committed.bValid)
 	{
 		const FString Text = FString::Printf(TEXT("Route risk line %d committed: label %d (%s), route ratio %.3f (trail %.3f, leaves %.3f, %d route points (%d as the arc judged them), %d approaches, judged in %.1f ms); the arc showed %s%s"),
@@ -486,7 +501,7 @@ int32 ALineSystem::FindRecruit(const AAntPawn* Ant) const
 // ---------------------------------------------------------------------------------------------------------------------
 // Deliveries
 
-void ALineSystem::RecordDelivery(const FVector& At, float Mass, int32 Line)
+void ALineSystem::RecordDelivery(const FVector& At, float Mass, int32 Line, bool bPrize)
 {
 	const double Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
 	DeliveryChain = Now - LastDeliveryReal < 2.5 ? DeliveryChain + 1 : 0;
@@ -496,6 +511,7 @@ void ALineSystem::RecordDelivery(const FVector& At, float Mass, int32 Line)
 	Pop.Mass = Mass;
 	Pop.RealTime = Now;
 	Pop.Chain = DeliveryChain;
+	Pop.bPrize = bPrize;
 	Deliveries.Add(Pop);
 	while (Deliveries.Num() > 0 && (Now - Deliveries[0].RealTime > 4.0 || Deliveries.Num() > 40)) Deliveries.RemoveAt(0);
 

@@ -163,6 +163,24 @@ The owner approved the three labels as starting wording (27 Nov) and judges them
 
 Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was safe yesterday may be too big today". The safe mark on the arc already shows each day's limit from the cut's first frame.
 
+#### The big one is yours to carry (W1, 28 Nov; `Leaf.Tune cut bHandCarry 0` turns it off)
+
+Past the mark the piece is a prize: worth `PrizeMultiplier` (2) times its value at the nest, however it gets there; the line's recruits cut the mark's size, not the scout's. The words, as the overseer approved them for the owner to judge by playing; all in the existing places, none in the wind panel:
+
+| Where | Text | Colour | When |
+|---|---|---|---|
+| Under the arc, past the mark | "Too big for a gust. Carry it home yourself: worth double." | red | Replaces "Too big for a gust" (O5's mark and R1's label stay as they were under the mark). With `PrizeMultiplier` other than 2 it reads "worth ×1.5". With amber on (parked), an amber label keeps its own words. |
+| Carry read-out (both the text and the icon HUD) | the weight, the leaf's own multiplier as before, then "×2" in the prize's pale cream; a pale rim round the size bar (and round the leaf icon) | cream | While carrying a prize. The piece itself has the same pale rim in the world. |
+| Prompt, carrying a prize | "{Send} Send home: a gust may take it" (with "{Drop}: drop your piece for the bird" after it while the bird is out) | | Replaces "{Send}: send it home, or carry it to the nest yourself" for a prize only. The overseer's words were "Send home: a gust may take it"; the key glyph goes before them. |
+| Delivery pop at the nest | "+12.4 A prize piece, home!" | delivery | A prize reaching the nest (sent home or carried). |
+| If lost | the existing fall message | | Unchanged. |
+| Recap row | "Prize pieces home: N of M" | detail | On a day a scout cut at least one prize. |
+| Hint (a tip in the hint queue; once per save, the first time the arc passes the mark) | "Past the mark the piece is a prize: worth double, but a gust will take it unless you carry it and grip." | accent | Marked seen when it shows (`bPrizeHintSeen` in the save). |
+
+The leaf read-out (the patch) counts and values pieces of the recruits' size: the cut's size or the mark, whichever is smaller.
+
+Not changed: R1's tint hint ("The red stretches of your trail are where a gust would take it."). With W1 the red stretches are also where the carrier will need to grip; a rewording is the owner's call.
+
 ### Leaf read-out, above the prompt (`DrawPatchPreview`)
 
 | Old | New | Why |
@@ -191,6 +209,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | "Bird diving! Hold {Grip} to grip      {Drop}: drop your piece" | keep | |
 | "Walking home empty-handed.   {Cycle}: switch ant" | "Walking home empty-handed.   {Cycle}: shift to another ant" | **Approved** (the owner's word "shift", 28 Nov). O4, 28 Nov: the owner's word for it is "shift"; one verb for Tab everywhere. |
 | "Gripping. Release {Grip} when the gust passes" | keep | |
+| "{Send}: send it home, or carry it to the nest yourself" (carrying a prize, W1) | "{Send} Send home: a gust may take it" | **Approved** (overseer, 28 Nov); the owner judges it by playing. Only for a piece over the mark. |
 | "Gust! You are sheltered here" (also shown while the gust is still coming) | "Gust coming: you're sheltered here" before the gust, "Gust! You're sheltered here" during it | It said "Gust!" before the gust arrived (seen in the 720p shots). The contraction matches the wind panel. |
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
@@ -278,6 +297,7 @@ Dropped (overseer, 28 Nov; not to be built): a line saying "A piece that was saf
 | (new, Game Off N3) on fly days | "Pieces lost to flies: 3" | **Approved** (overseer, 28 Nov); the owner may change any of it after playing. Same form as the bird's row. |
 | (new, Game Off N2) on a day a puffball sent the bird away | "The bird stayed away after the puffball" | **Approved** (N2 brief). The brief's wording; below "Pieces lost to the bird". |
 | (new, N2b) on a day a puff shot scared the bird off | "Bird scared off: 3 times" ("1 time") | **Approved** (overseer's spec). Shown when at least one. |
+| (new, W1) on a day a scout cut a prize | "Prize pieces home: 1 of 2" | **Approved** (overseer, 28 Nov); the owner judges it by playing. After the clean cuts row. |
 | "Tomorrow the colony moves to a new tree" | keep | Also on the nest screen. |
 | "Press E or click to go into the nest" | keep | |
 

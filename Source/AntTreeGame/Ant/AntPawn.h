@@ -248,10 +248,31 @@ public:
 	float GetCarriedSize() const { return CarriedSize; }
 	/** Size-based mass: what slows the ant and tires it. */
 	float GetCarriedMass() const { return CarriedMass; }
-	/** What the colony is credited on delivery: mass times richness and the cut bonus. */
+	/** What the colony is credited on delivery: mass times richness, the cut bonus and the prize multiplier (W1). */
 	float GetCarriedValue() const { return IsCarrying() ? CarriedMass * GetCarriedValueMultiplier() : 0.f; }
-	/** Richness times the clean-cut bonus (the bonus only while clean cuts are on): what the HUD shows beside the weight. */
-	float GetCarriedValueMultiplier() const;
+	/** Richness times the clean-cut bonus (the bonus only while clean cuts are on), and times the prize multiplier when
+	 *  bWithPrize and the piece is a prize (W1). The HUD shows the multiplier without the prize beside the weight. */
+	float GetCarriedValueMultiplier(bool bWithPrize = true) const;
+	/** W1 (FCleanCutTuning::bHandCarry): the piece carried was cut over the mark (too big for a gust): a prize. */
+	bool IsCarryingPrize() const;
+	/** W1: the prize multiplier the carried piece gets at the nest (1 when it is no prize or the switch is off). */
+	float GetPrizeMultiplier() const;
+	/** O5/W1: the largest size safe in any gust for this ant today (ratio under 1 at today's full gust on exposed bark, with
+	 *  the colony's grip): 1 when every size is safe, 0 when none is. The arc's mark sits just above it. */
+	float GetSafeMarkSize() const;
+	/** W1: whether a piece of Size01 is over the mark (ratio 1 or more): a prize when the switch is on. */
+	bool IsOverMark(float Size01) const;
+	/** W1: how far (cm of the route home, from the cut) this scout has come toward the nest with its prize piece. */
+	float GetHandCarryProgress() const { return HandBest; }
+	/** W1: the line of this piece was started on the way (HandLineStartCm from the cut) while the player carried it. */
+	bool HasHandLine() const { return bHandLine; }
+	void MarkHandLine() { bHandLine = true; }
+	/** W1: the route home measured for the prize (Route[0] at the nest; empty: the straight line to the nest). */
+	const TArray<FVector>& GetHandRoute() const { return HandRoute; }
+	/** W1 tests (Leaf.PrizeTest give): hand the ant a piece as if it had just cut it here: a prize when over the mark. */
+	void DebugGivePiece(float Size01);
+	/** W1: measure the way come toward the nest since the cut (DayDirector, a few times a second while it matters). */
+	void UpdateHandCarryProgress();
 	float GetCarriedRichness() const { return CarriedRichness; }
 	/** The last piece this ant cut (invalid until it cuts one). */
 	const FAntCutRecord& GetLastCut() const { return LastCut; }
@@ -299,7 +320,7 @@ public:
 	float DiameterForSize(float Size01) const { return FMath::Lerp(Cut.DiameterMin, Cut.DiameterMax, FMath::Clamp(Size01, 0.f, 1.f)); }
 	void ClearFragment();
 	/** Hands the ant a fragment without cutting (debug). */
-	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; CarriedCutMultiplier = 1.f; SetFragment(Size01); }
+	void GiveFragment(float Size01) { FragmentLeaf = INDEX_NONE; CarriedCutMultiplier = 1.f; bCarriedPrize = false; SetFragment(Size01); }
 	/** Leaf.PieceVeins: rebuild the carried piece's mesh with the same outline after the look switch changed. */
 	void RebuildFragmentLook();
 	/** Cuts the leaf in reach at once with the given size (debug). Returns false if no leaf is in reach. */
@@ -472,6 +493,20 @@ private:
 	float CarriedMass = 0.f;
 	float CarriedRichness = 1.f;
 	float CarriedCutMultiplier = 1.f;
+	/** W1: the carried piece was cut over the mark; and its line already started on the way home (HandLineStartCm). */
+	bool bCarriedPrize = false;
+	bool bHandLine = false;
+	/** W1: the route home as the arc built it at the cut (Route[0] at the nest) with each point's distance from the nest,
+	 *  the cut spot's distance, the nest's straight-line distance at the cut (the fallback with no route) and the best
+	 *  progress so far (cm). */
+	TArray<FVector> HandRoute;
+	TArray<float> HandRouteDist;
+	float HandStartDist = 0.f;
+	float HandStartNest = -1.f;
+	float HandBest = 0.f;
+	void StartHandCarry();
+	/** W1: the pale rim round a prize piece (a second section of the piece's mesh, drawn with the trail material). */
+	void BuildPrizeRim(const TArray<FVector>& Outline);
 	FAntCutRecord LastCut;
 	/** R1: the judgement at the last cut, the cut's cache (leaf walks, judgements by size) and whether the trail is tinted. */
 	RouteRisk::FJudgement CutJudgement;

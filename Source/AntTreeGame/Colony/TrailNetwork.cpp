@@ -466,8 +466,11 @@ void ATrailNetwork::RebuildChunk(int32 PathIndex, int32 Chunk)
 }
 
 bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& PreferredDir, int32& OutPath, int32& OutIndex, int32 ExcludePath,
-	float MinLeft) const
+	float MinLeft, int32 Direction) const
 {
+	// W1: Direction -1 rides toward the path's start (the nest end): a laden ride home. MinLeft then counts the trail before
+	// the point, and the heading is the path's reversed.
+	const bool bBack = Direction < 0;
 	const int32 R = FMath::CeilToInt(Reach / CellSize);
 	const FIntVector C = Cell(P);
 	double BestScore = -TNumericLimits<double>::Max();
@@ -496,7 +499,7 @@ bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& 
 		if (MinLeft <= 0.f) return true;
 		const TPair<double, int32>* N = Nearest.Find(Path);
 		const TArray<float>& Along = Paths[Path].Dist;
-		return N && Along.IsValidIndex(N->Value) && Along.Last() - Along[N->Value] >= MinLeft;
+		return N && Along.IsValidIndex(N->Value) && (bBack ? Along[N->Value] : Along.Last() - Along[N->Value]) >= MinLeft;
 	};
 	for (int32 X = -R; X <= R; ++X)
 		for (int32 Y = -R; Y <= R; ++Y)
@@ -508,9 +511,9 @@ bool ATrailNetwork::FindRideStart(const FVector& P, float Reach, const FVector& 
 				{
 					const TArray<FTrailPoint>& Pts = Paths[Ref.X].Points;
 					const double D2 = FVector::DistSquared(Pts[Ref.Y].Pos, P);
-					if (Ref.X == ExcludePath || D2 > Reach2 || Ref.Y + 1 >= Pts.Num() || !Eligible(Ref.X)) continue;
+					if (Ref.X == ExcludePath || D2 > Reach2 || (bBack ? Ref.Y < 1 : Ref.Y + 1 >= Pts.Num()) || !Eligible(Ref.X)) continue;
 					if (!bRouteTrails && Paths[Ref.X].bRoute) continue; // short routes off: the lines' route trails are not there
-					const FVector Out = (Pts[FMath::Min(Ref.Y + 2, Pts.Num() - 1)].Pos - Pts[FMath::Max(Ref.Y - 1, 0)].Pos).GetSafeNormal();
+					const FVector Out = (Pts[FMath::Min(Ref.Y + 2, Pts.Num() - 1)].Pos - Pts[FMath::Max(Ref.Y - 1, 0)].Pos).GetSafeNormal() * (bBack ? -1.0 : 1.0);
 					// A line's short route in reach always wins: +4 beats any heading (-1..1), distance (-0.5..0) and age, so a
 					// ride takes the short way even facing back down an old detour.
 					const double Score = FVector::DotProduct(Out, PreferredDir) - FMath::Sqrt(D2) / Reach * 0.5 + Ref.X * 0.01
