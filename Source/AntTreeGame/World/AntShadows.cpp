@@ -344,7 +344,7 @@ namespace
 {
 	FAutoConsoleCommandWithWorldAndArgs CmdAntShadow(
 		TEXT("Leaf.AntShadow"),
-		TEXT("Leaf.AntShadow [0|1|info]: the L3 contact shadow, a soft dark disc on the bark under every ant (1) or none (0, default); no argument toggles; info logs the discs drawn and the update's cost."),
+		TEXT("Leaf.AntShadow [0|1|info]: the L3 contact shadow, a soft dark disc on the bark under every ant (1, default) or none (0); no argument toggles; info logs the discs drawn and the update's cost."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			AAntShadows* Shadows = AAntShadows::Get(World);

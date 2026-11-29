@@ -15,7 +15,7 @@ struct FAntShadowTuning
 	GENERATED_BODY()
 
 	/** The whole feature (Leaf.AntShadow 0|1, Leaf.Tune shadow bAntShadow). Off: nothing is drawn, as before L3. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bAntShadow = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Switch") bool bAntShadow = true;
 
 	/** The disc's full length along the ant's body and its full width across it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shape") float Length = 20.f;
