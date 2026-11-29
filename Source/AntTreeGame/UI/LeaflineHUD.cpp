@@ -4,6 +4,7 @@
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
 #include "UI/FungusChamber.h"
+#include "UI/NestArt.h"
 #include "Colony/NestActor.h"
 #include "UI/HudTimeline.h"
 #include "UI/HintQueue.h"
@@ -2613,28 +2614,50 @@ void ALeaflineHUD::DrawNest(const ADayDirector* D, float Scale)
 	const float H = HeadH + SpendH + NumRows * RowH + NoteH + Style.Gap * Scale + MeterH + (bMoveLine ? Style.Row * Scale : 0.f) + HintH;
 	const float Margin = (Style.Edge + Style.Padding) * Scale;
 	float Y = FMath::RoundToFloat(FMath::Max(Margin, (Canvas->ClipY - H) * 0.5f));
-	// The colony grows (L6, FNestGrowthTuning, off by default): the fungus garden chamber behind the list.
+	// The colony grows (L6, FNestGrowthTuning): the fungus garden behind the list, as the drawn chamber (bFungusChamber) or,
+	// with bNestScreenArt2 (F5), Codex's "Chamber walls" art: backdrop, garden, milestone chambers and the card's frame.
 	const ANestActor* Nest = D->GetNest();
-	if (GI && Nest && Nest->IsFungusChamberOn())
+	const float P = Style.Padding * Scale;
+	const FVector2D CardMin(CX - W * 0.5f - P, Y - P), CardMax(CX + W * 0.5f + P, Y + H + P);
+	const bool bArt = GI && Nest && Nest->IsNestScreenArtOn() && LeafNestArt::IsReady();
+	bool bFramed = false;
+	if (GI && Nest && (bArt || Nest->IsFungusChamberOn()))
 	{
 		const int32 Reached = GI->GetReachedMilestoneCount();
 		const float Prev = Reached > 0 ? GI->GetMilestoneThreshold(Reached - 1) : 0.f;
 		const float Next = Reached < LeaflineUpgrades::MilestoneCount ? GI->GetMilestoneThreshold(Reached) : Prev;
 		const float Fill = Next > Prev ? FMath::Clamp((GI->GetTotalHauled() - Prev) / (Next - Prev), 0.f, 1.f) : 1.f;
-		const float Out = (Style.Padding + 20.f) * Scale;
-		LeafFungus::Draw(Canvas, FVector2D(CX - W * 0.5f - Out, Y - Out), FVector2D(CX + W * 0.5f + Out, Y + H + Out + 28.f * Scale), FMath::Max(Fill, 0.03f),
-			Nest->Tuning.bReachedChambers ? Reached : 0, Scale);
+		const int32 Chambers = Nest->Tuning.bReachedChambers ? Reached : 0;
+		if (bArt)
+		{
+			LeafNestArt::DrawBack(Canvas, CardMin, CardMax, FMath::Max(Fill, 0.03f), Chambers);
+			LeafSkin::FImage FrameImage;
+			FVector2D F0, F1;
+			if (LeafNestArt::GetFrame(CardMin, CardMax, Scale, FrameImage, F0, F1))
+			{
+				DrawNineSlice(FrameImage, F0.X, F0.Y, F1.X - F0.X, F1.Y - F0.Y, Scale, 1.f);
+				bFramed = true;
+			}
+		}
+		else
+		{
+			const float Out = (Style.Padding + 20.f) * Scale;
+			LeafFungus::Draw(Canvas, FVector2D(CX - W * 0.5f - Out, Y - Out), FVector2D(CX + W * 0.5f + Out, Y + H + Out + 28.f * Scale), FMath::Max(Fill, 0.03f),
+				Chambers, Scale);
+		}
 		static float LoggedFill = -1.f;
 		static int32 LoggedReached = -1;
-		if (!FMath::IsNearlyEqual(LoggedFill, Fill, 0.005f) || LoggedReached != Reached)
+		static bool bLoggedArt = false;
+		if (!FMath::IsNearlyEqual(LoggedFill, Fill, 0.005f) || LoggedReached != Reached || bLoggedArt != bArt)
 		{
 			LoggedFill = Fill;
 			LoggedReached = Reached;
-			UE_LOG(LogLeafline, Log, TEXT("Nest screen: fungus chamber %.0f%% full (%.1f hauled, from %.0f toward %.0f), %d milestones reached"),
-				Fill * 100.f, GI->GetTotalHauled(), Prev, Next, Reached);
+			bLoggedArt = bArt;
+			UE_LOG(LogLeafline, Log, TEXT("Nest screen: fungus chamber %.0f%% full (%.1f hauled, from %.0f toward %.0f), %d milestones reached%s"),
+				Fill * 100.f, GI->GetTotalHauled(), Prev, Next, Reached, bArt ? *FString::Printf(TEXT(", art: %d milestone chambers"), Chambers) : TEXT(""));
 		}
 	}
-	DrawPanel(CX - W * 0.5f, Y, W, H, Scale, 1.f, LeafSkin::EKind::Card);
+	if (!bFramed) DrawPanel(CX - W * 0.5f, Y, W, H, Scale, 1.f, LeafSkin::EKind::Card);
 
 	DrawTextCentered(TEXT("The nest"), CX, Y, AccentColor, PrimaryText(Scale), Font);
 	Y += HeadH;
