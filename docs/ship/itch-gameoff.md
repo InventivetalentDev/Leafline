@@ -15,13 +15,13 @@
 
 ## About
 
+*This is the current version of Leafline, made for Game Off 2026, and it keeps getting updates. My Epic AI MegaJam entry stays as it was submitted on 15 November: [inventivetalent.itch.io/leafline-megajam](https://inventivetalent.itch.io/leafline-megajam).*
+
 You're a leafcutter ant on an enormous tree. Climb, lay a scent trail and cut a piece from a leaf. A bigger piece is worth more, but it slows you down and catches the wind like a sail. Send your ant home, shift to another, and let your recruits follow your trails and harvest along them.
 
 The colony keeps its tree from day to day. Cut leaves don't grow back, and leaves higher up are worth more, so you climb higher and into stronger wind until the colony moves to a new, taller tree at its second and third milestones. The nest grows with the colony, on the ground outside and in the fungus garden on the nest screen.
 
 Made for Game Off 2026 (theme: SHIFT): you shift from ant to ant, and the colony shifts to a new tree as it grows.
-
-Leafline was also my entry for the Epic AI MegaJam; that page stays as submitted on 15 November, and this one gets the updates.
 
 <!-- Owner: add dated update notes here after the jam, newest first. -->
 
