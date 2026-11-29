@@ -22,6 +22,7 @@ namespace LeafButtons
 		Cycle = 1 << 5,
 		Pause = 1 << 6,
 		Drop = 1 << 7, // the bird's bait (tier 2): put the carried piece down
+		Cancel = 1 << 8, // F2: while aiming a puffball, keep it (right mouse, the pad's B)
 	};
 }
 
@@ -132,6 +133,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> CycleAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> PauseAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> DropAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> CancelAction;
 
 	uint32 ButtonsHeld = 0;
 	uint32 ButtonsPressed = 0;

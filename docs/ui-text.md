@@ -230,7 +230,9 @@ Unchanged for a prize carrier who does not grip in time: the screen-edge wind wa
 | (new, N2b) a whole puffball within reach, no piece, nobody holding one (`bPuffShot`) | "{Cut}: pick up the puffball" | **Approved** (overseer, 28 Nov). |
 | (new, N2b) beside a whole puffball while another ant holds one | "One puffball at a time" | **Approved** (overseer, 28 Nov). |
 | (new, N2b) the controlled ant holds a puffball | "Puffball ready. Hold {Cut} to aim, let go to fire" | **Approved** (overseer's spec). |
-| (new, N2b) while aiming | "Let go of {Cut} to fire" | **Approved** (overseer, 28 Nov). |
+| (new, N2b) while aiming | "Let go of {Cut} to fire" | **Approved** (overseer, 28 Nov). Shown only with `bPuffAimCancel` off since F2. |
+| (new, F2) while aiming, with the cancel (`bPuffAimCancel`, on) | "Release {Cut}: fire   {Cancel}: keep it" | The brief's wording (F2, owner 29 Nov: "should also have a way to cancel throw"). {Cancel} is right mouse ("RMB" as text until the set has a right-mouse icon) or the pad's B. Shown before "The bird is after Worker 2 ..." while aiming. |
+| (new, F2) Controls page, with the cancel on | "{Cancel}  while aiming: keep the puffball" | Under the puff shot's row. |
 | (new, N2b) the bird dives at an unattended scout and the controlled ant holds a puffball with a clear arc to it | "The bird is after Worker 2.   Hold {Cut} to fire at it   {Cycle}: shift to it" | Spec: "The bird is after Worker 2. Fire at it" beside "Shift to it"; "Hold {Cut} to" added since the shot is aimed while held (N2b agent). |
 | (new, N2b) after a puff shot scares the bird off (3.5 s, the prompt area) | "The bird is scared off" | **Approved** (overseer's spec). |
 | (new, N2b) the same in the dive's last second | "Scared off at the last second!" | **Approved** (overseer's spec). A miss shows nothing. |

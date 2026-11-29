@@ -262,6 +262,20 @@ struct FBirdTuning
 	 *  PuffAwaySeconds (twice that in the dive's last CommitSeconds), no swoop used. Swarms within PuffFlyRadius scatter.
 	 *  Replaces the walk-in burst and "gone for the day"; off: the old N2 rule. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffShot = true;
+	/** F2 (owner, 29 Nov: "whatever happened to the slowmo idea"): aiming slows the world to PuffAimSlowTime, eased in
+	 *  and out over PuffAimEaseSeconds of real time, with the sound pitched to PuffAimPitch and the view narrowed by
+	 *  PuffAimFovPull; the look stays at full speed. The slow time lasts at most PuffAimSlowMaxSeconds of real time per
+	 *  aim, then eases back while the aim goes on. Off: N2b's instant PuffAimSlowdown, nothing else. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffAimSlow = true;
+	/** F2: while aiming, {Cancel} (right mouse, the pad's B) puts the puffball back in the carry without firing; the pad's
+	 *  B drops nothing then. Off: N2b (B drops the pod while aiming). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") bool bPuffAimCancel = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimSlowTime = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimEaseSeconds = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimSlowMaxSeconds = 4.f;
+	/** The sound's pitch at the full slow (1: none), and how many degrees the view narrows. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimPitch = 0.85f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffAimFovPull = 6.f;
 	/** cm/s; with PuffGravity a 45 degree shot from flat lands 35 m out, about 31 m at the circling bird's height (4 m up): the circle sits 21 to 44 m from the ant (pushed out from the crown), so only its near pass is in reach. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffLaunchSpeed = 1850.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffShot") float PuffGravity = 980.f;
@@ -557,7 +571,18 @@ public:
 	/** The ant holds a pod and an arc from it reaches the bird now without wood in the way (the prompt's "Fire at it"). */
 	bool HasClearShot(const AAntPawn* Ant) const;
 	/** Display: the controller aims (time slowed, camera eased out, arc drawn). */
-	void SetAiming(AAntPawn* Ant, bool bAim);
+	void SetAiming(AAntPawn* Ant, bool bAim, const TCHAR* Why = nullptr);
+	/** F2: the slow time is on or easing (bPuffAimSlow); 0..1 how far in (smoothed). */
+	bool IsAimSlowActive() const { return bAimSlowActive; }
+	float GetAimSlowAmount() const;
+	/** F2: the sound's global pitch the slow time last set (1 when not slowed). */
+	float GetAimPitch() const { return AimPitchSet; }
+	/** F2: degrees the follow camera's view narrows now (0 when not slowed). */
+	float GetAimFovPull() const { return bAimSlowActive ? FMath::Max(Tuning.PuffAimFovPull, 0.f) * GetAimSlowAmount() : 0.f; }
+	/** F2: puts the aimed pod back in the carry (no shot); logs the pod and the bird. */
+	void CancelAim(AAntPawn* Ant, const TCHAR* How);
+	/** F2: back to full speed at once (a menu or pause, the world ending). */
+	void EndAimSlowNow(const TCHAR* Why);
 	bool IsAiming(const AAntPawn* Ant) const { return bAimingNow && Ant && AimAnt.Get() == Ant; }
 	/** The follow camera's boom multiplier for this ant (eased; 1 when not aiming). */
 	float GetAimBoomScale(const AAntPawn* Ant, float Dt);
@@ -888,6 +913,16 @@ private:
 	TWeakObjectPtr<AAntPawn> AimAnt;
 	float AimBoomEase = 0.f;
 	float SavedDilation = 1.f;
+	// F2: the eased slow time (real seconds).
+	void UpdateAimSlow();
+	bool bAimSlowActive = false;
+	bool bAimSlowCapped = false;
+	bool bAimSlowFullLogged = false;
+	float AimSlowEase = 0.f;
+	float AimPitchSet = 1.f;
+	float AimSlowReal = 0.f;
+	double AimSlowEaseFrom = 0.0;
+	const TCHAR* AimEndWhy = nullptr;
 
 	// Visible bird (real time).
 	bool bVisShown = false;

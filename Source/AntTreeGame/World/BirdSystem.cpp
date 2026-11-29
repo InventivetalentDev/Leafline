@@ -1876,6 +1876,7 @@ float ABirdSystem::GetCameraNudge(const AAntPawn* Ant, float Dt, bool bPlayerLoo
 void ABirdSystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	UpdateAimSlow();
 	UpdateVisual(FMath::Min(DeltaTime, 0.1f));
 	UpdatePuffballVisual(FMath::Min(DeltaTime, 0.1f));
 }

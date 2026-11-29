@@ -581,7 +581,8 @@ void AAntCamera::Tick(float DeltaTime)
 	}
 	PublishView(CamPos, AntPos + AntUp * 3.0, true);
 	BarkCut = EasedCut;
-	Camera->SetFieldOfView(Tuning.FieldOfView);
+	// F2: the puff shot's slow time narrows the view a little (eased with it, in real seconds).
+	Camera->SetFieldOfView(Tuning.FieldOfView - (NudgeBird ? NudgeBird->GetAimFovPull() : 0.f));
 	FPostProcessSettings& PP = Camera->PostProcessSettings;
 	PP.bOverride_DepthOfFieldFocalDistance = Tuning.DepthOfFieldFstop > 0.f;
 	PP.bOverride_DepthOfFieldFstop = Tuning.DepthOfFieldFstop > 0.f;

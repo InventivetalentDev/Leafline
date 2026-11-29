@@ -138,6 +138,7 @@ bool LeafPuffballs::WalkRound(const UWorld* World, const void* Key, const FVecto
 
 void ABirdSystem::EndPlay(const EEndPlayReason::Type Reason)
 {
+	EndAimSlowNow(TEXT("the world ending"));
 	if (GAvoidWorld.Get() == GetWorld())
 	{
 		GAvoid.Reset();
