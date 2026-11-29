@@ -2276,6 +2276,8 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			? FString::Printf(TEXT("Blown off! The piece is lost.   Flies wait on Worker %d's way home.   {Cycle}: shift to it"), Pestered + 1)
 			: FString(TEXT("Blown off! The piece is lost"));
 		else if (!ScareMsg.IsEmpty()) Prompt = ScareMsg;
+		// F2: while aiming, the aim's two buttons come first (also while the bird is after another ant).
+		else if (bPodHeld && Bird->IsAiming(Ant) && Bird->Tuning.bPuffAimCancel) Prompt = TEXT("Release {Cut}: fire   {Cancel}: keep it");
 		else if (Hunted != INDEX_NONE) Prompt = bPodHeld && Bird->HasClearShot(Ant)
 			? FString::Printf(TEXT("The bird is after Worker %d.   Hold {Cut} to fire at it   {Cycle}: shift to it"), Hunted + 1)
 			: FString::Printf(TEXT("The bird is after Worker %d.   {Cycle}: shift to it"), Hunted + 1);
@@ -2972,6 +2974,7 @@ void ALeaflineHUD::DrawControls(float Scale)
 	if (Bird && Bird->IsBaitOn()) Rows.Add({ TEXT("{Drop}"), TEXT("drop your piece for the bird") });
 	// N2b: one row for the puff shot, once the Puffballs row can show.
 	if (Bird && Bird->IsPuffShotOn()) Rows.Add({ TEXT("{Cut}"), TEXT("by a puffball: pick it up; then hold to aim, let go to fire") });
+	if (Bird && Bird->IsPuffShotOn() && Bird->Tuning.bPuffAimCancel) Rows.Add({ TEXT("{Cancel}"), TEXT("while aiming: keep the puffball") });
 
 	// Two columns centred as a block: the buttons right-aligned, the action beside them.
 	const float LineH = MeasureText(TEXT("Ag"), Font, TextScale).Y;

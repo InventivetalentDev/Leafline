@@ -271,6 +271,7 @@ void ALeaflinePlayerController::CreateInput()
 	CycleAction = MakeAction(TEXT("IA_Cycle"), EInputActionValueType::Boolean);
 	PauseAction = MakeAction(TEXT("IA_Pause"), EInputActionValueType::Boolean);
 	DropAction = MakeAction(TEXT("IA_Drop"), EInputActionValueType::Boolean);
+	CancelAction = MakeAction(TEXT("IA_Cancel"), EInputActionValueType::Boolean);
 	// Resume and quit must still work while the game is paused.
 	PauseAction->bTriggerWhenPaused = true;
 	SendHomeAction->bTriggerWhenPaused = true;
@@ -325,6 +326,9 @@ void ALeaflinePlayerController::CreateInput()
 	// The bird's bait (World/BirdSystem.*): only acts while the bird is about and the ant carries a piece.
 	Ctx->MapKey(DropAction, EKeys::G);
 	Ctx->MapKey(DropAction, EKeys::Gamepad_FaceButton_Right);
+	// F2: while aiming a puffball, keep it (the pad's B then drops nothing; see PlayerTick). Nothing else reads it.
+	Ctx->MapKey(CancelAction, EKeys::RightMouseButton);
+	Ctx->MapKey(CancelAction, EKeys::Gamepad_FaceButton_Right);
 }
 
 void ALeaflinePlayerController::EnsureCamera()
@@ -393,7 +397,10 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	// bInvertPitch below still flips both.
 	Stick.Y = -Stick.Y;
 	// In menus the mouse moves the cursor, not the camera.
-	FVector2D Look = (bMenu ? FVector2D::ZeroVector : Mouse * MouseSensitivity) + Stick * (StickLookRate * DeltaTime);
+	// F2: the look keeps its pace while the puff shot's aim slows the world (real seconds then).
+	const ABirdSystem* LookBird = ABirdSystem::Get(this);
+	const float LookDt = LookBird && LookBird->IsAimSlowActive() && GetWorld() ? FMath::Min((float)GetWorld()->DeltaRealTimeSeconds, 0.1f) : DeltaTime;
+	FVector2D Look = (bMenu ? FVector2D::ZeroVector : Mouse * MouseSensitivity) + Stick * (StickLookRate * LookDt);
 	if (bInvertPitch) Look.Y = -Look.Y;
 	AntCamera->AddLookInput(Look);
 
@@ -417,6 +424,7 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 	if (Input->GetActionValue(CycleAction).Get<bool>()) Held |= LeafButtons::Cycle;
 	if (Input->GetActionValue(PauseAction).Get<bool>()) Held |= LeafButtons::Pause;
 	if (DropAction && Input->GetActionValue(DropAction).Get<bool>()) Held |= LeafButtons::Drop;
+	if (CancelAction && Input->GetActionValue(CancelAction).Get<bool>()) Held |= LeafButtons::Cancel;
 	// Debug: buttons held by Leaf.Hold.
 	const bool bDebugCut = LeafDebug::HoldCut > 0.f && !(Held & LeafButtons::Cut);
 	if (LeafDebug::HoldCut > 0.f) { Held |= LeafButtons::Cut; LeafDebug::HoldCut -= DeltaTime; }
@@ -474,24 +482,39 @@ void ALeaflinePlayerController::PlayerTick(float DeltaTime)
 		AAntPawn* PodAnt = GetAnt();
 		const bool bHasPod = PuffBird && PuffBird->IsPuffShotOn() && PuffBird->HasPod(PodAnt) && !PuffBird->IsPodFlying();
 		const bool bCutDown = (Held & LeafButtons::Cut) != 0;
+		const bool bCancelOn = PuffBird && PuffBird->Tuning.bPuffAimCancel;
 		if (bPodAiming && (bMenu || !bHasPod))
 		{
 			bPodAiming = false;
-			if (PuffBird) PuffBird->SetAiming(PodAnt, false);
+			if (PuffBird)
+			{
+				PuffBird->SetAiming(PodAnt, false, bMenu ? TEXT("a menu or pause") : TEXT("no pod in hand"));
+				// A paused world does not tick the ease: back to full speed now.
+				if (bMenu) PuffBird->EndAimSlowNow(TEXT("a menu or pause"));
+			}
 			UE_LOG(LogLeafline, Log, TEXT("Puff shot: aim cancelled (%s)"), bMenu ? TEXT("a menu or pause") : TEXT("no pod in hand"));
+		}
+		else if (bPodAiming && bCancelOn && (ButtonsPressed & LeafButtons::Cancel))
+		{
+			// F2: {Cancel} keeps the pod; the cut button, still held, aims again only after it is let go and pressed.
+			bPodAiming = false;
+			PuffBird->CancelAim(PodAnt, bUsingGamepad ? TEXT("the pad's B") : TEXT("right mouse"));
+			ButtonsPressed &= ~(LeafButtons::Cancel | LeafButtons::Drop);
 		}
 		else if (bPodAiming && !bCutDown)
 		{
 			bPodAiming = false;
 			const FVector Fwd = PlayerCameraManager ? PlayerCameraManager->GetCameraRotation().Vector() : AntCamera->GetViewForward();
 			PuffBird->RequestFire(PodAnt, PuffBird->AimDirFor(Fwd));
-			PuffBird->SetAiming(PodAnt, false);
+			PuffBird->SetAiming(PodAnt, false, TEXT("fired"));
 		}
 		else if (!bPodAiming && bHasPod && !bMenu && (ButtonsPressed & LeafButtons::Cut))
 		{
 			bPodAiming = true;
 			PuffBird->SetAiming(PodAnt, true);
 		}
+		// F2: while aiming, the pad's B is {Cancel}, not the drop (G drops nothing either).
+		if (bPodAiming && bCancelOn) ButtonsPressed &= ~LeafButtons::Drop;
 		if (bHasPod && !bMenu)
 		{
 			if (bCutDown) CutUpWhy = TEXT("it holds a puffball (the cut button aims)");

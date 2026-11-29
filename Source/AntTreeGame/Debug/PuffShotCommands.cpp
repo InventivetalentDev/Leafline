@@ -13,6 +13,10 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
+#include "Kismet/GameplayStatics.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/GameViewportClient.h"
+#include "InputKeyEventArgs.h"
 
 namespace
 {
@@ -454,5 +458,116 @@ namespace
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (ABirdSystem* B = ShotBird(World)) B->LogPod();
+		}));
+
+	// F2: a key pressed and let go as if from the device (the aim's cancel on right mouse or the pad's B, the cut on the
+	// pad's X), held for real seconds. While a key is held the cut button counts without window focus (unattended runs
+	// render offscreen) and the cut button's device poll reads it as down.
+	struct FKeyHold { TWeakObjectPtr<UWorld> World; FKey Key; double Until = 0.0; };
+	TArray<FKeyHold> GKeyHolds;
+	FTSTicker::FDelegateHandle GKeyTicker;
+
+	void SendTestKey(UWorld* World, const FKey& Key, EInputEvent Event)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC) return;
+		FViewport* Viewport = PC->GetLocalPlayer() && PC->GetLocalPlayer()->ViewportClient ? PC->GetLocalPlayer()->ViewportClient->Viewport : nullptr;
+		PC->InputKey(FInputKeyEventArgs(Viewport, FInputDeviceId::CreateFromInternalId(0), Key, Event, FPlatformTime::Cycles64()));
+	}
+
+	bool IsCutKey(const FKey& K) { return K == EKeys::LeftMouseButton || K == EKeys::E || K == EKeys::Gamepad_FaceButton_Left; }
+
+	bool TickKeyHolds(float)
+	{
+		const double Now = FPlatformTime::Seconds();
+		bool bCut = false;
+		for (int32 i = GKeyHolds.Num() - 1; i >= 0; --i)
+		{
+			FKeyHold& H = GKeyHolds[i];
+			if (!H.World.IsValid()) { GKeyHolds.RemoveAt(i); continue; }
+			if (Now >= H.Until)
+			{
+				SendTestKey(H.World.Get(), H.Key, IE_Released);
+				UE_LOG(LogLeafline, Log, TEXT("Leaf.Key: %s up"), *H.Key.GetFName().ToString());
+				GKeyHolds.RemoveAt(i);
+				continue;
+			}
+			bCut |= IsCutKey(H.Key);
+		}
+		LeafDebug::bCutTestActive = GKeyHolds.Num() > 0;
+		LeafDebug::CutTestPhys = bCut ? 1 : (GKeyHolds.Num() > 0 ? 0 : -1);
+		if (GKeyHolds.Num() == 0)
+		{
+			GKeyTicker.Reset();
+			return false;
+		}
+		return true;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdKey(
+		TEXT("Leaf.Key"),
+		TEXT("Leaf.Key <key name> [seconds]: press a key or pad button as if from the device and let go after that many real seconds (default 0.15). Names as UE's keys: RightMouseButton, Gamepad_FaceButton_Right (B), Gamepad_FaceButton_Left (X), E, G. Tests the puff shot's cancel on keyboard and pad (F2)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (Args.Num() < 1 || !World) return;
+			const FKey Key(*Args[0]);
+			if (!Key.IsValid())
+			{
+				UE_LOG(LogLeafline, Warning, TEXT("Leaf.Key: no key named %s"), *Args[0]);
+				return;
+			}
+			const double Seconds = Args.Num() > 1 ? FMath::Max(0.02, FCString::Atod(*Args[1])) : 0.15;
+			GKeyHolds.Add({ World, Key, FPlatformTime::Seconds() + Seconds });
+			LeafDebug::bCutTestActive = true;
+			if (IsCutKey(Key)) LeafDebug::CutTestPhys = 1;
+			else if (LeafDebug::CutTestPhys < 0) LeafDebug::CutTestPhys = 0;
+			SendTestKey(World, Key, IE_Pressed);
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.Key: %s down for %.2f s (real)"), *Key.GetFName().ToString(), Seconds);
+			if (!GKeyTicker.IsValid()) GKeyTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickKeyHolds), 0.f);
+		}));
+
+	// F2: the clocks every interval of real time: the time dilation, the sim clock, the sound's global pitch, the dive.
+	struct FTimeLog { TWeakObjectPtr<UWorld> World; double Start = 0.0, Until = 0.0, Next = 0.0, Every = 0.1, Sim0 = 0.0; };
+	FTimeLog GTimeLog;
+	FTSTicker::FDelegateHandle GTimeTicker;
+
+	bool TickTimeLog(float)
+	{
+		UWorld* World = GTimeLog.World.Get();
+		const double Now = FPlatformTime::Seconds();
+		if (!World || Now > GTimeLog.Until)
+		{
+			if (World) UE_LOG(LogLeafline, Log, TEXT("TimeLog: done"));
+			GTimeTicker.Reset();
+			return false;
+		}
+		if (Now < GTimeLog.Next) return true;
+		GTimeLog.Next = Now + GTimeLog.Every;
+		const ALineSystem* L = ALineSystem::Get(World);
+		const ABirdSystem* B = ABirdSystem::Get(World);
+		float Elapsed = 0.f, Warn = 0.f;
+		const bool bDive = B && B->GetDiveClock(Elapsed, Warn);
+		UE_LOG(LogLeafline, Log, TEXT("TimeLog: real +%.2f s, dilation x%.3f, sim +%.3f s, pitch x%.3f, aiming %d, slow %.2f, fov %.1f%s"), Now - GTimeLog.Start,
+			UGameplayStatics::GetGlobalTimeDilation(World), L ? L->GetSimTime() - GTimeLog.Sim0 : -1.0, B ? B->GetAimPitch() : -1.f,
+			B && B->IsAimSlowActive() ? 1 : 0, B ? B->GetAimSlowAmount() : 0.f, B ? B->GetAimFovPull() : 0.f,
+			bDive ? *FString::Printf(TEXT(", dive %.3f of %.2f s"), Elapsed, Warn) : TEXT(""));
+		return true;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTimeLog(
+		TEXT("Leaf.TimeLog"),
+		TEXT("Leaf.TimeLog <seconds> [interval]: log the time dilation, the sim clock, the sound's global pitch and the dive clock every interval (real seconds, default 0.1) for that long (F2, the puff shot's slow time)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!World) return;
+			const double Now = FPlatformTime::Seconds();
+			const ALineSystem* L = ALineSystem::Get(World);
+			GTimeLog.World = World;
+			GTimeLog.Start = Now;
+			GTimeLog.Next = Now;
+			GTimeLog.Until = Now + (Args.Num() > 0 ? FCString::Atod(*Args[0]) : 5.0);
+			GTimeLog.Every = Args.Num() > 1 ? FMath::Max(0.01, FCString::Atod(*Args[1])) : 0.1;
+			GTimeLog.Sim0 = L ? L->GetSimTime() : 0.0;
+			if (!GTimeTicker.IsValid()) GTimeTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickTimeLog), 0.f);
 		}));
 }

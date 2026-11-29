@@ -493,27 +493,124 @@ void ABirdSystem::ScareBird()
 // ---------------------------------------------------------------------------------------------------------------------
 // Aiming (display: time slowed, camera eased out)
 
-void ABirdSystem::SetAiming(AAntPawn* Ant, bool bAim)
+void ABirdSystem::SetAiming(AAntPawn* Ant, bool bAim, const TCHAR* Why)
 {
+	if (!Tuning.bPuffAimSlow && !bAimSlowActive)
+	{
+		// N2b as it was: an instant step to PuffAimSlowdown and back.
+		if (bAim && !bAimingNow)
+		{
+			SavedDilation = UGameplayStatics::GetGlobalTimeDilation(this);
+			const float Slow = FMath::Clamp(Tuning.PuffAimSlowdown, 0.05f, 1.f);
+			if (Slow < 1.f) UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation * Slow);
+			UE_LOG(LogLeafline, Log, TEXT("Puff shot: %s aims (time x%.2f)"), Ant ? *Describe(Ant) : TEXT("?"), Slow);
+		}
+		else if (!bAim && bAimingNow)
+		{
+			UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation);
+			UE_LOG(LogLeafline, Log, TEXT("Puff shot: aiming ends (time x%.2f again)"), SavedDilation);
+		}
+		bAimingNow = bAim;
+		AimAnt = bAim ? Ant : nullptr;
+		return;
+	}
+	// F2: the slow time eases in and out in real seconds (UpdateAimSlow, every frame); only the clock that feeds the
+	// fixed steps slows, the steps themselves run as always.
+	const double Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
 	if (bAim && !bAimingNow)
 	{
-		SavedDilation = UGameplayStatics::GetGlobalTimeDilation(this);
-		const float Slow = FMath::Clamp(Tuning.PuffAimSlowdown, 0.05f, 1.f);
-		if (Slow < 1.f) UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation * Slow);
-		UE_LOG(LogLeafline, Log, TEXT("Puff shot: %s aims (time x%.2f)"), Ant ? *Describe(Ant) : TEXT("?"), Slow);
+		if (!bAimSlowActive) SavedDilation = UGameplayStatics::GetGlobalTimeDilation(this);
+		bAimSlowActive = true;
+		bAimSlowCapped = false;
+		bAimSlowFullLogged = false;
+		AimSlowReal = 0.f;
+		AimSlowEaseFrom = Now;
+		UE_LOG(LogLeafline, Log, TEXT("Puff shot: %s aims; time eases from x%.2f to x%.2f over %.2f s (real), sound pitch x%.2f, view %.0f degrees narrower; slow for at most %.1f s (real)"),
+			Ant ? *Describe(Ant) : TEXT("?"), UGameplayStatics::GetGlobalTimeDilation(this), SavedDilation * FMath::Clamp(Tuning.PuffAimSlowTime, 0.05f, 1.f),
+			Tuning.PuffAimEaseSeconds, Tuning.PuffAimPitch, Tuning.PuffAimFovPull, Tuning.PuffAimSlowMaxSeconds);
 	}
 	else if (!bAim && bAimingNow)
 	{
-		UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation);
-		UE_LOG(LogLeafline, Log, TEXT("Puff shot: aiming ends (time x%.2f again)"), SavedDilation);
+		AimEndWhy = Why ? Why : TEXT("the aim ended");
+		AimSlowEaseFrom = Now;
+		UE_LOG(LogLeafline, Log, TEXT("Puff shot: aiming ends (%s) after %.2f s (real); time eases from x%.2f back to x%.2f over %.2f s (real)"),
+			AimEndWhy, AimSlowReal, UGameplayStatics::GetGlobalTimeDilation(this), SavedDilation, Tuning.PuffAimEaseSeconds);
 	}
 	bAimingNow = bAim;
 	AimAnt = bAim ? Ant : nullptr;
 }
 
+float ABirdSystem::GetAimSlowAmount() const
+{
+	return FMath::SmoothStep(0.f, 1.f, FMath::Clamp(AimSlowEase, 0.f, 1.f));
+}
+
+void ABirdSystem::UpdateAimSlow()
+{
+	if (!bAimSlowActive) return;
+	UWorld* World = GetWorld();
+	if (!World) return;
+	// Real seconds: the ease, the cap and the look must not slow with the world.
+	const float RealDt = FMath::Min((float)World->DeltaRealTimeSeconds, 0.1f);
+	const double Now = World->GetRealTimeSeconds();
+	const float MaxSlow = FMath::Max(Tuning.PuffAimSlowMaxSeconds, 0.f);
+	if (bAimingNow)
+	{
+		AimSlowReal += RealDt;
+		if (!bAimSlowCapped && AimSlowReal >= MaxSlow)
+		{
+			bAimSlowCapped = true;
+			AimSlowEaseFrom = Now;
+			UE_LOG(LogLeafline, Log, TEXT("Puff shot: slow time capped after %.2f s (real); time eases back to x%.2f while the aim goes on"), AimSlowReal, SavedDilation);
+		}
+	}
+	const bool bWant = bAimingNow && !bAimSlowCapped;
+	const float Rate = 1.f / FMath::Max(Tuning.PuffAimEaseSeconds, 0.01f);
+	AimSlowEase = FMath::FInterpConstantTo(AimSlowEase, bWant ? 1.f : 0.f, RealDt, Rate);
+	if (!bWant && AimSlowEase <= 0.f)
+	{
+		EndAimSlowNow(bAimingNow ? TEXT("the cap") : (AimEndWhy ? AimEndWhy : TEXT("the aim ended")));
+		return;
+	}
+	const float S = GetAimSlowAmount();
+	const float Slow = FMath::Clamp(Tuning.PuffAimSlowTime, 0.05f, 1.f);
+	UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation * FMath::Lerp(1.f, Slow, S));
+	AimPitchSet = FMath::Lerp(1.f, FMath::Clamp(Tuning.PuffAimPitch, 0.5f, 1.f), S);
+	UGameplayStatics::SetGlobalPitchModulation(this, AimPitchSet, 0.f);
+	if (bWant && AimSlowEase >= 1.f && !bAimSlowFullLogged)
+	{
+		bAimSlowFullLogged = true;
+		UE_LOG(LogLeafline, Log, TEXT("Puff shot: time is x%.2f (eased in over %.2f s real), sound pitch x%.2f"), UGameplayStatics::GetGlobalTimeDilation(this),
+			Now - AimSlowEaseFrom, AimPitchSet);
+	}
+}
+
+void ABirdSystem::EndAimSlowNow(const TCHAR* Why)
+{
+	if (!bAimSlowActive) return;
+	const double Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.0;
+	UGameplayStatics::SetGlobalTimeDilation(this, SavedDilation);
+	UGameplayStatics::SetGlobalPitchModulation(this, 1.f, 0.f);
+	AimPitchSet = 1.f;
+	UE_LOG(LogLeafline, Log, TEXT("Puff shot: time back to x%.2f (eased out over %.2f s real, after %s), sound pitch x1.00"), UGameplayStatics::GetGlobalTimeDilation(this),
+		Now - AimSlowEaseFrom, Why);
+	bAimSlowActive = false;
+	AimSlowEase = 0.f;
+}
+
+void ABirdSystem::CancelAim(AAntPawn* Ant, const TCHAR* How)
+{
+	if (!IsAiming(Ant)) return;
+	SetAiming(Ant, false, TEXT("cancelled"));
+	UE_LOG(LogLeafline, Log, TEXT("Puff shot: aim cancelled with %s: %s keeps puffball %d (no shot; %d fired today, scared off %d times); the bird %s (%.1f s)"),
+		How, *Describe(Ant), PodIndex, ShotsFired, ScaredCount, BirdStateName(State), StateTime);
+}
+
 float ABirdSystem::GetAimBoomScale(const AAntPawn* Ant, float Dt)
 {
 	const float Want = IsAiming(Ant) ? 1.f : 0.f;
+	// F2: in real seconds with the slow time on (the pull-out keeps its pace while the world slows).
+	if (Tuning.bPuffAimSlow && GetWorld()) Dt = FMath::Min((float)GetWorld()->DeltaRealTimeSeconds, 0.1f);
 	AimBoomEase = FMath::FInterpTo(AimBoomEase, Want, Dt, 5.f);
 	return 1.f + (FMath::Max(Tuning.PuffAimBoomScale, 1.f) - 1.f) * AimBoomEase;
 }
