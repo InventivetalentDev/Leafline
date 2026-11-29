@@ -8,6 +8,14 @@
 class ATreeActor;
 class FTreeField;
 
+/** Leaf.Tune move: a set is remembered for the session and applied to every ant's movement, including workers spawned
+ *  later (each takes the defaults at spawn), so an off switch such as bJunctionSteer False holds across shifts. */
+namespace LeafMoveTune
+{
+	void Remember(const FString& Field, const FString& Value);
+	void ApplyTo(struct FAntMoveTuning& Tuning);
+}
+
 UENUM(BlueprintType)
 enum class EAntState : uint8
 {

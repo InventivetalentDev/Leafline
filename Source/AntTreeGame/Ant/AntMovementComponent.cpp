@@ -167,9 +167,33 @@ const FTreeField* UAntMovementComponent::GetField()
 	return Tree.IsValid() ? &Tree->GetField() : nullptr;
 }
 
+namespace
+{
+	/** Leaf.Tune move sets this session, in order (field, value as typed). */
+	TArray<TPair<FString, FString>> GMoveOverrides;
+}
+
+void LeafMoveTune::Remember(const FString& Field, const FString& Value)
+{
+	GMoveOverrides.RemoveAll([&](const TPair<FString, FString>& P) { return P.Key == Field; });
+	GMoveOverrides.Emplace(Field, Value);
+}
+
+void LeafMoveTune::ApplyTo(FAntMoveTuning& T)
+{
+	for (const TPair<FString, FString>& O : GMoveOverrides)
+	{
+		if (FProperty* P = FindFProperty<FProperty>(FAntMoveTuning::StaticStruct(), FName(*O.Key)))
+		{
+			P->ImportText_Direct(*O.Value, P->ContainerPtrToValuePtr<void>(&T), nullptr, PPF_None);
+		}
+	}
+}
+
 void UAntMovementComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	LeafMoveTune::ApplyTo(Tuning);
 	Pos = GetOwner()->GetActorLocation();
 	Forward = GetOwner()->GetActorForwardVector();
 	SnapToSurface();

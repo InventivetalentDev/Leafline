@@ -534,6 +534,17 @@ namespace
 				if (LookOwner) LookOwner->ApplyLook();
 				if (IdleOwner) AAntPawn::ShareIdleTuning(IdleOwner);
 				if (FloorOwner) FloorOwner->MarkDirty();
+				if (Which == TEXT("move"))
+				{
+					// Every ant, and every worker spawned later this session (LeafMoveTune), not only the controlled one.
+					LeafMoveTune::Remember(Args[1], Args[2].Replace(TEXT(";"), TEXT(",")));
+					int32 Ants = 0;
+					for (TActorIterator<AAntPawn> It(World); It; ++It)
+					{
+						if (UAntMovementComponent* M = It->GetAntMovement()) { LeafMoveTune::ApplyTo(M->Tuning); ++Ants; }
+					}
+					UE_LOG(LogLeafline, Log, TEXT("Leaf.Tune move %s = %s: applied to %d ants and to every ant spawned later this session"), *Args[1], *Args[2], Ants);
+				}
 			}
 			Print(P);
 		}));
