@@ -266,6 +266,16 @@ struct FDayTuning
 	 *  "next milestone at N" under the colony bar; the worker row as number and icon (icon HUD); no "empty" beside the
 	 *  carry read-out's faint leaf (icon HUD); panel icons at least 24 screen px. False: all as before. Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bLeanPanels = true;
+	/** F4 (owner's playtest, 29 Nov: "the short text we had before was fine ... we just can't put paragraphs of text in
+	 *  there"): with bLeanWindPanel on, the wind panel is one short state line per topic beside the lean panel's icons:
+	 *  "Wind: calm" over the gauge; "Sheltered" / "Partly exposed" / "Exposed" / "In a knot, safe"; on bird days
+	 *  "Bird: circling" / "Bird: diving!" / "Bird: away"; the flies' line (bPanelFlyLine). No urgent line, no reminder
+	 *  line. Both HUDs (Leaf.HudIcons). False: the lean panel (icons and the urgent line). Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPanelShortLines = true;
+	/** F4: with bPanelShortLines, one line while a swarm is out, naming its trail by colour: "Flies: pink trail" (two
+	 *  swarms: "Flies: pink, violet trails"), with the clinging icon and dimmed while a gust holds them down. False: no
+	 *  flies line in the panel. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPanelFlyLine = true;
 	/** U1 (owner, 28 Nov: the nest is "kinda hard to find sometimes" on the way down): a nest icon at the screen edge
 	 *  toward the entrance, no distance, while the controlled ant carries a leaf piece or walks home after a fall, and is
 	 *  within NestPointerRange of the nest (straight line) or on the ground or a root. With the nest on screen the icon
