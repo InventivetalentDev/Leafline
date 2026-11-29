@@ -1,0 +1,31 @@
+# Game Off page, try 9b (29 Nov): the puff shot's aim during a dive at another scout (Tools/f2_puffaim_test.sh dive).
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Tune bird bPuffball True
+0|Leaf.Tune bird bPuffShot True
+0|Leaf.Puffballs 1
+0|Leaf.StartDay 2
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+2|Leaf.TestLines 1 0.4 exposed 7
+4.5|Leaf.PuffballGo 0 40
+5.5|Leaf.PodPick
+6.5|Leaf.PodTarget 6
+6.7|Leaf.PodAim 1.5 bird indive
+7.2|SHOT d7.2
+7.6|SHOT d7.6
+8.0|SHOT d8.0
+8.4|SHOT d8.4
+8.8|SHOT d8.8
+9.2|SHOT d9.2
+9.6|SHOT d9.6
+10.0|SHOT d10.0
+10.5|SHOT d10.5
+11|SHOT d11
+12|SHOT d12
+13|SHOT d13
+20|Leaf.PodInfo
+21|Leaf.QuitAfter 1

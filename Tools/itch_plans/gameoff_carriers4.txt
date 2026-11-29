@@ -1,0 +1,58 @@
+# Game Off page, retake 1b, fuller (29 Nov): four lines, a pool of 12 (more carriers on the shared trunk stretch); carriers coming down a glowing trail toward a low camera, HUD off. The staging of
+# main.txt's line shots (two lines, a pool of 6: with one line the extra recruits wait for a new trail), the scout
+# stops on its line after a 3 s ride, the camera low and close looking up the trunk; a shot every second.
+0|Leaf.Bird 0
+0|Leaf.Tune wind CalmMin 400
+0|Leaf.Tune wind CalmMax 400
+0|Leaf.Tune wind StreakCount 0
+0|Leaf.ResetSave
+0|Leaf.OneTree 1
+0|Leaf.Pool 12
+0|Leaf.StartDay 1 517192
+0|Leaf.BuildLine 0
+0|Leaf.PadIcons 0
+8|Leaf.TestLines 4 0.6 climb
+15|Leaf.Hold follow 3
+19|Leaf.Tune cam BoomLength 170
+19.1|Leaf.Tune cam DepthOfFieldFstop 0
+19.2|Leaf.Aim up 18
+19.5|showhud
+22|SHOT c22
+23|SHOT c23
+24|SHOT c24
+25|SHOT c25
+26|SHOT c26
+27|SHOT c27
+28|SHOT c28
+29|SHOT c29
+30|SHOT c30
+31|SHOT c31
+32|SHOT c32
+33|SHOT c33
+34|SHOT c34
+35|SHOT c35
+36|SHOT c36
+37|SHOT c37
+38|SHOT c38
+39|SHOT c39
+40|SHOT c40
+41|SHOT c41
+42|SHOT c42
+43|SHOT c43
+44|SHOT c44
+45|SHOT c45
+46|SHOT c46
+47|SHOT c47
+48|SHOT c48
+49|SHOT c49
+50|SHOT c50
+51|SHOT c51
+52|SHOT c52
+53|SHOT c53
+54|SHOT c54
+55|SHOT c55
+56|SHOT c56
+57|SHOT c57
+58|SHOT c58
+59|SHOT c59
+60|Leaf.QuitAfter 1

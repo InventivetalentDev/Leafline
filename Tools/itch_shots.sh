@@ -80,7 +80,7 @@ run_plan() {
 	local start=$SECONDS
 	# MSYS_NO_PATHCONV: Git Bash passes /c and the game arguments to cmd.exe as written. The lock is machine-wide.
 	(MSYS_NO_PATHCONV=1 timeout $((last + 400)) "$HERE/Scripts/unreal-lock.sh" itch-shots -- cmd.exe /c "$EXE" -windowed -ResX=1920 -ResY=1080 \
-		-ForceRes -RenderOffscreen -nosplash -LeafSlot=ItchShots -log=ItchShots.log "-ExecCmds=r.SetRes 1920x1080w,$cmds" >/dev/null 2>&1)
+		-ForceRes -RenderOffscreen -nosplash ${GAME_ARGS:-} -LeafSlot=ItchShots -log=ItchShots.log "-ExecCmds=r.SetRes 1920x1080w,$cmds" >/dev/null 2>&1)
 	echo "$(basename "$plan"): game run took $((SECONDS - start)) s (${#views[@]} shots planned)"
 	local i=0 f
 	for f in $(find "$SHOTDIR" -name '*.png' -newer "$mark" | sort); do
