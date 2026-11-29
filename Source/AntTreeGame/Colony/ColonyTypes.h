@@ -311,6 +311,16 @@ struct FDayTuning
 	 *  first-sight hint, and the gust knot hint as before (due as a warning starts with a knot within 8 m). Display only.
 	 *  Leaf.Tune day bKnotFirstSight False. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bKnotFirstSight = true;
+	/** F7 (owner's playtest 29 Nov: "the tab hint is way oversized"): every bottom-centre prompt (the usual prompt line, the
+	 *  large ride and shift prompts, the harvest's help line) is drawn at one size, PromptHeight design px (1080p, scaled
+	 *  by window height like the panels); the large prompts keep the accent colour and take the usual line's place.
+	 *  Urgent prompts ("Grip!") are UrgentPromptScale times that. False: the large prompts at the hero size (40), the
+	 *  rest at the panel line size (20), as before. Display only; Leaf.Tune day bPromptSizeMatch False, at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPromptSizeMatch = true;
+	/** F7: the bottom prompts' text height (1080p design px): the panel lines are 20, the day title 30. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float PromptHeight = 24.f;
+	/** F7: urgent prompts ("Grip!") at this many times PromptHeight. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float UrgentPromptScale = 1.3f;
 	/** F6: how near the controlled ant a knot must be (cm) to count as on screen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float KnotSightRange = 600.f;
 	/** F6: how long (s) a knot must stay on screen before the first-sight hint is due. */
