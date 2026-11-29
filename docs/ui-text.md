@@ -359,6 +359,7 @@ F5, the nest screen art "Chamber walls" (29 Nov, `Leaf.Tune nest bNestScreenArt2
 | Old | New | Why |
 |---|---|---|
 | Credits: "Codex (OpenAI): concept and key art, the HUD icons, code reviews and programming" | "Codex (OpenAI): concept and key art, the HUD icons, the nest screen art, code reviews and programming" | **Approved** (overseer, 29 Nov). Codex made the nest screen art (F5). `Content/Leafline/UIRaw/credits.txt`. |
+| Credits: "The frames and backgrounds of the menu screens and the HUD boxes" (Cookiehero) | "The panels of the menu screens (all but the nest screen), the HUD and hint boxes and the selected menu button" | **Approved** (overseer, 29 Nov: make the credits agree with the build; the nest screen art is Codex's). Matches the Game Off page and the README. |
  The art (Codex's backdrop, card frame, garden and milestone chambers) is drawn behind the card; every row, price, prompt and the Start row keep their wording and their place.
 
 ## Move card (`DrawMoveCard`, `World/DayDirector.cpp`)

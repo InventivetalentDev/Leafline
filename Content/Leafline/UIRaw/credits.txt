@@ -7,7 +7,7 @@ A game by inventivetalent
 
 # UI panel art
 Cookiehero (cookiehero.itch.io)
-The frames and backgrounds of the menu screens and the HUD boxes
+The panels of the menu screens (all but the nest screen), the HUD and hint boxes and the selected menu button
 
 # Playtesting and design feedback
 iCeeker (iceeker.itch.io)
