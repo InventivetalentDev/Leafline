@@ -82,7 +82,7 @@ fresh_test() { # fresh_test <zip>: unzip into a new folder with spaces, play twe
 	day20=$(grep -a -o "Colony loaded from slot[^[:cntrl:]]*day $DAYS,[^[:cntrl:]]*" "$log" | tail -1 | cut -c1-200)
 	rescues=$(grep -a -c 'rescued' "$log")
 	failed=$(grep -a 'Failed to load' "$log" | grep -avciE 'profil|\.dll')
-	nonfinite=$(grep -a -iE 'non-finite|missing material|fallback material' "$log" | grep -avic 'no non-finite')
+	nonfinite=$(grep -a -iE 'non-finite|missing material|fallback material' "$log" | grep -avicE 'no non-finite|dropped 0 non-finite')
 	rep ""
 	rep "## $DAYS unattended days from a fresh folder with spaces"
 	rep ""
