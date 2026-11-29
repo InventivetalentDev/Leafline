@@ -8,7 +8,11 @@
  */
 namespace LeafKnotWords
 {
-	/** The knot hint (hint queue, danger) while a gust warning is on / while a gust blows. */
+	/** F6 (owner's playtest, 29 Nov: meet a knot before being told to use one): the first time a knot is clearly on screen
+	 *  in calm weather (hint queue, in reach, once per save; FDayTuning::bKnotFirstSight). */
+	inline const TCHAR* FirstSight = TEXT("A knot in the bark. An ant inside is safe from wind and the bird.");
+	/** The knot hint (hint queue, danger) while a gust warning is on / while a gust blows; with bKnotFirstSight only while a
+	 *  knot is on screen. */
 	inline const TCHAR* HintWarn = TEXT("Gust coming: step into a knot. Nothing can reach an ant in there.");
 	inline const TCHAR* HintGust = TEXT("Gust: step into a knot. Nothing can reach an ant in there.");
 	/** The wind panel's shelter line with the ant in a knot: the short-line panel and the text HUD / the old icon panel /

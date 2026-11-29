@@ -301,6 +301,23 @@ struct FDayTuning
 	 *  prompt ended. A one-time hint is marked seen when it is shown, not when it was due. False: each hint draws on its
 	 *  own as before (several can stack). Leaf.Tune day bHintQueue 0|1 takes effect at once. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bHintQueue = true;
+	/** F6 (owner's playtest, 29 Nov: "none of these words are intuitive to me to where I know what to do with it until i
+	 *  actually encounter one in the world"): the first time a shelter knot is clearly on screen in calm weather (within
+	 *  KnotSightRange of the controlled ant, inside the view, its hollow facing the camera at least KnotSightFacing, no wood
+	 *  between the camera and the hollow, for KnotSightHold seconds), the hint "A knot in the bark. An ant inside is safe
+	 *  from wind and the bird." (hint queue, in reach, 9 s), once per save (ULeaflineSaveGame::bKnotSightSeen); never in a
+	 *  gust warning, a gust or a bird dive, and not started while the ant stands in a knot. The gust knot hints show only
+	 *  while a knot is on screen by the same test (no hold), not merely within 8 m, and count as the first sight. False: no
+	 *  first-sight hint, and the gust knot hint as before (due as a warning starts with a knot within 8 m). Display only.
+	 *  Leaf.Tune day bKnotFirstSight False. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bKnotFirstSight = true;
+	/** F6: how near the controlled ant a knot must be (cm) to count as on screen. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float KnotSightRange = 600.f;
+	/** F6: how long (s) a knot must stay on screen before the first-sight hint is due. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float KnotSightHold = 1.f;
+	/** F6: the least cosine between the knot's normal and the line to the camera (0.15: about 9 degrees off the bark; edge-on
+	 *  the hollow is a thin slit). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float KnotSightFacing = 0.15f;
 	/** The queue's gaps (s) after the last large prompt ended: tips (amber, tint, puffballs, the bird's "where it watches"). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") float HintGapTip = 8.f;
 	/** The day's goals (climb, ride). */

@@ -38,6 +38,9 @@ public:
 	UPROPERTY(SaveGame) int32 RouteTintHintsShown = 0;
 	/** Set once a cut past the mark has shown W1's prize hint (once per save; FCleanCutTuning::bHandCarry). */
 	UPROPERTY(SaveGame) bool bPrizeHintSeen = false;
+	/** Set once a shelter knot has been met on screen: F6's first-sight hint or a gust knot hint shown (once per save;
+	 *  FDayTuning::bKnotFirstSight). */
+	UPROPERTY(SaveGame) bool bKnotSightSeen = false;
 
 	// One tree per stage (version 3). Written at day end together with the day's haul.
 	/** The colony's tree, 0 for the first. */

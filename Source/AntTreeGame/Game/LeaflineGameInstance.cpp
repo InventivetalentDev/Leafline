@@ -367,6 +367,18 @@ void ULeaflineGameInstance::MarkPrizeHintSeen()
 	UE_LOG(LogLeafline, Log, TEXT("Prize hint shown (once per save; written at day end)"));
 }
 
+bool ULeaflineGameInstance::HasSeenKnotSight() const
+{
+	return !Colony || Colony->bKnotSightSeen;
+}
+
+void ULeaflineGameInstance::MarkKnotSightSeen(const TCHAR* Why)
+{
+	if (!Colony || Colony->bKnotSightSeen) return;
+	Colony->bKnotSightSeen = true;
+	UE_LOG(LogLeafline, Log, TEXT("Knot first sight seen: %s (once per save; written at day end)"), Why);
+}
+
 void ULeaflineGameInstance::ApplyUpgradesToAnt(AAntPawn* Ant)
 {
 	if (!IsValid(Ant) || !IsValid(Ant->GetAntMovement())) return;
