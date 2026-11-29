@@ -4,6 +4,7 @@
 #include "UI/Credits.h"
 #include "UI/EdgeVignette.h"
 #include "UI/FungusChamber.h"
+#include "UI/KnotWords.h"
 #include "UI/NestArt.h"
 #include "Colony/NestActor.h"
 #include "UI/HudTimeline.h"
@@ -877,8 +878,8 @@ bool ALeaflineHUD::DrawKnotHint(const AAntPawn* Ant, const ADayDirector* D, floa
 	const bool bWarn = Wind && Wind->GetPhase() == EWindPhase::Warning;
 	// Overseer, 28 Nov: "Gust coming" during the warning, "Gust" once it is on (the hint stays due through the gust and
 	// runs its 9 s, so it can last into the easing).
-	const TCHAR* KnotText = bWarn ? TEXT("Gust coming: step into the knot. Nothing can reach an ant in there.")
-		: TEXT("Gust: step into the knot. Nothing can reach an ant in there.");
+	const TCHAR* KnotText = bWarn ? LeafKnotWords::HintWarn
+		: LeafKnotWords::HintGust;
 	// Round 2 (bLeanPanels): the ant is already in the knot (sampled with the panel's exposure): nothing to say. It stays due.
 	const bool bInKnot = D && D->Tuning.bLeanPanels && bKnotShown;
 	if (D && D->Tuning.bHintQueue)
@@ -1546,7 +1547,7 @@ void ALeaflineHUD::DrawDayInfo(const ADayDirector* D, float Scale)
 		{
 			const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 			const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
-			const TCHAR* EL = bKnotShown ? TEXT("You're in a knot, safe")
+			const TCHAR* EL = bKnotShown ? LeafKnotWords::SafeYou
 				: bSheltered ? TEXT("You're sheltered") : (bPartly ? TEXT("You're partly exposed") : TEXT("You're exposed"));
 			DrawTextAt(EL, GX, RowY, EC, SecondaryText(Scale), Font);
 		}
@@ -3168,7 +3169,7 @@ void ALeaflineHUD::DrawWindIcons(const ADayDirector* D, const AWindSystem* Wind,
 		const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
 		DrawIcon(bSheltered ? TEXT("Icon_Sheltered") : (bPartly ? TEXT("Icon_Partly") : TEXT("Icon_Exposed")), IconX, RowY + 10.f * Scale, IconSize, EC);
 		// In a shelter knot exposure is 0, so the sheltered icon and colour, with its own words.
-		DrawTextAt(bKnotShown ? TEXT("in a knot, safe") : bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
+		DrawTextAt(bKnotShown ? LeafKnotWords::SafeLower : bSheltered ? TEXT("sheltered") : (bPartly ? TEXT("partly exposed") : TEXT("exposed")), GX, RowY, EC, SecondaryText(Scale), Font);
 	}
 	if (M && D->GetPhase() == EDayPhase::Shift)
 	{
@@ -3474,7 +3475,7 @@ void ALeaflineHUD::DrawWindLean(const ADayDirector* D, const AWindSystem* Wind, 
 	{
 		if (bExposure)
 		{
-			DrawTextAt(bKnotShown ? TEXT("In a knot") : bSheltered ? TEXT("Sheltered") : (bPartly ? TEXT("Partly exposed") : TEXT("Exposed")), GX, ExpY, EC, SecondaryText(Scale), Font);
+			DrawTextAt(bKnotShown ? LeafKnotWords::Short : bSheltered ? TEXT("Sheltered") : (bPartly ? TEXT("Partly exposed") : TEXT("Exposed")), GX, ExpY, EC, SecondaryText(Scale), Font);
 		}
 		if (bBird)
 		{
@@ -3571,7 +3572,7 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 	const bool bExposure = M && ExposureShown >= 0.f;
 	const bool bSheltered = ExposureShown < Style.ShelteredBelow, bPartly = ExposureShown < Style.PartlyBelow;
 	const FLinearColor EC = bSheltered ? Style.Sheltered : (bPartly ? Style.Partly : StaminaLockedColor);
-	const FString ExpText = !bExposure ? FString() : bKnotShown ? TEXT("In a knot, safe")
+	const FString ExpText = !bExposure ? FString() : bKnotShown ? LeafKnotWords::Safe
 		: bSheltered ? TEXT("Sheltered") : (bPartly ? TEXT("Partly exposed") : TEXT("Exposed"));
 
 	// The bird: its state; where it watches as the lean panel's arrow (after the words) or ring (round the icon).
@@ -3818,7 +3819,7 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 		const float ArrowW = 6.f * Scale + ArrowSize;
 		struct FWidest { const TCHAR* Text; bool bArrow; };
 		const FWidest Widest[] = { { TEXT("Wind: gust coming"), false }, { TEXT("Partly exposed"), false },
-			{ TEXT("In a knot, safe"), false }, { TEXT("Bird: circling"), true }, { TEXT("Bird: gone for the day"), false },
+			{ LeafKnotWords::Safe, false }, { TEXT("Bird: circling"), true }, { TEXT("Bird: gone for the day"), false },
 			{ TEXT("Flies: blue-green trail"), true }, { TEXT("Flies: blue-green, violet trails"), false } };
 		FString Report;
 		float MaxW = 0.f;
