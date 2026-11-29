@@ -150,6 +150,14 @@ namespace
 	/** W1: the prize hint is due (the arc passed the mark with bHandCarry on; once per save, marked seen when shown). */
 	bool GPrizeDue = false;
 	const TCHAR* const PrizeHintText = TEXT("Past the mark the piece is a prize: worth double, but a gust will take it unless you carry it and grip.");
+	/** R1's tint hint (the overseer's rewording for W1, 29 Nov: the red stretches are where a prize carrier grips). */
+	const TCHAR* const TintHintText = TEXT("The red stretches of your trail are where you'll need to grip.");
+	/** bPrizeCarryPrompts' Grip! line: a gust warning or gust is on (a change starts a new gust), the gusts counted, and
+	 *  whether this gust's first showing and its first check of a laden controlled ant have been logged. Display only. */
+	bool GGripGustOn = false;
+	int32 GGripGust = 0;
+	bool GGripShownLogged = false;
+	bool GGripCheckLogged = false;
 	/** W1: the prize's pale colour on the HUD (the rim on the piece in the world is the same cream). */
 	const FLinearColor PrizePale(1.f, 0.95f, 0.78f, 1.f);
 	/** W1: "x2" (or "x1.5") for the prize multiplier; "double" in words when it is 2. */
@@ -572,8 +580,8 @@ void ALeaflineHUD::DrawHUD()
 				GTintMarked = true;
 				HintGI->MarkRouteTintHint();
 			}
-			LeafHudLog::Note(TEXT("tint"), TEXT("The red stretches of your trail are where a gust would take it."));
-			DrawTextPanel(TEXT("The red stretches of your trail are where a gust would take it."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+			LeafHudLog::Note(TEXT("tint"), TintHintText);
+			DrawTextPanel(TintHintText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 				SecondaryText(Scale), Scale, 0.75f, 700.f);
 		}
 	}
@@ -594,10 +602,13 @@ void ALeaflineHUD::DrawHUD()
 	if (!Ant || !Ant->IsCutting()) bTintHintCounted = false;
 	if (!bQueue && GetWorld() && GetWorld()->GetRealTimeSeconds() < TintHintUntil && !bGoalShown && !bBirdHint && !bFliesHint)
 	{
-		LeafHudLog::Note(TEXT("tint"), TEXT("The red stretches of your trail are where a gust would take it."));
-		DrawTextPanel(TEXT("The red stretches of your trail are where a gust would take it."), Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
+		LeafHudLog::Note(TEXT("tint"), TintHintText);
+		DrawTextPanel(TintHintText, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor,
 			SecondaryText(Scale), Scale, 0.75f, 700.f);
 	}
+	// W1 follow-up: a prize carrier on red bark in a gust warning: "Grip!", the queue's first danger line (drawn last, so
+	// without the queue it is on top of any other hint).
+	DrawPrizeGripHint(Ant, D, Scale);
 	if (Ant)
 	{
 		DrawStamina(Ant, Scale, Dt);
@@ -809,6 +820,52 @@ bool ALeaflineHUD::DrawBirdHints(const ABirdSystem* Bird, const AAntPawn* Ant, c
 	// The box at 75% of the skin's opacity (0.8 x 0.75 = 60%) so the world shows through (owner, 15 Nov).
 	LeafHudLog::Note(GBirdHint == 0 ? TEXT("bird-a") : GBirdHint == 1 ? TEXT("bird-b") : TEXT("bird-c"), Text);
 	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, AccentColor, SecondaryText(Scale), Scale, 0.75f, 700.f);
+	return true;
+}
+
+bool ALeaflineHUD::DrawPrizeGripHint(const AAntPawn* Ant, const ADayDirector* D, float Scale)
+{
+	const AWindSystem* Wind = D ? D->GetWind() : nullptr;
+	const EWindPhase Phase = Wind ? Wind->GetPhase() : EWindPhase::Calm;
+	// From a gust's warning until it eases, as the prompt line's gust prompts (a warning that turns into the gust is one).
+	const bool bGust = Wind && (Phase == EWindPhase::Warning || Wind->IsGustActive());
+	if (bGust && !GGripGustOn)
+	{
+		++GGripGust;
+		GGripShownLogged = false;
+		GGripCheckLogged = false;
+	}
+	GGripGustOn = bGust;
+	if (!bGust || !Ant || !D || !D->CleanCut.bPrizeCarryPrompts || D->GetPhase() != EDayPhase::Shift) return false;
+	const UAntMovementComponent* M = Ant->GetAntMovement();
+	const EAntState S = M ? M->GetState() : EAntState::Falling;
+	// Walking or riding (riding does not grip; the grip key stops the ride and grips). Gripping already: nothing to say.
+	const bool bOnFeet = S == EAntState::Walking || S == EAntState::Riding;
+	// Red: the HUD's exposed band (the wind map's and the trail tint's red); a knot is safe whatever the sample says.
+	const bool bRed = ExposureShown >= Style.PartlyBelow && !bKnotShown;
+	const bool bDue = bOnFeet && bRed && Ant->IsCarryingPrize();
+	// Once a gust, the first look at a laden controlled ant (so a gust without the line can be checked from the log).
+	if (!GGripCheckLogged && bOnFeet && Ant->IsCarrying() && ExposureShown >= 0.f)
+	{
+		GGripCheckLogged = true;
+		UE_LOG(LogLeafline, Log, TEXT("Grip prompt check (gust %d, %s): worker %d carries %s on exposure %.2f (red from %.2f)%s: %s"), GGripGust,
+			Phase == EWindPhase::Warning ? TEXT("warning") : TEXT("gust"), Ant->GetWorkerIndex() + 1,
+			Ant->IsCarryingPrize() ? TEXT("a prize piece") : TEXT("a piece under the mark"), ExposureShown, Style.PartlyBelow,
+			bKnotShown ? TEXT(", in a knot") : TEXT(""), bDue ? TEXT("due") : TEXT("not due"));
+	}
+	if (!bDue) return false;
+	if (D->Tuning.bHintQueue && !LeafHintQueue::Offer(TEXT("grip-prize"), LeafHintQueue::EKind::Danger, 0.f, true)) return false;
+	if (!GGripShownLogged)
+	{
+		GGripShownLogged = true;
+		UE_LOG(LogLeafline, Log, TEXT("Grip prompt (prize carrier, red stretch, exposure %.2f): gust %d, %s, worker %d, state %s, day %d, %.1f m up"), ExposureShown,
+			GGripGust, Phase == EWindPhase::Warning ? TEXT("warning") : TEXT("gust"), Ant->GetWorkerIndex() + 1, *UEnum::GetValueAsString(S), D->GetDay(),
+			M->GetSurfacePosition().Z / 100.0);
+	}
+	const FString Text = TEXT("Grip! {Grip}");
+	LeafHudLog::Note(TEXT("grip-prize"), Text);
+	// Loud: hero size in the cut arc's danger red, the panel fully opaque.
+	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, Style.CutDanger, ScaleForHeight(Style.HeroHeight * Scale), Scale, 1.f, 700.f);
 	return true;
 }
 
@@ -2261,8 +2318,18 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			bBigPromptShift = true;
 		}
 		// W1: a prize piece sent home walks on its own, and a gust on exposed bark takes it.
-		else if (Ant->IsCarryingPrize()) Prompt = bCanDrop ? TEXT("{Send} Send home: a gust may take it      {Drop}: drop your piece for the bird")
-			: TEXT("{Send} Send home: a gust may take it");
+		else if (Ant->IsCarryingPrize())
+		{
+			const TCHAR* DropPart = bCanDrop ? TEXT("      {Drop}: drop your piece for the bird") : TEXT("");
+			if (D && D->CleanCut.bPrizeCarryPrompts)
+			{
+				// bPrizeCarryPrompts: the ride home beside it while a trail toward the nest is in reach (IsTrailInReach is laden's
+				// direction; no ride home starts at the nest itself).
+				const bool bRide = S == EAntState::Walking && Ant->IsTrailInReach() && M && !D->IsNearNest(M->GetSurfacePosition());
+				Prompt = FString(TEXT("{Send}: send home (a gust may take it)")) + (bRide ? TEXT("   {Follow}: ride the trail yourself") : TEXT("")) + DropPart;
+			}
+			else Prompt = FString(TEXT("{Send} Send home: a gust may take it")) + DropPart;
+		}
 		else if (Ant->IsCarrying()) Prompt = bCanDrop ? TEXT("{Send}: send home      {Drop}: drop your piece for the bird")
 			: TEXT("{Send}: send it home, or carry it to the nest yourself");
 		else if (Ant->GetLeafInReach() != INDEX_NONE) Prompt = TEXT("Hold {Cut}: cut a piece");

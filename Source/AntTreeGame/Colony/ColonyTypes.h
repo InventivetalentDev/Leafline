@@ -158,7 +158,7 @@ struct FCleanCutTuning
 	 *  piece gets home."). A proposal the owner judges (docs/ui-text.md). Leaf.Tune cut bRouteAmberHint 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteAmberHint = false;
 	/** R1 (fallback (a)): the first two times a red cut shows a tint (counted per save), a hint says what the red stretches
-	 *  are ("The red stretches of your trail are where a gust would take it."). A proposal the owner judges
+	 *  are ("The red stretches of your trail are where you'll need to grip."). A proposal the owner judges
 	 *  (docs/ui-text.md). Leaf.Tune cut bRouteTintHint 0|1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bRouteTintHint = true;
 	/** R1: how far a following ant can be from its route's line (cm). The label judges every route point where a follower
@@ -210,6 +210,12 @@ struct FCleanCutTuning
 	/** W1: how far (cm of the route home) the player's laden scout comes toward the nest from the cut before its prize
 	 *  piece's line starts (the recruits do not wait for the whole descent). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut", meta = (ClampMin = "0")) float HandLineStartCm = 500.f;
+	/** W1 follow-up (overseer, 29 Nov; HUD only): carrying a prize, the prompt line names the ride home beside sending it
+	 *  ("{Send}: send home (a gust may take it)   {Follow}: ride the trail yourself", the ride part while a trail toward
+	 *  the nest is in reach), and in every gust warning or gust a prize carrier walking or riding on red bark (exposure at or
+	 *  over the HUD's exposed band) gets "Grip! {Grip}" as the hint queue's first danger line. Off: the HUD as before.
+	 *  Leaf.Tune cut bPrizeCarryPrompts 0|1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cut") bool bPrizeCarryPrompts = true;
 };
 
 /** Day structure numbers. */

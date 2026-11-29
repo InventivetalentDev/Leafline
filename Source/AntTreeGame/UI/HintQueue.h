@@ -26,8 +26,9 @@ namespace LeafHintQueue
 		float Tip = 8.f;
 	};
 
-	/** This frame the hint Id is due. True: it is the one on screen; draw it. */
-	bool Offer(const FString& Id, EKind Kind, float Seconds);
+	/** This frame the hint Id is due. True: it is the one on screen; draw it. bFirst: ranked before every other hint of
+	 *  its kind (danger or warn: it also interrupts one of them that shows). */
+	bool Offer(const FString& Id, EKind Kind, float Seconds, bool bFirst = false);
 	/** Whether Id has shown its full time (a timed hint) or ended after showing (a held one). */
 	bool IsDone(const FString& Id);
 	/** Whether Id has been on screen at all. */

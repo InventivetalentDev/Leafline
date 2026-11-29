@@ -16,11 +16,20 @@
 #   under    a piece under the mark (0.4) walked home: no prize, value, line start and text as before
 #   off      the carry case with the switch off (Leaf.Tune cut bHandCarry 0)
 #   megajam  the MegaJam day-3 save loads and plays a day
+#   prompts  bPrizeCarryPrompts' screenshots (calm air, gusts on demand): the prize's prompt with its own trail in reach
+#            (icon and text HUD), "Grip!" in two gusts on the windward trunk (not gripping: each takes the piece), the
+#            prompt with no trail in reach (Leaf.Tune day RideReach 0 for one shot: a walking carrier's own walk is always in
+#            reach), none on the lee side or on amber bark (Leaf.WindSpot AMBERDEG, 100),
+#            a piece under the mark (its prompt, then no "Grip!" in a gust on red bark), and a prize riding home.
+#            PRE="Leaf.Tune cut bPrizeCarryPrompts 0" for the switch off.
+#   promptknot a prize 100 cm beside the windward knot in a gust: the knot hint (danger) and "Grip!" (danger, first) are
+#            both due; "Grip!" shows
+#            Shots: Saved/RefShots/w1p-<label>-<n>-<what>.png
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
-CASE=${1:?usage: w1_prize_test.sh <carry|nogrip|qsend|grip|knot|bird|ride|rideup|under|off|megajam> [label]}
+CASE=${1:?usage: w1_prize_test.sh <carry|nogrip|qsend|grip|knot|bird|ride|rideup|under|off|megajam|prompts|promptknot> [label]}
 LABEL=${2:-$CASE}
 FRESH="Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 1"
 # Gusts every few seconds (calm 2 to 4 s), so some land on the exposed stretches of the way home; and none at all.
@@ -40,6 +49,22 @@ case "$CASE" in
 	knot)  CMDS="$FRESH,Leaf.Delay 3 Leaf.GoKnot windward,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Gust 1,Leaf.Delay 22 Leaf.GoKnot where,Leaf.Delay 23 Leaf.GoKnot last 100,Leaf.Delay 24 Leaf.PrizeTest give 1,Leaf.Delay 25 Leaf.Gust 1"; T=45 ;;
 	bird)  CMDS="$CALM,Leaf.ResetSave,Leaf.OneTree 1,Leaf.Recruits 1,Leaf.StartDay 3,Leaf.Delay 3 Leaf.FaceWind exposed,Leaf.Delay 4 Leaf.PrizeTest give 1,Leaf.Delay 5 Leaf.Hold grip 30,Leaf.Delay 6 Leaf.BirdNow,Leaf.Delay 40 Leaf.BirdInfo,Leaf.Delay 41 Leaf.PrizeTest give 1,Leaf.Delay 42 Leaf.BirdNow,Leaf.Delay 75 Leaf.BirdInfo"; T=85 ;;
 	ride)  CMDS="$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 1.0,Leaf.Delay 10 Leaf.RouteWalk stop,Leaf.Delay 11 Leaf.PrizeTest ride gustnow gust4 200"; T=240 ;;
+	prompts)
+		SHOTS=(trail-icons trail-text grip-gust1 grip-gust2 noride lee-nogrip amber-nogrip under-prompt under-nogrip riding)
+		CMDS="$CALM,$FRESH,Leaf.Delay 2 Leaf.RouteWalk exposed 0.9,Leaf.Delay 9 Leaf.PrizeTest mark,Leaf.Delay 10 Leaf.RouteWalk stop"
+		CMDS="$CMDS,Leaf.Delay 11.5 HighResShot 1,Leaf.Delay 12 Leaf.HudIcons 0,Leaf.Delay 12.6 HighResShot 1,Leaf.Delay 13.2 Leaf.HudIcons 1"
+		CMDS="$CMDS,Leaf.Delay 14 Leaf.FaceWind exposed,Leaf.Delay 15 Leaf.PrizeTest give 0.9,Leaf.Delay 17 Leaf.Gust 1,Leaf.Delay 18.5 HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay 30 Leaf.FaceWind exposed,Leaf.Delay 31 Leaf.PrizeTest give 0.9,Leaf.Delay 32 Leaf.Gust 1,Leaf.Delay 33.5 HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay 45 Leaf.FaceWind sheltered,Leaf.Delay 46 Leaf.PrizeTest give 0.9,Leaf.Delay 46.3 Leaf.Tune day RideReach 0,Leaf.Delay 47 HighResShot 1,Leaf.Delay 47.3 Leaf.Tune day RideReach 60"
+		CMDS="$CMDS,Leaf.Delay 48 Leaf.Gust 1,Leaf.Delay 49.5 HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay 60 Leaf.WindSpot ${AMBERDEG:-100},Leaf.Delay 61 Leaf.PrizeTest give 0.9,Leaf.Delay 62 Leaf.Gust 1,Leaf.Delay 63.5 HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay 75 Leaf.FaceWind exposed,Leaf.Delay 76 Leaf.PrizeTest give 0.4,Leaf.Delay 76.8 HighResShot 1,Leaf.Delay 77 Leaf.Gust 1,Leaf.Delay 78.5 HighResShot 1"
+		CMDS="$CMDS,Leaf.Delay 85 Leaf.FaceWind exposed,Leaf.Delay 86 Leaf.PrizeTest give 0.9,Leaf.Delay 87 Leaf.Hold follow 3,Leaf.Delay 88.2 HighResShot 1"
+		T=96 ;;
+	promptknot)
+		SHOTS=(knot-grip)
+		CMDS="$CALM,$FRESH,Leaf.Delay 3 Leaf.GoKnot windward,Leaf.Delay 4 Leaf.GoKnot last 100,Leaf.Delay 5 Leaf.PrizeTest give 0.9,Leaf.Delay 6 Leaf.Gust 1,Leaf.Delay 7.5 HighResShot 1"
+		T=20 ;;
 	megajam)
 		SLOT=W1Megajam
 		mkdir -p "$ROOT/Saved/SaveGames"
@@ -49,10 +74,22 @@ case "$CASE" in
 esac
 [ -n "${PRE:-}" ] && CMDS="$PRE,$CMDS"
 LOG=W1Test-$LABEL.log
+SHOTDIR=$ROOT/Saved/Screenshots/WindowsEditor
+MARK=$ROOT/Saved/RefShots/.w1-marker
+mkdir -p "$ROOT/Saved/RefShots" "$SHOTDIR" && touch "$MARK"
 (MSYS_NO_PATHCONV=1 "$HERE/Scripts/unreal-lock.sh" "${HOLDER:-w1-$CASE}" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
 	"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=$SLOT -unattended" >/dev/null 2>&1)
 F=$ROOT/Saved/Logs/$LOG
 echo "log: $F"
 grep -a -E "Fatal|Assertion failed|Unhandled Exception" "$F" | head -5
-grep -a "LogLeafline" "$F" | grep -a -E "PrizeTest|prize|Prize|Line [0-9]+ laid|capped|blown off|knocked off|rode out the gust|grips|lets go|home with|riding trail|ride over|Route risk line|RouteWalk|Leaf.GoKnot|Bird: (dive|.*target|.*grip)|HUD on: (cut-label|prompt|prize)|Colony loaded|Migrated|AutoPlay|all workers home|recruit\) from leaf|Error|Warning" \
+grep -a "LogLeafline" "$F" | grep -a -E "PrizeTest|prize|Prize|Line [0-9]+ laid|capped|blown off|knocked off|rode out the gust|grips|lets go|home with|riding trail|ride over|Route risk line|RouteWalk|Leaf.GoKnot|Bird: (dive|.*target|.*grip)|HUD on: (cut-label|prompt|prize|grip-prize|tint)|Grip prompt|Queue: (grip-prize|knot)|Knot hint|FaceWind|WindSpot|Colony loaded|Migrated|AutoPlay|all workers home|recruit\) from leaf|Error|Warning" \
 	| sed 's/^.*LogLeafline: //' | cut -c1-260
+if [ -n "${SHOTS+x}" ]; then
+	n=0
+	for f in $(find "$SHOTDIR" -maxdepth 1 \( -name 'HighresScreenshot*.png' -o -name 'ScreenShot*.png' \) -newer "$MARK" | sort); do
+		name=${SHOTS[$n]:-extra$n}
+		n=$((n + 1))
+		cp "$f" "$ROOT/Saved/RefShots/w1p-$LABEL-$n-$name.png"; echo "$ROOT/Saved/RefShots/w1p-$LABEL-$n-$name.png"
+	done
+	echo "$n shots (expected ${#SHOTS[@]})"
+fi

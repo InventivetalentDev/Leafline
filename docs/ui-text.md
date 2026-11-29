@@ -149,7 +149,7 @@ On by default since 27 Nov (`Leaf.Tune cut bRouteRisk 0` brings back the three l
 |---|---|---|
 | "Safe in any gust" | green | Ratio under 1 on fully exposed bark (unchanged). **Approved** (owner, 27 Nov). |
 | "Too big for a gust" | red | Ratio 1 or more. While the arc is up, every stretch of the scout's own trail where the estimate (the worst bark facing over the day's wind band, 3 cm round where a follower walks) is at or over the limit shows in the wind map's exposed red. No place in the text: the best place rule named the place of the first wind loss on 54 lines in 100 (`docs/tech.md`, R1), so the overseer dropped it. **Approved** (overseer, closing R1, 28 Nov). |
-| (new proposal, the overseer's) a hint, top centre, the first two times a red cut shows a tint (counted per save; `Leaf.Tune cut bRouteTintHint 0` turns it off) | "The red stretches of your trail are where a gust would take it." | the usual hint style, 7 s | **Approved** (the overseer's wording, on); the owner judges it by playing. Ties the red ribbon to the label. The owner judges it by playing. Shot: `Saved/RefShots/r1b-hint-1.png` in R1b's worktree. |
+| (new proposal, the overseer's) a hint, top centre, the first two times a red cut shows a tint (counted per save; `Leaf.Tune cut bRouteTintHint 0` turns it off) | "The red stretches of your trail are where you'll need to grip." (until 29 Nov: "...where a gust would take it.") | the usual hint style, 7 s | **Approved** (the overseer's wording, on); the owner judges it by playing. Ties the red ribbon to the label. Reworded for W1 (overseer, 29 Nov; the owner may change it): with a prize, the red stretches are where the carrier grips. Plain text, not under any switch. Shot: `Saved/RefShots/r1b-hint-1.png` in R1b's worktree (old wording). |
 
 **The safe mark (O5, Game Off, 28 Nov; `Leaf.Tune cut bCutSafeMark 0` turns it off).** The cut arc shows the limit from the cut's first frame: a white bar across the arc at the size where the piece stops being safe in any gust, the arc's track green before it and red beyond it. While the piece is under the mark the label reads:
 
@@ -171,7 +171,8 @@ Past the mark the piece is a prize: worth `PrizeMultiplier` (2) times its value 
 |---|---|---|---|
 | Under the arc, past the mark | "Too big for a gust. Carry it home yourself: worth double." | red | Replaces "Too big for a gust" (O5's mark and R1's label stay as they were under the mark). With `PrizeMultiplier` other than 2 it reads "worth ×1.5". With amber on (parked), an amber label keeps its own words. |
 | Carry read-out (both the text and the icon HUD) | the weight, the leaf's own multiplier as before, then "×2" in the prize's pale cream; a pale rim round the size bar (and round the leaf icon) | cream | While carrying a prize. The piece itself has the same pale rim in the world. |
-| Prompt, carrying a prize | "{Send} Send home: a gust may take it" (with "{Drop}: drop your piece for the bird" after it while the bird is out) | | Replaces "{Send}: send it home, or carry it to the nest yourself" for a prize only. The overseer's words were "Send home: a gust may take it"; the key glyph goes before them. |
+| Prompt, carrying a prize | "{Send}: send home (a gust may take it)   {Follow}: ride the trail yourself" while a trail toward the nest is in reach to ride; "{Send}: send home (a gust may take it)" without one (and while riding). "{Drop}: drop your piece for the bird" goes after either while the bird is out. | | **Approved** (overseer, 29 Nov; `Leaf.Tune cut bPrizeCarryPrompts 0` brings back W1's "{Send} Send home: a gust may take it"). Replaces "{Send}: send it home, or carry it to the nest yourself" for a prize only; a piece under the mark keeps that prompt exactly. Tells the player the laden ride goes home. No ride part at the nest itself (no ride home starts there). |
+| Hint (top centre, the hint queue's first danger line), a prize carrier in a gust | "Grip! {Grip}" (Space on keyboard, A on a pad) | danger red, hero size, opaque panel | **Approved** (overseer, 29 Nov; `bPrizeCarryPrompts`). While a gust warning or the gust is on and the player's own prize carrier walks or rides on red bark (exposure in the HUD's exposed band, 0.6 and up; not in a knot). Every gust, not once per save or day; gone while the ant grips and back if it lets go too soon. The prompt line's gust prompt shows below it as before. A piece under the mark never gets it. |
 | Delivery pop at the nest | "+12.4 A prize piece, home!" | delivery | A prize reaching the nest (sent home or carried). |
 | If lost | the existing fall message | | Unchanged. |
 | Recap row | "Prize pieces home: N of M" | detail | On a day a scout cut at least one prize. |
@@ -179,7 +180,9 @@ Past the mark the piece is a prize: worth `PrizeMultiplier` (2) times its value 
 
 The leaf read-out (the patch) counts and values pieces of the recruits' size: the cut's size or the mark, whichever is smaller.
 
-Not changed: R1's tint hint ("The red stretches of your trail are where a gust would take it."). With W1 the red stretches are also where the carrier will need to grip; a rewording is the owner's call.
+R1's tint hint now reads "The red stretches of your trail are where you'll need to grip." (overseer, 29 Nov; it was "...where a gust would take it."). The owner may change it after playing.
+
+Unchanged for a prize carrier who does not grip in time: the screen-edge wind warning (P3) and the prompt line's "Gust coming: hold {Grip} to grip, or move to the sheltered side" / "Gust! Hold {Grip} to grip", then "Blown off! The piece is lost".
 
 ### Leaf read-out, above the prompt (`DrawPatchPreview`)
 
@@ -210,6 +213,7 @@ Not changed: R1's tint hint ("The red stretches of your trail are where a gust w
 | "Walking home empty-handed.   {Cycle}: switch ant" | "Walking home empty-handed.   {Cycle}: shift to another ant" | **Approved** (the owner's word "shift", 28 Nov). O4, 28 Nov: the owner's word for it is "shift"; one verb for Tab everywhere. |
 | "Gripping. Release {Grip} when the gust passes" | keep | |
 | "{Send}: send it home, or carry it to the nest yourself" (carrying a prize, W1) | "{Send} Send home: a gust may take it" | **Approved** (overseer, 28 Nov); the owner judges it by playing. Only for a piece over the mark. |
+| "{Send} Send home: a gust may take it" (carrying a prize, W1 follow-up, `bPrizeCarryPrompts`) | "{Send}: send home (a gust may take it)   {Follow}: ride the trail yourself" with a trail toward the nest in reach; "{Send}: send home (a gust may take it)" without | **Approved** (overseer, 29 Nov); the owner may change it. Says that the laden ride goes home. |
 | "Gust! You are sheltered here" (also shown while the gust is still coming) | "Gust coming: you're sheltered here" before the gust, "Gust! You're sheltered here" during it | It said "Gust!" before the gust arrived (seen in the 720p shots). The contraction matches the wind panel. |
 | "Gust coming: hold {Grip} to grip, or get to the side away from the wind arrow" | "Gust coming: hold {Grip} to grip, or move to the sheltered side" | Shorter. Uses the wind panel's word instead of describing the arrow. |
 | "Gust! Hold {Grip} to grip" | keep | |
