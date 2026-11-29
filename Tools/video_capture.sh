@@ -41,10 +41,22 @@ ROOT=$(cygpath -m "${ROOT:-$HERE}")
 ROOT_WIN=$(cygpath -w "$ROOT")
 OUT=$ROOT/Saved/VideoCap/shots
 FRAMEDIR=$ROOT/Saved/Screenshots/WindowsEditor
+LOGDIR=$ROOT/Saved/Logs
 SAVE=$ROOT/Saved/SaveGames/Leafline.sav
+# GAME_DIR=<packaged build folder> (Game Off, 29 Nov): run that package's AntTreeGame.exe instead of the editor binaries.
+# A package keeps its Saved folder beside the exe, so frames, logs and the save check are read there. Film from a copy of
+# the package, never the folder the owner plays from: the copy has its own Saved folder, and Windows can route its exe to
+# the cable without touching the owner's game.
+if [[ -n "${GAME_DIR:-}" ]]; then
+	GAME_DIR=$(cygpath -m "$GAME_DIR"); GAME_WIN=$(cygpath -w "$GAME_DIR")
+	[[ -e "$GAME_DIR/AntTreeGame.exe" ]] || { echo "no AntTreeGame.exe in GAME_DIR=$GAME_DIR" >&2; exit 2; }
+	FRAMEDIR=$GAME_DIR/AntTreeGame/Saved/Screenshots/Windows
+	LOGDIR=$GAME_DIR/AntTreeGame/Saved/Logs
+	SAVE=$GAME_DIR/AntTreeGame/Saved/SaveGames/Leafline.sav
+fi
 # The HUD's font, for ffmpeg's drawtext: inside a filter the drive's colon is escaped.
 FONT='C\:/Program Files/Epic Games/UE_5.8/Engine/Content/Slate/Fonts/Roboto-Medium.ttf'
-SHOTS="spire ant tree climb climb2 cut wind colony ride harvest recap recap2 bird move end"
+SHOTS="spire ant tree climb climb2 cut wind colony ride harvest recap recap2 bird puff move end"
 SHOTS_ALL=${SHOTS_ALL:-"spire ant tree climb cut wind recap end"}   # what `all` films (owner, 14 Nov: ride, harvest,
                                                                     # move and bird left out)
 
@@ -119,6 +131,13 @@ shot_def() {
 		bird) # 9 (only if the bird ships): a laden ant on exposed bark, the bird sent at once, the camera toward it
 			POOL=2; STEPS=("1.5|Leaf.FaceWind exposed" "1.6|Leaf.Carry 0.8" "1.7|Leaf.Tune cam SurfaceFollow 0" "3|Leaf.BirdNow"
 				"3.3|Leaf.BirdInfo aim"); DUMP_AT=3; DUMP_LEN=8 ;;
+		puff) # Game Off (29 Nov): a puffball burst in slow motion as the bird dives, and the bird breaks off. Day 3 (a
+			# bird day), the Puffballs level bought, the ant beside puffball 0, the camera held near the puffball
+			# (PUFF_LOOK), the dive called, slow motion, the burst PUFF_BURST s after the call (the pass comes ~2.5 s in).
+			DAY=3; CALM=1; PRE="Leaf.Tune bird bPuffball True,Leaf.Puffballs 1"
+			local pb=${PUFF_BURST:-1.2} pn=${PUFF_N:-0}
+			STEPS=("2|Leaf.PuffballGo $pn ${PUFF_CM:-50}" "2.2|Leaf.Carry ${PUFF_PIECE:-0.6}" "2.5|Leaf.PuffballLook $pn ${PUFF_LOOK:-near 300}" "4|Leaf.BirdNow"
+				"$(calc "4+$pb-0.4")|Leaf.Slomo ${PUFF_SLOMO:-0.4}" "$(calc "4+$pb")|Leaf.PuffballBurst $pn"); DUMP_AT=${PUFF_AT:-4.5}; DUMP_LEN=${PUFF_LEN:-4} ;;
 		move) # 11, HUD: two moves; the second card is the tall spire's
 			HUD=1; STEPS=("2|Leaf.Move" "7|Leaf.Move"); DUMP_AT=8; DUMP_LEN=5 ;;
 		end) # 12: evening on the spire, a random limb (each run differs), half speed, slow orbit
@@ -201,8 +220,12 @@ run_game() {
 		printf '@echo off\r\nrem Written by Tools/video_capture.sh for shot %s.\r\n' "$shot"
 		(( dump == 2 )) && printf 'start "" /b ffmpeg -hide_banner -loglevel error -y -f dshow -audio_buffer_size 20 -i audio="CABLE Output (VB-Audio Virtual Cable)" -t %s -ac 2 -ar 48000 "%s"\r\n' \
 			"$(calc "$END+50" 0)" "$rec"
-		printf '"C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Binaries\\Win64\\UnrealEditor.exe" "%s\\AntTreeGame.uproject" %s -ExecCmds="%s"\r\n' \
-			"$ROOT_WIN" "$flags" "$cmds"
+		if [[ -n "${GAME_DIR:-}" ]]; then
+			printf '"%s\\AntTreeGame.exe" %s -ExecCmds="%s"\r\n' "$GAME_WIN" "${flags#-game }" "$cmds"
+		else
+			printf '"C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Binaries\\Win64\\UnrealEditor.exe" "%s\\AntTreeGame.uproject" %s -ExecCmds="%s"\r\n' \
+				"$ROOT_WIN" "$flags" "$cmds"
+		fi
 		(( dump == 2 )) && printf ':wait\r\ntasklist /fi "imagename eq ffmpeg.exe" | find /i "ffmpeg.exe" >nul && (ping -n 2 127.0.0.1 >nul & goto wait)\r\n'
 		true
 	} > "$bat"
@@ -279,7 +302,7 @@ sound_pass() {
 	local sched="" s
 	for s in "${STEPS[@]}"; do sched+="${s%%|*}|${s#*|}"$'\n'; done
 	sched+="$MARK_AT|Leaf.Sound ui_confirm 8"
-	py -3 - "$ROOT/Saved/Logs/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" "$sched" <<'PY'
+	py -3 - "$LOGDIR/VideoSound-$shot.log" "$DUMP_AT" "$MARK_AT" "$sched" <<'PY'
 import re, sys
 from datetime import datetime
 path, t0, t1 = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
@@ -318,7 +341,7 @@ capture() {
 	if (( old > 0 )); then echo "Removing $old leftover MovieFrame PNGs from an earlier dump."; find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' -delete; fi
 	echo "Filming $name: $DUMP_LEN s from game time $DUMP_AT ($FRAMES frames, about $((FRAMES * 10 / 45 / 60 + 1)) min of dumping after startup)."
 	run_game "$shot" "VideoCapture-$shot.log" 1
-	local log=$ROOT/Saved/Logs/VideoCapture-$shot.log
+	local log=$LOGDIR/VideoCapture-$shot.log
 	mapfile -t frames < <(find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' | sort)
 	if (( ${#frames[@]} < FRAMES )); then
 		echo "STOP: only ${#frames[@]} of $FRAMES frames were written. Lock output: Saved/VideoCap/run_$shot.lock.log; game log: $log" >&2
@@ -362,7 +385,7 @@ case ${1:-} in
 	--probe)
 		shot_def "${2:?shot}"
 		run_game "$2" "VideoProbe-$2.log" 0
-		events "$ROOT/Saved/Logs/VideoProbe-$2.log" | grep -v -E 'TreeSkeleton|TreeField|TreeMesh|TreeSkirts|LeafSet|Grove|Skin:' ;;
+		events "$LOGDIR/VideoProbe-$2.log" | grep -v -E 'TreeSkeleton|TreeField|TreeMesh|TreeSkirts|LeafSet|Grove|Skin:' ;;
 	--stills) # --stills <shot> "<t1 t2 ...>" [label]: one frame at each game time, as one labelled sheet (fast: no
 		# continuous dump), to find a shot's framing and timing before filming it
 		shot_def "${2:?shot}"; STILLS=$(for t in ${3:?times}; do echo "$t"; done | sort -n | tr '\n' ' ')
@@ -382,7 +405,7 @@ case ${1:-} in
 		cols=4; rows=$(( (${#frames[@]} + cols - 1) / cols ))
 		ffmpeg -hide_banner -loglevel error -y -i "$tmp/%03d.png" -vf "tile=${cols}x${rows}" -frames:v 1 "$sdir/$2-${4:-stills}.jpg"
 		rm -rf "$tmp"; find "$FRAMEDIR" -maxdepth 1 -name 'MovieFrame*.png' -delete
-		events "$ROOT/Saved/Logs/VideoStills-$2.log" > "$sdir/$2-${4:-stills}.log"
+		events "$LOGDIR/VideoStills-$2.log" > "$sdir/$2-${4:-stills}.log"
 		echo "Stills: Saved/VideoCap/stills/$2-${4:-stills}.jpg (${#frames[@]} frames), events in the .log beside it" ;;
 	--sound) # add sound to an existing take: --sound <shot> <take name, e.g. cut-take4>
 		shot_def "${2:?shot}"; [[ -e "$OUT/${3:?take name}.mp4" ]] || { echo "no $OUT/$3.mp4" >&2; exit 2; }

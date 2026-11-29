@@ -19,21 +19,23 @@
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")   # this tree (plans and tools), as C:/... or D:/...
 ROOT=$(cygpath -m "${ROOT:-$HERE}")                     # the packaged build and the output
-EXE=$(cygpath -w "$ROOT/Build/Windows/AntTreeGame.exe")
-SAVED=$ROOT/Build/Windows/AntTreeGame/Saved
+PKG=$(cygpath -m "${PKG:-$ROOT/Build/Windows}")         # PKG=<folder>: another copy of the package (29 Nov)
+EXE=$(cygpath -w "$PKG/AntTreeGame.exe")
+SAVED=$PKG/AntTreeGame/Saved
 SHOTDIR=$SAVED/Screenshots
 LOG=$SAVED/Logs/ItchShots.log
 LABEL=${1:-$(date +%Y%m%d-%H%M)}
 OUT=$ROOT/Saved/ItchShots/$LABEL                  # beside the build it shows
 PLAN=${PLAN:-$HERE/Tools/itch_plans/main.txt}
 
-[ -e "$ROOT/Build/Windows/AntTreeGame.exe" ] || { echo "no packaged build in $ROOT/Build/Windows" >&2; exit 2; }
+[ -e "$PKG/AntTreeGame.exe" ] || { echo "no packaged build in $PKG" >&2; exit 2; }
 command -v tasklist.exe >/dev/null || { echo "tasklist.exe not reachable from this shell" >&2; exit 2; }
 mkdir -p "$OUT" "$SHOTDIR"
 
 # Never run while someone plays the packaged (or any) AntTreeGame.exe.
 wait_free() {
 	local said=0
+	[ -n "${PKG_OWN:-}" ] && return 0   # PKG_OWN=1: the package is an agent's own copy, which shares no Saved folder with the owner
 	while tasklist.exe 2>/dev/null | grep -qi 'AntTreeGame.exe'; do
 		[ $said = 0 ] && echo "AntTreeGame.exe is running (the owner playing?): waiting..." && said=1
 		sleep 15

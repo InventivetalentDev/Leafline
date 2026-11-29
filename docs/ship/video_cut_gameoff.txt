@@ -1,0 +1,18 @@
+# The Game Off video's cut list (29 Nov), read by Tools/video_edit.py --cut (docs/ship/video.md, "Game Off reshoot").
+# The MegaJam cut (docs/ship/video_cut.txt, draft 13), every take filmed again from the packaged build of 29 Nov 16:58
+# (Build/Windows-1658, main 9b630e8), copied to the video worktree's Build/Pkg and run with GAME_DIR. Same clips, in/out
+# points, captions and music; the colony take's window moved (COLONY_AT=19.3: the recruits come down earlier now) and the
+# recap's (RECAP_AT=9.8), so the in/out points within the takes stay the MegaJam ones.
+
+spire-g1       7.6  12.4   | @title LEAFLINE
+ant-g1         1.0   4.0   |
+climb-g1       0.5   6.5   | Climb anywhere.
+cut-g1         0.8   5.7   | Choose your cut.
+wind-g1        1.8   5.0   | Bigger cuts catch the wind.
+wind-g1        5.0   8.8   | Grip through the gust.
+cut-g1         5.7   7.4   | Send it home.
+cut-nest-g1      9.0  10.8   | Next worker.
+colony-g1      0.3   4.6   | Your colony follows your trail.
+recap2-g1      0.3   3.55  zoom=1.45 cx=0.5 cy=0.25 box=1 | A day's haul.
+recap2-g1      3.62  7.6   zoom=1.45 cx=0.5 cy=0.25 box=1 | Buy Brood: more recruits.
+end-g2         0.5   6.0   | @end LEAFLINE / Direct the colony. Choose every cut.
