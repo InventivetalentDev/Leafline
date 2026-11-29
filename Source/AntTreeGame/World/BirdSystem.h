@@ -223,7 +223,7 @@ struct FBirdTuning
 	 *  them). Leaf.Tune bird bPuffballOutOnBranch: the spot lies on the branch top from PuffballOutBeyondSkirt past the end
 	 *  of the junction's skirt (the fillet zone, FilletOuter round FilletCenter; where there is none, past the parent's
 	 *  wood) to PuffballOutReach out along the branch, in place of PuffballBaseReach from the base. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballOutOnBranch = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") bool bPuffballOutOnBranch = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffballOutBeyondSkirt = 150.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PuffSeen") float PuffballOutReach = 800.f;
 	/** Leaf.Tune bird bPuffballSunSide: on the sunward flank of the branch top (tilted PuffSunTilt degrees toward the noon
