@@ -92,7 +92,7 @@ Tools/auto20_seeds.sh compare <labelA> <labelB>        # B minus A, seed by seed
 
 ## md_to_itch_html.py
 
-`py -3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. Regenerate the `.html` after editing the `.md`.
+`py -3 Tools/md_to_itch_html.py docs/ship/itch-megajam.md > docs/ship/itch-megajam.html` turns an itch page draft into basic HTML for the itch.io description editor, which takes simple HTML but no Markdown: headings, paragraphs, bold, links, lists and inline code. The header lines before the first `---` (title, tags, download, video) and HTML comments are left out, since they go into itch's own fields; tables become bullet lists. A second `---` line ends the page text: notes after it (the Game Off page's screenshot list and update draft) are left out too. Regenerate the `.html` after editing the `.md`.
 
 ## econ_sim.py
 
@@ -268,6 +268,10 @@ Writes `Content/Leafline/UIRaw/buildinfo.txt` (short commit, `+dirty` if tracked
 `Tools/knot_plans/` (knot dents check, 29 Nov) holds `floorfar_shots.sh` plans on tree 1 of base seed 1112 (day 2, calm wind, no bird; `setup.inc` is the shared start, pasted into each plan): `look_noon.txt` (the ant sitting in knots 1, 2, 3, 14 and 19 at noon, dents off then on: play camera, `Leaf.KnotView` from 2 m and from 64 cm), `look_grazing.txt` (knots 14 in sun and 2 in shade from 12 degrees below and above along the trunk, very low and side on), `bark_pair.txt` (dents off, the same trunk spots: run once per material to compare the bark) and `shadow_diag.txt` (knot 14 in sun with dents on, through the shadow paths: ray-traced shadows, virtual shadow maps off, short-range AO, contact shadows; turning ray-traced shadows on stalls the game about 8 s, so two shots can land in one frame and the names after them shift: check the log's `HighresScreenshot` numbers). Run with `SHOTCMD="HighResShot 1920x1080" Tools/floorfar_shots.sh <label> Tools/knot_plans/<plan>`.
 
 `Tools/floorfar_shots.sh` takes `SHOTCMD` (default `HighResShot 1`) for each `SHOT` line: the game's window ignores `-ResX` passed in the extra arguments (RunGame.bat splits it at `=`), so `SHOTCMD="HighResShot 1920x1080"` fixes the size.
+
+## f7_prompt_shots.sh (F7: one prompt size)
+
+`Tools/f7_prompt_shots.sh <1080|1440|2000> [label]` (29 Nov) runs one standalone game from this tree's editor binaries in the save slot `F7Test` (a fresh colony, day 1 on the trunk, calm, no bird, keyboard icons, two test lines; through the lock, `LOCKDIR` / `LOCKSLOTS` for a named slot) and shoots each bottom prompt forced with `Leaf.PromptShot` (cut, gust grip, ride, fire on the usual line; shift and ride as the large prompt; the urgent "Grip!"), first with `bPromptSizeMatch` off, then on, at 1920x1080, 2560x1440 or 2000x1125 (`HighResShot WxH`; the offscreen window itself stays small). Prints the `PromptShot sizes at ...` lines. Output `Saved/Logs/F7Test-<label>.log`, shots `Saved/RefShots/f7/f7-<label>-<off|on>-<prompt>.png`.
 
 ## f6_knot_sight_test.sh (F6: meet a knot before being told to use one)
 

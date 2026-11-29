@@ -45,7 +45,7 @@ The MegaJam theme as announced by Unreal Engine on X (full post, supplied by the
 ## Strategy
 
 - One game, two milestones. The MegaJam build is a vertical slice. The same build goes to Game Off on Sunday, and the Game Off page keeps receiving updates until 1 Dec.
-- **Two itch pages**: one frozen for the MegaJam, one for Game Off.
+- **Two itch pages**: one for the MegaJam, one for Game Off. The MegaJam build and submission are frozen; its page text may carry a link to the current version (owner, 29 Nov).
 - The repo is **private until the owner says otherwise**. Game Off needs it public, so it is switched once the owner confirms.
 - The owner is not chasing specific prizes. A short dev log is kept anyway.
 

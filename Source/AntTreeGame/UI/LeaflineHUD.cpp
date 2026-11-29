@@ -305,6 +305,29 @@ namespace
 	FString GPromptThisFrame, GPromptLastFrame;
 	/** U1 round 2: panel icons are never drawn under 24 screen px (FDayTuning::bLeanPanels). */
 	float PanelIconSize(float DesignPx, float Scale, bool bFloor) { return bFloor ? FMath::Max(DesignPx * Scale, 24.f) : DesignPx * Scale; }
+
+	/** F7 (FDayTuning::bPromptSizeMatch): the bottom prompts' text scale. Off: OldHeight (the hero size for the large
+	 *  prompts, the panel line size for the rest); on: PromptHeight for all, urgent ones UrgentPromptScale times that. */
+	float PromptTextScale(const ADayDirector* D, float OldHeight, float Scale, bool bUrgent = false)
+	{
+		if (!D || !D->Tuning.bPromptSizeMatch) return ScaleForHeight(OldHeight * Scale);
+		return ScaleForHeight(D->Tuning.PromptHeight * (bUrgent ? D->Tuning.UrgentPromptScale : 1.f) * Scale);
+	}
+
+	/** F7 shots (Leaf.PromptShot): 0 off, 1 the usual prompt line, 2 the large prompt, 3 the urgent "Grip!" hint, with this
+	 *  text in place of the real one; the size and place come from the same draw calls as the real prompts. */
+	int32 GPromptShotKind = 0;
+	FString GPromptShotText;
+	FAutoConsoleCommand CmdPromptShot(
+		TEXT("Leaf.PromptShot"),
+		TEXT("Leaf.PromptShot <off|line|big|grip> [text]: for screenshots, draw this text as the usual prompt line, the large prompt or the urgent Grip! hint (tokens like {Cycle} allowed; off: the real prompts)."),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+		{
+			const FString K = Args.Num() > 0 ? Args[0] : TEXT("off");
+			GPromptShotKind = K == TEXT("line") ? 1 : K == TEXT("big") ? 2 : K == TEXT("grip") ? 3 : 0;
+			GPromptShotText = FString::Join(TArray<FString>(Args.GetData() + FMath::Min(1, Args.Num()), FMath::Max(Args.Num() - 1, 0)), TEXT(" "));
+			UE_LOG(LogLeafline, Log, TEXT("Leaf.PromptShot %s: %s"), *K, *GPromptShotText);
+		}));
 }
 
 void ALeaflineHUD::DrawHUD()
@@ -860,6 +883,12 @@ bool ALeaflineHUD::DrawPrizeGripHint(const AAntPawn* Ant, const ADayDirector* D,
 		GGripCheckLogged = false;
 	}
 	GGripGustOn = bGust;
+	if (GPromptShotKind == 3)
+	{
+		LeafHudLog::Note(TEXT("grip-prize"), GPromptShotText);
+		DrawTextPanel(GPromptShotText, Canvas->ClipX * 0.5f, 160.f * Scale, Style.CutDanger, PromptTextScale(D, Style.HeroHeight, Scale, true), Scale, 1.f, 700.f);
+		return true;
+	}
 	if (!bGust || !Ant || !D || !D->CleanCut.bPrizeCarryPrompts || D->GetPhase() != EDayPhase::Shift) return false;
 	const UAntMovementComponent* M = Ant->GetAntMovement();
 	const EAntState S = M ? M->GetState() : EAntState::Falling;
@@ -889,7 +918,7 @@ bool ALeaflineHUD::DrawPrizeGripHint(const AAntPawn* Ant, const ADayDirector* D,
 	const FString Text = TEXT("Grip! {Grip}");
 	LeafHudLog::Note(TEXT("grip-prize"), Text);
 	// Loud: hero size in the cut arc's danger red, the panel fully opaque.
-	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, Style.CutDanger, ScaleForHeight(Style.HeroHeight * Scale), Scale, 1.f, 700.f);
+	DrawTextPanel(Text, Canvas->ClipX * 0.5f, 160.f * Scale, Style.CutDanger, PromptTextScale(D, Style.HeroHeight, Scale, true), Scale, 1.f, 700.f);
 	return true;
 }
 
@@ -2365,7 +2394,7 @@ void ALeaflineHUD::DrawHarvest(const ADayDirector* D, const ALineSystem* Lines, 
 		// A label that names a trail by its colour gets the trail's swatch before it.
 		if (LabelLine > 0 && Lines) Swatch = Lines->GetLineColor(LabelLine, 0.f);
 	}
-	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 900.f, Swatch);
+	if (!D->IsSkippingHarvest()) DrawTextPanel(Help, CX, Canvas->ClipY - 190.f * Scale, TextColor, PromptTextScale(D, Style.SecondaryHeight, Scale), Scale, 1.f, 900.f, Swatch);
 }
 
 namespace
@@ -2562,17 +2591,46 @@ void ALeaflineHUD::DrawPrompt(const AAntPawn* Ant, const ADayDirector* D, float 
 			: Fell == 1 ? FString(TEXT("The day is over. Everyone is home: 1 worker was blown off and walked back empty-handed"))
 			: FString::Printf(TEXT("The day is over. Everyone is home: %d workers were blown off and walked back empty-handed"), Fell);
 	}
+	if (GPromptShotKind != 0)
+	{
+		// The measured sizes, once per kind, canvas size and switch (F7's report): rasterised font px, the text row's height,
+		// the key icon's height, beside the day title and a panel line.
+		static FString LastSizes;
+		UFont* SF = GEngine->GetMediumFont();
+		const float PS = GPromptShotKind == 3 ? PromptTextScale(D, Style.HeroHeight, Scale, true)
+			: PromptTextScale(D, GPromptShotKind == 2 ? Style.HeroHeight : Style.SecondaryHeight, Scale);
+		const FString Sizes = FString::Printf(TEXT("PromptShot sizes at %.0fx%.0f (scale %.4f, bPromptSizeMatch %d, %s): prompt font %.0f px, row %.1f px, icon %.1f px; day title font %.0f px, row %.1f px; panel line font %.0f px, row %.1f px; prompt/title %.2f, prompt/line %.2f"),
+			Canvas->ClipX, Canvas->ClipY, Scale, D && D->Tuning.bPromptSizeMatch ? 1 : 0, GPromptShotKind == 1 ? TEXT("line") : GPromptShotKind == 2 ? TEXT("big") : TEXT("grip"),
+			CrispFont(SF, PS).Size, MeasureCrisp(TEXT("Ag"), SF, PS).Y, 1.4f * MeasureCrisp(TEXT("Ag"), SF, PS).Y,
+			CrispFont(SF, PrimaryText(Scale)).Size, MeasureCrisp(TEXT("Ag"), SF, PrimaryText(Scale)).Y,
+			CrispFont(SF, SecondaryText(Scale)).Size, MeasureCrisp(TEXT("Ag"), SF, SecondaryText(Scale)).Y,
+			MeasureCrisp(TEXT("Ag"), SF, PS).Y / FMath::Max(1.f, float(MeasureCrisp(TEXT("Ag"), SF, PrimaryText(Scale)).Y)),
+			MeasureCrisp(TEXT("Ag"), SF, PS).Y / FMath::Max(1.f, float(MeasureCrisp(TEXT("Ag"), SF, SecondaryText(Scale)).Y)));
+		if (Sizes != LastSizes)
+		{
+			LastSizes = Sizes;
+			UE_LOG(LogLeafline, Log, TEXT("%s"), *Sizes);
+		}
+		if (GPromptShotKind != 3)
+		{
+			Prompt = GPromptShotText;
+			bBigPrompt = GPromptShotKind == 2;
+			bBigPromptShift = false;
+		}
+	}
 	if (Prompt.IsEmpty()) return;
 	GPromptThisFrame = Prompt;
 	GShiftBigDrawn = bBigPrompt && bBigPromptShift;
 	LeafHudLog::Note(bBigPrompt ? (bBigPromptShift ? TEXT("big-shift") : TEXT("big-ride")) : TEXT("prompt"), Prompt);
 	if (bBigPrompt)
 	{
-		// Large and in the accent colour, a little higher so the bigger panel fits above the screen's edge.
-		DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 240.f * Scale, AccentColor, ScaleForHeight(Style.HeroHeight * Scale), Scale, 1.f, 1200.f);
+		// In the accent colour. Off (F7): large, a little higher so the bigger panel fits above the screen's edge; on: the
+		// usual line's size and place.
+		const bool bMatch = D && D->Tuning.bPromptSizeMatch;
+		DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - (bMatch ? 190.f : 240.f) * Scale, AccentColor, PromptTextScale(D, Style.HeroHeight, Scale), Scale, 1.f, 1200.f);
 		return;
 	}
-	DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 190.f * Scale, TextColor, SecondaryText(Scale), Scale, 1.f, 1200.f);
+	DrawTextPanel(Prompt, Canvas->ClipX * 0.5f, Canvas->ClipY - 190.f * Scale, TextColor, PromptTextScale(D, Style.SecondaryHeight, Scale), Scale, 1.f, 1200.f);
 }
 
 void ALeaflineHUD::DrawRecap(const ADayDirector* D, float Scale)
