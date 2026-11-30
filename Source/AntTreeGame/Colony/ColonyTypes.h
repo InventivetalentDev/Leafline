@@ -277,13 +277,19 @@ struct FDayTuning
 	/** F4 (owner's playtest, 29 Nov: "the short text we had before was fine ... we just can't put paragraphs of text in
 	 *  there"): with bLeanWindPanel on, the wind panel is one short state line per topic beside the lean panel's icons:
 	 *  "Wind: calm" over the gauge; "Sheltered" / "Partly exposed" / "Exposed" / "In a knot, safe"; on bird days
-	 *  "Bird: circling" / "Bird: diving!" / "Bird: away"; the flies' line (bPanelFlyLine). No urgent line, no reminder
-	 *  line. Both HUDs (Leaf.HudIcons). False: the lean panel (icons and the urgent line). Display only. */
+	 *  "Bird: circling" / "Bird: diving!" / "Bird: away"; the flies' line (bPanelFlyLine). No urgent line; the wind map's
+	 *  reminder only with bPanelMapHint. Both HUDs (Leaf.HudIcons). False: the lean panel (icons and the urgent line).
+	 *  Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPanelShortLines = true;
 	/** F4: with bPanelShortLines, one line while a swarm is out, naming its trail by colour: "Flies: pink trail" (two
 	 *  swarms: "Flies: pink, violet trails"), with the clinging icon and dimmed while a gust holds them down. False: no
 	 *  flies line in the panel. Display only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPanelFlyLine = true;
+	/** Owner, 30 Nov ("put the hold tab back"; the F4 cut removed it by mistake): with bPanelShortLines, a quiet last line
+	 *  "Hold {Cycle}: wind map" (the Tab / LB prompt icon, muted, the short lines' text size), as the panel before U1 had
+	 *  it: in play only, while the wind map is not held; the map's legend takes its place while it is. Below the wind,
+	 *  spot, bird and flies lines, which keep their places. False: no reminder line. Display only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Day") bool bPanelMapHint = true;
 	/** U1 (owner, 28 Nov: the nest is "kinda hard to find sometimes" on the way down): a nest icon at the screen edge
 	 *  toward the entrance, no distance, while the controlled ant carries a leaf piece or walks home after a fall, and is
 	 *  within NestPointerRange of the nest (straight line) or on the ground or a root. With the nest on screen the icon

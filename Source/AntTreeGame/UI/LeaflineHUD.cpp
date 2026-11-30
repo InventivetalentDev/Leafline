@@ -3765,7 +3765,8 @@ namespace
 void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind, float Scale, bool bIcons)
 {
 	// One short state line per topic, each with the lean panel's icon in the left column (icon HUD): the wind over the
-	// gauge, the ant's spot, the bird (bird days), the flies (while a swarm is out). No explanations: the hints say why.
+	// gauge, the ant's spot, the bird (bird days), the flies (while a swarm is out); last, the wind map's legend while it is
+	// held, otherwise its quiet reminder (bPanelMapHint). No explanations: the hints say why.
 	UFont* Font = GEngine->GetMediumFont();
 	const float TS = SecondaryText(Scale);
 	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
@@ -3871,7 +3872,10 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 	if (FlyRows.Num() > 1 && Width(SegsText()) > GW) BuildFly(1);
 	const FString FlyText = SegsText();
 
-	// Layout: the wind line, the gauge, then a row per line; the wind map's legend while Tab is held.
+	// Layout: the wind line, the gauge, then a row per line; the wind map's legend while Tab is held, otherwise (in play,
+	// bPanelMapHint) the quiet reminder in its place, below every other line.
+	const FString MapHint = TEXT("Hold {Cycle}: wind map");
+	const bool bMapHint = D->Tuning.bPanelMapHint && M && bShift && !bMap;
 	const float GY = Top + LineH + 6.f * Scale;
 	float Y = GY + GH + Style.Gap * Scale, Bottom = GY + GH;
 	float ExpY = Y, BirdY = Y, FlyY = Y;
@@ -3882,6 +3886,7 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 	if (bIcons && Bottom > GY + GH) Bottom = FMath::Max(Bottom, Bottom - 0.5f * LineH + 0.55f * IconSize);
 	const float MapY = Bottom + Style.Gap * Scale;
 	if (M && bShift && bMap) Bottom = MapY + 3.f * Style.Row * Scale + LineH;
+	else if (bMapHint) Bottom = MapY + MeasureText(MapHint, Font, TS).Y;
 	DrawPanel(GX - 42.f * Scale, Top, GW + 42.f * Scale, Bottom - Top, Scale);
 
 	// The wind line, its arrow (Codex's wind icon, streaks flowing along it) and the gauge.
@@ -4023,12 +4028,18 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 		DrawCrisp(Canvas, TEXT("Amber: partly exposed"), Style.Partly, GX, MapY + 2.f * Style.Row * Scale, Font, TS);
 		DrawCrisp(Canvas, TEXT("Red: exposed"), StaminaLockedColor, GX, MapY + 3.f * Style.Row * Scale, Font, TS);
 	}
+	else if (bMapHint)
+	{
+		// The reminder as the panel before U1 drew it: muted, the Tab / LB prompt icon in the words.
+		DrawTextAt(MapHint, GX, MapY, Style.Muted, TS, Font);
+	}
 
 	// Logged when the lines change (at most once a second); a line wider than the panel once each.
 	TArray<FString> Lines = { WindText };
 	if (!ExpText.IsEmpty()) Lines.Add(ExpText);
 	if (!BirdText.IsEmpty()) Lines.Add(BirdText + (bIcons && BirdUpDown != 0 ? (BirdUpDown > 0 ? TEXT(" (up)") : TEXT(" (down)")) : TEXT("")) + (bIcons && Band == 0 ? TEXT(" (ring)") : TEXT("")));
 	if (!FlyText.IsEmpty()) Lines.Add(FlyText + (bIcons && FlyUpDown != 0 ? (FlyUpDown > 0 ? TEXT(" (up)") : TEXT(" (down)")) : TEXT("")) + (bFliesDown ? TEXT(" (down in the gust)") : TEXT("")));
+	if (bMapHint) Lines.Add(MapHint);
 	const FString Joined = FString::Join(Lines, TEXT(" | "));
 	const double RealNow = FPlatformTime::Seconds();
 	if (Joined != GShortLinesLogged && RealNow - GShortLinesLoggedAt >= 1.0)
@@ -4065,6 +4076,12 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 			MaxW = FMath::Max(MaxW, W);
 			Report += FString::Printf(TEXT("%s\"%s\"%s %.0f"), Report.IsEmpty() ? TEXT("") : TEXT(", "), L.Text, L.bArrow ? TEXT(" + arrow") : TEXT(""), W);
 		}
+		if (D->Tuning.bPanelMapHint)
+		{
+			const float W = Width(MapHint);
+			MaxW = FMath::Max(MaxW, W);
+			Report += FString::Printf(TEXT(", \"%s\" %.0f"), *MapHint, W);
+		}
 		UE_LOG(LogLeafline, Log, TEXT("Wind panel: widest lines at %dx%d, text column %.0f px: %s; widest %.0f px (%s)"), FMath::RoundToInt(Canvas->ClipX),
 			GShortWidestAtY, GW, *Report, MaxW, MaxW <= GW ? TEXT("fits") : TEXT("TOO WIDE"));
 	}
@@ -4072,6 +4089,7 @@ void ALeaflineHUD::DrawWindShort(const ADayDirector* D, const AWindSystem* Wind,
 	CheckWidth(ExpText, 0.f);
 	CheckWidth(BirdText, bIcons && BirdUpDown != 0 ? 6.f * Scale + ArrowSize : 0.f);
 	CheckWidth(FlyText, bIcons && FlyUpDown != 0 ? 6.f * Scale + ArrowSize : 0.f);
+	if (bMapHint) CheckWidth(MapHint, 0.f);
 }
 
 void ALeaflineHUD::DrawCarryIcons(const AAntPawn* Ant, float Scale)
