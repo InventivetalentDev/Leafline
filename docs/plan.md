@@ -304,7 +304,8 @@ Agents in herdr tab `sat`; the main session merges, builds materials and imports
 - [x] No trademarks or logos anywhere except the Unreal Engine logo.
 - [x] **The owner submits to both jams in person by 23:00 CET at the latest** (the MegaJam's own deadline is Mon 16 Nov 02:59). Agents must not submit (MegaJam rules §17).
 - [x] Tag the commit `megajam-submission`. On 9a98dd5, the final package's commit.
-  - MegaJam: submitted by the owner on Sun 15 Nov, about 22:08. Game Off: still to submit (deadline Tue 1 Dec 22:37).
+  - MegaJam: submitted by the owner on Sun 15 Nov, about 22:08.
+- [x] Game Off: submitted by the owner on Mon 30 Nov (https://itch.io/jam/game-off-2026/rate/5475909; page https://inventivetalent.itch.io/leafline-gameoff), with the zip `inventivetalent_Leafline-gameoff-5d1295b.zip` (SHA-256 ae57bd6f...). Tag `gameoff-submission` on 5d1295b, the uploaded zip's build commit, as `megajam-submission` sits on its zip's build commit; signed, pushed 30 Nov. From here only fixes the owner reports, each as a new zip before Tue 1 Dec 22:37 CET.
 
 ## After the MegaJam (to 1 Dec)
 

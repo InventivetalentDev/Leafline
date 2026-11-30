@@ -166,3 +166,9 @@ A fresh save, played by a script from the title through day 1, before the weeken
 | 99 to 103 | Tint hint under worker 3's banner | Tint hint, then the banner |
 | A scout walking home | "Move to take over." | "... Tab: next ant" |
 | Worker 3 at the nest, two trails | "Hold F: ride the trail" | "Hold F to ride a trail: the nearest one takes you" |
+
+## 2026-11-30 (Mon): submitted to Game Off
+
+- Submitted to Game Off 2026 by the owner (tag `gameoff-submission`, the zip of 5d1295b): https://itch.io/jam/game-off-2026/rate/5475909, page https://inventivetalent.itch.io/leafline-gameoff.
+- In the build since the MegaJam: shift to any worker, the prize piece and the safe mark, clean cuts, shelter knots with real hollows, the puff shot with slow-motion aim, flies and Guards, a nest that grows with the colony and Codex's "Chamber walls" nest screen, trails named by colour, short routes for recruits, a new look (leaves, leafy treetop, grove shadows, worn paths and shrubs, contact shadows), a shorter top-right panel, and safety nets for a cut button whose release goes missing.
+- Last checks on the submitted zip: twenty unattended days from a fresh folder (no crash, no rescue) and frame rates of 178 to 204 fps median at 1080p; a 60-minute packaged session passed on the build before it, which differs only by one HUD line.

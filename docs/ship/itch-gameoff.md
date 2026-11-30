@@ -1,4 +1,4 @@
-# itch page text: Game Off 2026
+# itch page text: Game Off 2026 (submitted 30 Nov 2026)
 
 <!-- Owner: fill the bracketed placeholders. This page can keep getting dated updates until Tue 1 Dec 2026, 22:37 CET; the MegaJam page stays frozen. The page text is everything between the two --- lines (Tools/md_to_itch_html.py turns exactly that part into itch-gameoff.html); the notes after the second --- are not pasted. -->
 
@@ -10,6 +10,7 @@
 **Download:** `inventivetalent_Leafline-gameoff-5d1295b.zip` (486 MB). Unzip it and run `Leafline/Leafline.exe`.
 **Video:** https://www.youtube.com/watch?v=POfGOIwpbcU
 **Banner (header image, owner's pick 29 Nov):** `Art/Concept/Codex/2026-11-29/banner-gameoff/03-carrier-file-1920x620.png` (1920x620, Codex: a file of carriers on a glowing trail in cool dawn light). The MegaJam page keeps its own banner (`Art/Concept/Codex/2026-11-14/key-art-v3/04-banner-copper-carrier-1920x620-title.png`).
+**Submitted (30 Nov 2026, by the owner):** https://itch.io/jam/game-off-2026/rate/5475909 , page https://inventivetalent.itch.io/leafline-gameoff , zip of 5d1295b (tag `gameoff-submission`).
 **Source code:** [github.com/InventivetalentDev/Leafline](https://github.com/InventivetalentDev/Leafline)
 
 ---
