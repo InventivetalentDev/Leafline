@@ -7,7 +7,7 @@
 **Tags (suggested):** Singleplayer, 3D, Procedural Generation, Ants, Unreal Engine
 **Platform:** Windows
 **Theme colours (owner, 15 Nov, "Evening bark"):** BG `#16110D`, BG 2 `#211A14`, Text `#EFE6D2`, Link `#9BD36A`
-**Download:** `inventivetalent_Leafline-gameoff-764c309.zip` (486 MB). Unzip it and run `Leafline/Leafline.exe`.
+**Download:** `inventivetalent_Leafline-gameoff-5d1295b.zip` (486 MB). Unzip it and run `Leafline/Leafline.exe`.
 **Video:** https://www.youtube.com/watch?v=POfGOIwpbcU
 **Banner (header image, owner's pick 29 Nov):** `Art/Concept/Codex/2026-11-29/banner-gameoff/03-carrier-file-1920x620.png` (1920x620, Codex: a file of carriers on a glowing trail in cool dawn light). The MegaJam page keeps its own banner (`Art/Concept/Codex/2026-11-14/key-art-v3/04-banner-copper-carrier-1920x620-title.png`).
 **Source code:** [github.com/InventivetalentDev/Leafline](https://github.com/InventivetalentDev/Leafline)
