@@ -8,15 +8,16 @@
 # the bird, two swarms, the wind map held), shot four ways: short lines (icons), short lines (text HUD), today's lean panel
 # (bPanelShortLines False) and the panel before U1 (bLeanWindPanel False); then a dive, then the widest bird line
 # ("Bird: gone for the day", the puff shot off and a puffball burst).
-# Usage: Tools/f4_panel_shots.sh <states|worst> <1080|1440> [label]
-# Standalone game from this tree's editor binaries, save slot F4Test, through the lock. Output: Saved/Logs/F4Test-<mode>-<label>.log,
+# maphint: the wind map's reminder (bPanelMapHint) against its legend, calm and in the worst case, both HUDs, and off.
+# Usage: Tools/f4_panel_shots.sh <states|worst|maphint> <720|1080|1440> [label]
+# Standalone game from this tree's editor binaries (offscreen, muted), save slot F4Test, through the lock. Output: Saved/Logs/F4Test-<mode>-<label>.log,
 # Saved/RefShots/f4/f4-<label>-<name>.png.
 set -u
 HERE=$(cygpath -m "$(cd "$(dirname "$0")/.." && pwd)")
 ROOT=$(cygpath -m "${ROOT:-$HERE}")
 WINROOT=$(cygpath -w "$ROOT")
 LOCK=${LOCK:-$HERE/Scripts/unreal-lock.sh}
-MODE=${1:?usage: f4_panel_shots.sh <states|worst> <1080|1440> [label]}
+MODE=${1:?usage: f4_panel_shots.sh <states|worst|maphint> <720|1080|1440> [label]}
 RES=${2:-1080}
 LABEL=${3:-$RES}
 case "$RES" in 720) RX=1280; RY=720 ;; 1440) RX=2560; RY=1440 ;; *) RX=1920; RY=1080 ;; esac
@@ -109,7 +110,38 @@ worst)
 	add 40.2 "Leaf.HudIcons 1"
 	add 40.3 "Leaf.FliesInfo"
 	T=43 ;;
-*) echo "usage: f4_panel_shots.sh <states|worst> <1080|1440> [label]"; exit 1 ;;
+maphint)
+	# The wind map's reminder (bPanelMapHint, 30 Nov): calm on the lee side with the map not held (the reminder) and held
+	# (the legend); then the worst case, everything at once as in worst (gust warning, in a knot, the bird, two swarms),
+	# reminder against legend in both HUDs, and today's panel without the reminder (bPanelMapHint False).
+	CMDS="$BASE,Leaf.Tune flies FirstFlyDay 5,Leaf.Tune flies FirstDaySwarms 2,Leaf.StartDay 5"
+	add 2 "Leaf.BuildLine 0"
+	add 3 "Leaf.TestLines 3 0.4 any"
+	add 7 "Leaf.WindSpot 180"
+	shot 9 "calm-hint"
+	add 9.5 "Leaf.WindMap 1"
+	shot 10.5 "calm-map"
+	add 11 "Leaf.WindMap 0"
+	add 14 "Leaf.FliesInfo"
+	add 14.1 "Leaf.BirdInfo"
+	add 15 "Leaf.GoKnot"
+	add 17 "Leaf.Gust 1"
+	shot 18.3 "all-hint"
+	add 18.6 "Leaf.WindMap 1"
+	shot 19.2 "all-map"
+	add 19.5 "Leaf.WindMap 0"
+	add 19.6 "Leaf.HudIcons 0"
+	shot 20 "all-hint-text"
+	add 20.3 "Leaf.WindMap 1"
+	shot 20.9 "all-map-text"
+	add 21.2 "Leaf.WindMap 0"
+	add 21.3 "Leaf.HudIcons 1"
+	add 21.4 "Leaf.Tune day bPanelMapHint False"
+	shot 21.8 "all-off"
+	add 22.1 "Leaf.Tune day bPanelMapHint True"
+	add 22.5 "Leaf.FliesInfo"
+	T=25 ;;
+*) echo "usage: f4_panel_shots.sh <states|worst|maphint> <720|1080|1440> [label]"; exit 1 ;;
 esac
 [ -n "${EXTRA:-}" ] && CMDS="$CMDS,$EXTRA"
 LOG=F4Test-$MODE-$LABEL.log
@@ -119,7 +151,7 @@ MARK=$OUT/.f4-marker
 mkdir -p "$OUT" "$SHOTDIR" "$ROOT/Saved/Logs" "$ROOT/Saved/SaveGames" && touch "$MARK"
 for try in 1 2 3 4 5; do
 	(MSYS_NO_PATHCONV=1 "$LOCK" "${HOLDER:-f4-panel}" -- timeout $((T + 150)) cmd.exe /c "$WINROOT\\Scripts\\RunGame.bat" "$LOG" \
-		"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=F4Test -unattended -ResX=$RX -ResY=$RY -windowed" >"$ROOT/Saved/Logs/F4Test-$MODE-$LABEL.lock.log" 2>&1)
+		"$CMDS,Leaf.QuitAfter $T" "-LeafSlot=F4Test -unattended -nosound -ResX=$RX -ResY=$RY -windowed" >"$ROOT/Saved/Logs/F4Test-$MODE-$LABEL.lock.log" 2>&1)
 	rc=$?
 	[ $rc -ne 76 ] && break
 	echo "lock read as stale; retrying in 30 s"; sleep 30
